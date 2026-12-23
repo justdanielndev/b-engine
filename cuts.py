@@ -1,0 +1,475 @@
+#!/usr/bin/env python3
+import os
+import shutil
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+MODEL = '#include "third_party/tflite/src/tensorflow/lite/model_builder.h"\n'
+SHIM = '''  _configs = configs
+  configs = []
+  configs = [ "//third_party/tflite:tflite_shim_config" ] + _configs
+'''
+FILES = '''      "$root_out_dir/vk_intermediates/libvk_swiftshader.dylib",
+      "$root_out_dir/vk_intermediates/vk_swiftshader_icd.json",
+'''
+COPY = '    public_deps = [ "//ui/gl:swiftshader_vk_library_copy" ]\n'
+SHARED = ('services/network/pervasive_resources/'
+          'shared_resource_checker_patterns.h')
+HEADER = '''#ifndef SERVICES_NETWORK_PERVASIVE_RESOURCES_PATTERNS_H_
+#define SERVICES_NETWORK_PERVASIVE_RESOURCES_PATTERNS_H_
+
+#include <stdint.h>
+
+#include "base/time/time.h"
+
+namespace network::internal {
+inline constexpr base::Time::Exploded kPervasivePatternsExpiration = {
+    .year = 2099, .month = 1, .day_of_month = 1};
+inline constexpr uint8_t kPervasivePatternsZstd[] = {%s};
+}
+
+#endif
+'''
+
+CUTS = {
+    '.gn': [
+        ('buildconfig = "//build/config/BUILDCONFIG.gn"\n',
+         'buildconfig = "//build/config/BUILDCONFIG.gn"\n'
+         'root = "//engine"\n'),
+    ],
+    'media/webrtc/BUILD.gn': [
+        (SHIM, ''),
+        ('''  if (!is_fuchsia) {
+    deps += [ "//components/optimization_guide/core/inference:op_resolver" ]
+  }
+''', ''),
+        ('public_deps = [ "//third_party/tflite" ]', 'public_deps = []'),
+    ],
+    'media/webrtc/ml_model_handle.h': [
+        (MODEL, ''),
+        ('  virtual const tflite::FlatBufferModel& Get() = 0;\n', ''),
+    ],
+    'media/webrtc/audio_processor.h': [(MODEL, '')],
+    'media/webrtc/audio_processor.cc': [(MODEL, '')],
+    'media/webrtc/helpers.cc': [
+        ('#include "third_party/webrtc/api/audio/'
+         'neural_residual_echo_estimator_creator.h"\n', ''),
+        ('#include "third_party/webrtc/api/audio/tflite_model_handle.h"\n',
+         ''),
+        ('#include "components/optimization_guide/core/tflite_op_resolver.h"',
+         '\n', ''),
+        ('class ChromeTfliteModelHandle', '\n};\n', ''),
+        ('  std::unique_ptr<webrtc::NeuralResidualEchoEstimator> '
+         'echo_estimator;\n', ''),
+        ('  if (residual_echo_estimator_model) {',
+         'neural residual echo estimator.";\n    }\n  }\n', ''),
+        ('  apm_builder.SetNeuralResidualEchoEstimator('
+         'std::move(echo_estimator));\n', ''),
+    ],
+    'media/webrtc/voice_isolation/BUILD.gn': [
+        ('    "tflite_voice_isolation.cc",\n    "tflite_voice_isolation.h",\n',
+         ''),
+        ('''  deps = [
+    "//third_party/tflite:buildflags",
+    "//third_party/tflite:tflite_public_headers",
+  ]
+''', ''),
+        ('''    "//components/optimization_guide/core/inference:op_resolver",
+    "//media",
+    "//third_party/pffft",
+    "//third_party/tflite",
+''', '''    "//media",
+    "//third_party/pffft",
+'''),
+    ],
+    'media/webrtc/voice_isolation/voice_isolation.h': [
+        (MODEL, 'namespace tflite {\nclass FlatBufferModel;\n}\n'),
+    ],
+    'media/webrtc/voice_isolation/voice_isolation.cc': [
+        ('#include "media/webrtc/voice_isolation/tflite_voice_isolation.h"\n',
+         ''),
+        (MODEL, ''),
+        ('CreateVoiceIsolation(const tflite::FlatBufferModel* model) {',
+         '\n}\n',
+         'CreateVoiceIsolation(const tflite::FlatBufferModel* model) {\n'
+         '  return base::unexpected(\n'
+         '      VoiceIsolationCreationResult::kIncompatibleModel);\n}\n'),
+    ],
+    'services/audio/BUILD.gn': [
+        ('source_set("audio") {\n' + SHIM, 'source_set("audio") {\n'),
+        ('''      "//media/webrtc",
+      "//third_party/tflite",
+''', '      "//media/webrtc",\n'),
+    ],
+    'services/audio/ml_model_manager_impl.cc': [
+        (MODEL, ''),
+        ('class MlModelHandleImpl', '\n};\n', ''),
+        ('scoped_refptr<media::MlModelHandle> ReadModelContents('
+         'base::File model_file) {', '\n}\n',
+         'scoped_refptr<media::MlModelHandle> ReadModelContents('
+         'base::File model_file) {\n  return nullptr;\n}\n'),
+    ],
+    'services/audio/voice_isolation_handler.cc': [
+        ('CreateComponent(&model_handle->Get())', 'CreateComponent(nullptr)'),
+    ],
+    'content/utility/BUILD.gn': [
+        ('    "//content/utility/on_device_model:'
+         'on_device_model_sandbox_init",\n', ''),
+        ('    "//services/on_device_model:on_device_model_service",\n', ''),
+    ],
+    'content/utility/services.cc': [
+        ('#include "content/utility/on_device_model/'
+         'on_device_model_sandbox_init.h"\n', ''),
+        ('#include "services/on_device_model/on_device_model_service.h"\n',
+         ''),
+        ('auto RunOnDeviceModel(', '\n}\n', ''),
+        ('  services.Add(RunOnDeviceModel);\n', ''),
+    ],
+    'content/utility/utility_main.cc': [
+        ('#include "content/utility/on_device_model/'
+         'on_device_model_sandbox_init.h"\n', ''),
+        ('  if (utility_sub_type == '
+         'on_device_model::mojom::OnDeviceModelService::Name_) {\n'
+         '    CHECK(on_device_model::PreSandboxInit());\n  }\n', ''),
+        ('  if (utility_sub_type == '
+         'on_device_model::mojom::OnDeviceModelService::Name_) {\n'
+         '    CHECK(on_device_model::Shutdown());\n  }\n', ''),
+    ],
+    'chrome/BUILD.gn': [(COPY, ''), (FILES, '      "//LICENSE",\n')],
+    'content/shell/BUILD.gn': [(COPY, ''), (FILES, '      "//LICENSE",\n')],
+    'media/cdm/library_cdm/cdm_paths.gni': [
+        ('assert(enable_library_cdms)\n', ''),
+    ],
+    'components/download/internal/common/BUILD.gn': [
+        ('  if (safe_browsing_mode > 0 && !is_fuchsia) {', '\n  }\n', ''),
+    ],
+    'services/network/BUILD.gn': [
+        ('    deps += [ "//components/enterprise/platform_auth:'
+         'enterprise_platform_auth" ]\n', ''),
+    ],
+    'services/network/pervasive_resources/shared_resource_checker.cc': [
+        ('      request.destination != mojom::RequestDestination::kStyle &&\n',
+         '      request.destination != mojom::RequestDestination::kStyle &&\n'
+         '      request.destination != mojom::RequestDestination::kFont &&\n'),
+    ],
+    'services/network/url_loader_util.cc': [
+        ('#include "services/network/pervasive_resources/'
+         'shared_resource_checker.h"\n',
+         '#include "net/base/network_change_notifier.h"\n'
+         '#include "services/network/pervasive_resources/'
+         'shared_resource_checker.h"\n'),
+        ('  url_request.SetLoadFlags(request.load_flags);\n',
+         '  url_request.SetLoadFlags(\n'
+         '      url_request.is_shared_resource() &&\n'
+         '              net::NetworkChangeNotifier::IsOffline()\n'
+         '          ? request.load_flags | net::LOAD_SKIP_CACHE_VALIDATION\n'
+         '          : request.load_flags);\n'),
+    ],
+    'third_party/blink/renderer/platform/runtime_enabled_features.json5': [
+        ('      name: "AudioVideoTracks",\n      status: "experimental",\n',
+         '      name: "AudioVideoTracks",\n      status: "stable",\n'),
+    ],
+    'components/enterprise/buildflags/BUILD.gn': [
+        ('"ENTERPRISE_WATERMARK=$enterprise_watermark"',
+         '"ENTERPRISE_WATERMARK=false"'),
+    ],
+    'components/services/print_compositor/public/mojom/BUILD.gn': [
+        ('  if (enterprise_watermark) {', '  if (false) {'),
+    ],
+    'components/services/print_compositor/BUILD.gn': [
+        ('  if (enterprise_watermark) {\n    sources +=',
+         '  if (false) {\n    sources +='),
+    ],
+    'components/printing/browser/BUILD.gn': [
+        ('  if (enterprise_watermark) {', '  if (false) {'),
+    ],
+    'components/printing/browser/print_composite_client.cc': [
+        ('.WithDisplayName(IDS_PRINT_COMPOSITOR_SERVICE_DISPLAY_NAME)',
+         '.WithDisplayName(u"Printing")'),
+    ],
+    'components/printing/renderer/BUILD.gn': [
+        ('    "//components/resources",\n', ''),
+    ],
+    'components/printing/renderer/print_render_frame_helper.cc': [
+        ('#include "components/grit/components_resources.h"\n', ''),
+        ('  base::Value html(\n', 'IDR_PRINT_HEADER_FOOTER_TEMPLATE_PAGE));\n',
+         '  base::Value html((std::string()));\n'),
+    ],
+    'components/site_isolation/BUILD.gn': [
+        ('    "//components/resources:components_resources_grit",\n'
+         '    "//components/user_prefs",\n',
+         '    "//components/user_prefs",\n'),
+    ],
+    'components/site_isolation/preloaded_isolated_origins.cc': [
+        ('#include "components/grit/components_resources.h"\n', ''),
+        ('  if (content::SiteIsolationPolicy::'
+         'ArePreloadedIsolatedOriginsEnabled()) {', '\n  }\n', ''),
+    ],
+    'services/device/public/cpp/device_features.cc': [
+        ('device::mojom::LocationProviderManagerMode::kHybridPlatform,\n'
+         '        &location',
+         'device::mojom::LocationProviderManagerMode::kPlatformOnly,\n'
+         '        &location'),
+    ],
+    'components/soda/BUILD.gn': [
+        ('    "//components/language/core/browser",\n', ''),
+    ],
+    'components/autofill/core/common/BUILD.gn': [
+        ('    "//google_apis",\n    "//ui/base",\n    "//ui/gfx/geometry",\n',
+         '    "//ui/base",\n    "//ui/gfx/geometry",\n'),
+    ],
+    'components/domain_reliability/google_configs.cc': [
+        ('  bool is_www_subdomain =', '  return nullptr;\n}\n',
+         '  return nullptr;\n}\n'),
+        ('  for (const auto& [hostname, params] : kGoogleConfigs) {',
+         '  return configs_out;', '  return configs_out;'),
+    ],
+    'device/fido/BUILD.gn': [('      "//components/trusted_vault",\n', '')],
+    'services/network/network_service.cc': [
+        ('#include "components/enterprise/platform_auth/'
+         'url_session_url_loader_bridge.h"\n', ''),
+        ('  if (use_mock_url_session_url_loader_for_testing_) {\n'
+         '    CHECK_IS_TEST();',
+         'std::move(client_remote));\n  }\n', ''),
+    ],
+    'third_party/blink/renderer/modules/ai/BUILD.gn': [
+        ('    "//components/language_detection/content/renderer",\n', ''),
+        ('    "//components/language_detection/core",\n', ''),
+    ],
+    'components/os_crypt/common/keychain_password_mac.mm': [
+        ('"Chromium Safe Storage"', '"Engine Safe Storage"'),
+        ('kDefaultAccountName[] = "Chromium"',
+         'kDefaultAccountName[] = "Engine"'),
+    ],
+    'content/browser/BUILD.gn': [
+        ('    "//components/webauthn/core/browser",\n', ''),
+        ('    "//google_apis",\n', ''),
+        ('    "//components/metrics/dwa:dwa_builders",\n', ''),
+        ('    "//components/metrics/private_metrics",\n', ''),
+        ('    "//components/optimization_guide/core",\n', ''),
+        ('        "speech/on_device_speech_recognition_engine_impl.cc",\n'
+         '        "speech/on_device_speech_recognition_engine_impl.h",\n', ''),
+        ('      "speech/network_speech_recognition_engine_impl.cc",\n'
+         '      "speech/network_speech_recognition_engine_impl.h",\n', ''),
+    ],
+    'content/browser/renderer_host/render_process_host_impl.cc': [
+        ('#include "google_apis/gaia/gaia_config.h"\n', ''),
+        ('#include "google_apis/gaia/gaia_switches.h"\n', ''),
+        ('      switches::kGaiaUrl,\n', ''),
+        ('  if (GaiaConfig::GetInstance()) {', '  }\n', ''),
+    ],
+    'content/browser/speech/speech_recognition_manager_impl.cc': [
+        ('#include "content/browser/speech/'
+         'network_speech_recognition_engine_impl.h"\n', ''),
+        ('#include "content/browser/speech/'
+         'on_device_speech_recognition_engine_impl.h"\n', ''),
+        ('''    if (IsOptimizationGuideSpeechModel(config)) {
+      speech_recognition_engine =
+          std::make_unique<OnDeviceSpeechRecognitionEngine>(config);
+    } else {
+''', '    {\n'),
+        ('  if (!speech_recognition_engine) {',
+         'std::move(google_remote_engine);\n  }\n',
+         '  if (!speech_recognition_engine) {\n    return 0;\n  }\n'),
+        ('  // Throw the error and do not create the session if error is found.\n',
+         '  error = media::mojom::SpeechRecognitionErrorCode::'
+         'kServiceNotAllowed;\n'),
+    ],
+    'content/public/browser/BUILD.gn': [
+        ('    "//components/language_detection/content/browser",\n', ''),
+        ('    "//components/language_detection/core/browser:'
+         'language_detection_model_service",\n', ''),
+    ],
+    'content/public/browser/content_browser_client.cc': [
+        ('#include "components/language_detection/content/browser/'
+         'content_language_detection_driver.h"\n', ''),
+        ('#include "components/language_detection/core/browser/'
+         'language_detection_model_provider.h"\n', ''),
+        ('const base::FeatureParam<std::string> '
+         'kLanguageDetectionLocalFileModelPath{',
+         '  return *driver.get();\n}\n', ''),
+        ('  if (base::FeatureList::IsEnabled('
+         'blink::features::kLanguageDetectionAPI)) {\n',
+         'AddReceiver(std::move(receiver));\n  }\n', ''),
+    ],
+    'services/image_annotation/public/cpp/BUILD.gn': [
+        ('''    "//base",
+    "//services/image_annotation:lib",
+    "//services/image_annotation/public/mojom",
+''', '''    "//base",
+    "//services/image_annotation/public/mojom",
+'''),
+    ],
+    'services/image_annotation/public/cpp/image_processor.cc': [
+        ('#include "services/image_annotation/image_annotation_metrics.h"\n',
+         ''),
+        ('  ReportSourcePixelCount(num_pixels);\n', ''),
+        ('    ReportEncodedJpegSize(0u);\n', ''),
+        ('  ReportEncodedJpegSize(encoded->size());\n', ''),
+    ],
+    'third_party/webrtc_overrides/BUILD.gn': [
+        ('  "//third_party/webrtc/api/audio:'
+         'neural_residual_echo_estimator_creator",\n', ''),
+        ('  "//third_party/webrtc/api/audio:tflite_model_handle",\n', ''),
+    ],
+    'third_party/blink/renderer/platform/BUILD.gn': [
+        ('    "//components/language_detection/core",\n', ''),
+        ('    "//components/language_detection/content/renderer",\n', ''),
+        ('    "//components/translate/core/language_detection",\n', ''),
+    ],
+    'third_party/blink/renderer/platform/language_detection/'
+    'language_detection_model.h': [
+        ('#include "components/language_detection/core/'
+         'language_detection_model.h"\n', ''),
+        ('namespace blink {\n', '''namespace language_detection {
+struct Prediction {
+  std::string language;
+  float score;
+  bool operator<(const Prediction& other) const { return score < other.score; }
+};
+}
+
+namespace blink {
+'''),
+        ('  void DetectLanguageImpl(',
+         '  language_detection::LanguageDetectionModel '
+         'language_detection_model_;\n', ''),
+    ],
+    'third_party/blink/renderer/platform/language_detection/'
+    'language_detection_model.cc': [
+        ('#include "components/language_detection/content/renderer/'
+         'language_detection_model_manager.h"\n', ''),
+        ('#include "components/language_detection/core/'
+         'chinese_script_classifier.h"\n', ''),
+        ('#include "components/language_detection/core/'
+         'language_detection_model.h"\n', ''),
+        ('  language_detection_model_.UpdateWithFileAsync(',
+         'std::move(callback)));\n',
+         '  std::move(callback).Run(\n'
+         '      base::unexpected(DetectLanguageError::kUnavailable));\n'),
+        ('  if (!language_detection_model_.IsAvailable()) {\n'
+         '    std::move(on_complete)', 'std::move(on_complete)));\n',
+         '  std::move(on_complete)\n'
+         '      .Run(base::unexpected(DetectLanguageError::kUnavailable));\n'),
+        ('void LanguageDetectionModel::DetectLanguageImpl(', '\n}\n', ''),
+        ('  if (!language_detection_model_.IsAvailable()) {\n    return 0;',
+         'GetModelSize();\n', '  return 0;\n'),
+    ],
+    'media/mojo/services/BUILD.gn': [
+        ('  deps = [\n    "//gpu/ipc/service",\n',
+         '  deps = [\n    "//engine:hidden",\n    "//gpu/ipc/service",\n'),
+    ],
+    'media/mojo/services/gpu_mojo_media_client.cc': [
+        ('#include "gpu/ipc/service/gpu_channel.h"\n',
+         '#include "engine/hidden.h"\n'
+         '#include "gpu/ipc/service/gpu_channel.h"\n'),
+        ('      supported_config_cache_ = '
+         'GetPlatformSupportedVideoDecoderConfigs();\n',
+         '      supported_config_cache_ = engine::HiddenConfigs(\n'
+         '          GetPlatformSupportedVideoDecoderConfigs().value_or(\n'
+         '              SupportedVideoDecoderConfigs{}));\n'),
+        ('  return CreatePlatformVideoDecoder(traits);\n',
+         '  return engine::HiddenDecoder(CreatePlatformVideoDecoder(traits));\n'),
+        ('  return CreatePlatformCdmFactory(frame_interfaces);\n',
+         '  return engine::HiddenKeys(frame_interfaces);\n'),
+    ],
+    'media/mojo/clients/mojo_video_decoder.cc': [
+        ('#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(USE_CHROMEOS_PROTECTED_MEDIA)\n'
+         '  return true;\n#else\n  return false;\n#endif\n',
+         '  return true;\n'),
+    ],
+    'media/gpu/mac/video_toolbox_decompression_metadata.h': [
+        ('  bool discard = false;\n',
+         '  bool discard = false;\n  bool hidden = false;\n'),
+    ],
+    'media/gpu/mac/video_toolbox_video_decoder.cc': [
+        ('  if (config.is_encrypted()) {', '\n  }\n', ''),
+        ('  metadata->duration = active_decode_->duration();\n',
+         '  metadata->duration = active_decode_->duration();\n'
+         '  metadata->hidden = config_.is_encrypted();\n'),
+    ],
+    'media/gpu/mac/video_toolbox_frame_converter.cc': [
+        ('  gfx::ColorSpace color_space = '
+         'GetImageBufferColorSpace(image.get());\n',
+         '  if (metadata->hidden) {\n'
+         '    shared_image_usage = gpu::SHARED_IMAGE_USAGE_DISPLAY_READ |\n'
+         '                         gpu::SHARED_IMAGE_USAGE_SCANOUT |\n'
+         '                         gpu::SHARED_IMAGE_USAGE_VIDEO_DECODE;\n'
+         '  }\n'
+         '  gfx::ColorSpace color_space = '
+         'GetImageBufferColorSpace(image.get());\n'),
+        ('    shared_image_usage.RemoveAll(gpu::SHARED_IMAGE_USAGE_SCANOUT);\n',
+         '    if (!metadata->hidden) {\n'
+         '      shared_image_usage.RemoveAll('
+         'gpu::SHARED_IMAGE_USAGE_SCANOUT);\n'
+         '    }\n'),
+    ],
+    'third_party/blink/renderer/core/frame/local_frame_mojo_handler.cc': [
+        ('mojom::blink::PromiseResultOption::kDoNotWait',
+         'mojom::blink::PromiseResultOption::kAwait'),
+    ],
+    'content/browser/web_contents/web_contents_impl.cc': [
+        ('      site_instance = SiteInstance::Create(GetBrowserContext());\n',
+         '      site_instance =\n'
+         '          partition_config.is_default()\n'
+         '              ? SiteInstance::Create(GetBrowserContext())\n'
+         '              : SiteInstance::CreateForFixedStoragePartition(\n'
+         '                    GetBrowserContext(),\n'
+         '                    GURL("https://space.invalid/"), '
+         'partition_config);\n'),
+    ],
+    'content/browser/browser_main_loop.cc': [
+        ('    RegisterContentWebUIConfigs();\n', ''),
+    ],
+}
+
+
+def cut(text, edit):
+    start, *end, new = edit
+    if text.count(start) != 1:
+        return None
+    i = text.index(start)
+    j = i + len(start)
+    if end:
+        j = text.find(end[0], j)
+        if j < 0:
+            return None
+        j += len(end[0])
+    return text[:i] + new + text[j:]
+
+
+def shared_files():
+    with open(os.path.join(HERE, 'shared.txt'), 'rb') as f:
+        data = f.read()
+    frame = (b'\x28\xb5\x2f\xfd\xa0' + len(data).to_bytes(4, 'little') +
+             (len(data) << 3 | 1).to_bytes(3, 'little') + data)
+    return HEADER % ','.join(map(str, frame))
+
+
+def apply(source):
+    texts = {}
+    lost = []
+    for name, edits in CUTS.items():
+        with open(os.path.join(source, name)) as f:
+            text = f.read()
+        for edit in edits:
+            done = cut(text, edit)
+            if done is None:
+                lost.append(f'{name}: {edit[0].strip()[:60]}')
+            else:
+                text = done
+        texts[name] = text
+    if lost:
+        raise SystemExit('\n'.join(lost))
+    texts[SHARED] = shared_files()
+    for name, text in texts.items():
+        with open(os.path.join(source, name), 'w') as f:
+            f.write(text)
+    ours = os.path.join(HERE, 'src')
+    shutil.copytree(ours, source, dirs_exist_ok=True)
+    return [*texts, *(os.path.relpath(os.path.join(root, name), ours)
+                      for root, _, names in os.walk(ours) for name in names)]
+
+
+if __name__ == '__main__':
+    apply(os.path.join(os.path.abspath(sys.argv[1]), 'src'))

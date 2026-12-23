@@ -1,0 +1,64 @@
+name: Part
+on:
+  workflow_call:
+    inputs:
+      part:
+        type: string
+        required: true
+    outputs:
+      done:
+        value: ${{ jobs.part.outputs.done }}
+jobs:
+  part:
+    runs-on: xcode-27
+    timeout-minutes: 358
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app
+    outputs:
+      done: ${{ steps.build.outputs.done }}
+    steps:
+      - run: |
+          sudo find /Applications -maxdepth 1 -name 'Xcode*' ! -name Xcode_27.2.app -exec rm -rf {} +
+          xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+          df -h /
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
+        with:
+          path: work/src/out
+          key: engine-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.part }}
+          restore-keys: engine-
+      - id: source
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            work/depot_tools
+            work/src/*
+            !work/src/out
+          key: source-${{ hashFiles('CHROMIUM_VERSION', '*.py', 'files.txt.gz', 'tools.txt', 'src/**') }}
+      - if: steps.source.outputs.cache-hit != 'true'
+        run: python3 fetch.py work
+      - if: steps.source.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            work/depot_tools
+            work/src/*
+            !work/src/out
+          key: source-${{ hashFiles('CHROMIUM_VERSION', '*.py', 'files.txt.gz', 'tools.txt', 'src/**') }}
+      - id: build
+        env:
+          PROGRESS_TOKEN: ${{ github.token }}
+        run: python3 build.py work 290
+      - if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: work/src/out
+          key: engine-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.part }}
+      - if: steps.build.outputs.done == 'true'
+        run: ditto -c -k --keepParent work/src/out/engine/Engine.framework engine.zip
+      - if: steps.build.outputs.done == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: engine
+          path: engine.zip
+          retention-days: 5

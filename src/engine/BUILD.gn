@@ -1,0 +1,286 @@
+import("//build/apple/tweak_info_plist.gni")
+import("//build/config/mac/rules.gni")
+import("//content/public/app/mac_helpers.gni")
+import("//mojo/public/tools/bindings/mojom.gni")
+import("//third_party/icu/config.gni")
+import("//tools/grit/repack.gni")
+import("//tools/v8_context_snapshot/v8_context_snapshot.gni")
+import("//v8/gni/v8.gni")
+
+assert(is_mac && !is_component_build)
+
+mojom("mojom") {
+  sources = [
+    "fields.mojom",
+    "hidden.mojom",
+  ]
+  public_deps = [ "//ui/gfx/geometry/mojom" ]
+}
+
+source_set("hidden") {
+  sources = [
+    "hidden.cc",
+    "hidden.h",
+  ]
+  public_deps = [
+    ":mojom",
+    "//media",
+  ]
+  deps = [
+    "//base",
+    "//media/mojo/mojom",
+    "//mojo/public/cpp/bindings",
+  ]
+}
+
+source_set("library") {
+  sources = [
+    "accounts.cc",
+    "accounts.h",
+    "badge.cc",
+    "badge.h",
+    "capture.cc",
+    "capture.h",
+    "chip.cc",
+    "chip.h",
+    "client.cc",
+    "client.h",
+    "devices.cc",
+    "devices.h",
+    "engine.h",
+    "fields.cc",
+    "fields.h",
+    "files.cc",
+    "files.h",
+    "floating.cc",
+    "floating.h",
+    "host.cc",
+    "host.h",
+    "keys.cc",
+    "keys.h",
+    "listen.cc",
+    "listen.h",
+    "main.mm",
+    "media.cc",
+    "media.h",
+    "passkey.cc",
+    "passkey.h",
+    "phone.cc",
+    "phone.h",
+    "print.cc",
+    "print.h",
+    "profile.cc",
+    "profile.h",
+    "push.cc",
+    "push.h",
+    "renderer.cc",
+    "renderer.h",
+    "safety.cc",
+    "safety.h",
+    "screen.mm",
+    "secure.cc",
+    "secure.h",
+    "serve.cc",
+    "serve.h",
+    "share.cc",
+    "share.h",
+    "speller.h",
+    "speller.mm",
+    "swipe.mm",
+    "tab.cc",
+    "tab.h",
+    "tools.cc",
+    "tools.h",
+    "trust.cc",
+    "trust.h",
+    "visited.cc",
+    "visited.h",
+  ]
+  deps = [
+    ":hidden",
+    ":mojom",
+    "//base",
+    "//cc",
+    "//components/certificate_transparency",
+    "//components/client_hints/browser:in_memory",
+    "//components/content_settings/core/common",
+    "//components/download/public/common:public",
+    "//components/embedder_support:user_agent",
+    "//components/input",
+    "//components/keyed_service/content",
+    "//components/keyed_service/core",
+    "//components/os_crypt/async/browser",
+    "//components/password_manager/core/common",
+    "//components/os_crypt/async/browser:keychain_key_provider",
+    "//components/os_crypt/async/common",
+    "//components/os_crypt/async/common:common_mojom",
+    "//components/printing/browser",
+    "//components/printing/browser/print_to_pdf",
+    "//components/printing/common:mojo_interfaces",
+    "//components/printing/renderer",
+    "//components/services/print_compositor",
+    "//components/services/quarantine",
+    "//components/spellcheck/common",
+    "//components/spellcheck/renderer",
+    "//components/visitedlink/browser",
+    "//components/visitedlink/common",
+    "//components/visitedlink/core",
+    "//components/visitedlink/renderer",
+    "//components/viz/common",
+    "//content/public/app",
+    "//content/public/browser",
+    "//content/public/common",
+    "//content/public/renderer",
+    "//content/public/utility",
+    "//crypto",
+    "//device/bluetooth/public/cpp",
+    "//device/fido",
+    "//media",
+    "//media/mojo/mojom",
+    "//mojo/public/cpp/bindings",
+    "//net",
+    "//printing",
+    "//services/cert_verifier/public/mojom",
+    "//services/device/public/cpp/geolocation",
+    "//services/device/public/cpp/usb",
+    "//services/device/public/mojom",
+    "//services/device/public/mojom:device_service",
+    "//services/device/public/mojom:usb",
+    "//services/media_session/public/cpp",
+    "//services/media_session/public/mojom",
+    "//services/network/public/cpp",
+    "//services/network/public/mojom",
+    "//services/service_manager/public/cpp",
+    "//skia",
+    "//third_party/blink/public/common",
+    "//third_party/blink/public/mojom:mojom_platform",
+    "//third_party/blink/public:blink",
+    "//ui/accelerated_widget_mac",
+    "//ui/accessibility",
+    "//ui/base",
+    "//ui/compositor",
+    "//ui/display",
+    "//ui/events/blink",
+    "//ui/gfx",
+    "//ui/gfx/codec",
+    "//ui/gfx/geometry",
+    "//ui/native_theme",
+    "//url",
+  ]
+  frameworks = [
+    "Cocoa.framework",
+    "QuartzCore.framework",
+  ]
+}
+
+repack("pak") {
+  sources = [
+    "$root_gen_dir/content/browser/devtools/devtools_resources.pak",
+    "$root_gen_dir/content/content_resources.pak",
+    "$root_gen_dir/mojo/public/js/mojo_bindings_resources.pak",
+    "$root_gen_dir/net/net_resources.pak",
+    "$root_gen_dir/third_party/blink/public/resources/blink_resources.pak",
+    "$root_gen_dir/third_party/blink/public/resources/blink_scaled_resources_100_percent.pak",
+    "$root_gen_dir/third_party/blink/public/resources/inspector_overlay_resources.pak",
+    "$root_gen_dir/third_party/blink/public/strings/blink_strings_en-US.pak",
+    "$root_gen_dir/third_party/blink/public/strings/permission_element_generated_strings.pak",
+    "$root_gen_dir/third_party/blink/public/strings/permission_element_strings_en-US.pak",
+    "$root_gen_dir/ui/resources/ui_resources_100_percent.pak",
+    "$root_gen_dir/ui/strings/app_locale_settings_en-US.pak",
+    "$root_gen_dir/ui/strings/ax_strings_en-US.pak",
+    "$root_gen_dir/ui/strings/ui_strings_en-US.pak",
+  ]
+  deps = [
+    "//content:content_resources",
+    "//content/browser/devtools:devtools_resources",
+    "//mojo/public/js:resources",
+    "//net:net_resources",
+    "//third_party/blink/public:devtools_inspector_resources",
+    "//third_party/blink/public:resources",
+    "//third_party/blink/public:scaled_resources_100_percent",
+    "//third_party/blink/public/strings",
+    "//third_party/blink/public/strings:permission_element_generated_strings",
+    "//third_party/blink/public/strings:permission_element_strings",
+    "//ui/resources",
+    "//ui/strings",
+  ]
+  output = "$root_out_dir/engine.pak"
+}
+
+bundle_data("resources") {
+  sources = [
+    "$root_out_dir/engine.pak",
+    "//ui/gl/resources/angle-metal/gpu_shader_cache.bin",
+  ]
+  public_deps = [ ":pak" ]
+  if (icu_use_data_file) {
+    sources += [ "$root_out_dir/icudtl.dat" ]
+    public_deps += [ "//third_party/icu:icudata" ]
+  }
+  if (use_v8_context_snapshot) {
+    sources += [ "$root_out_dir/$v8_context_snapshot_filename" ]
+    public_deps += [ "//tools/v8_context_snapshot" ]
+  } else {
+    sources += [ "$root_out_dir/snapshot_blob.bin" ]
+    public_deps += [ "//v8:run_mksnapshot_default" ]
+  }
+  outputs = [ "{{bundle_resources_dir}}/{{source_file_part}}" ]
+}
+
+bundle_data("headers") {
+  sources = [ "engine.h" ]
+  outputs = [ "{{bundle_contents_dir}}/Headers/{{source_file_part}}" ]
+}
+
+bundle_data("modules") {
+  sources = [ "module.modulemap" ]
+  outputs = [ "{{bundle_contents_dir}}/Modules/{{source_file_part}}" ]
+}
+
+bundle_data("helpers") {
+  sources = []
+  public_deps = []
+  foreach(helper, content_mac_helpers) {
+    sources += [ "$root_out_dir/Engine Helper${helper[2]}.app" ]
+    public_deps += [ ":helper_${helper[0]}" ]
+  }
+  outputs = [ "{{bundle_contents_dir}}/Helpers/{{source_file_part}}" ]
+}
+
+foreach(helper, content_mac_helpers) {
+  mac_app_bundle("helper_${helper[0]}") {
+    output_name = "Engine Helper${helper[2]}"
+    sources = [ "helper.cc" ]
+    deps = [
+      "//base/allocator:early_zone_registration_apple",
+      "//sandbox/mac:seatbelt",
+    ]
+    info_plist = "helper.plist"
+    extra_substitutions = [ "HELPER_ID=engine.helper${helper[1]}" ]
+  }
+}
+
+mac_framework_bundle("engine") {
+  output_name = "Engine"
+  framework_version = "A"
+  framework_contents = [
+    "Headers",
+    "Helpers",
+    "Modules",
+    "Resources",
+  ]
+  sources = [ "engine.h" ]
+  deps = [ ":library" ]
+  bundle_deps = [
+    ":headers",
+    ":helpers",
+    ":modules",
+    ":resources",
+  ]
+  info_plist = "engine.plist"
+  ldflags = [
+    "-Wl,-install_name,@executable_path/../Frameworks/Engine.framework/Engine",
+    "-Wl,-exported_symbols_list," + rebase_path("exports.txt", root_build_dir),
+  ]
+  inputs = [ "exports.txt" ]
+}

@@ -1,0 +1,1590 @@
+#include "engine/tab.h"
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <utility>
+#include <vector>
+
+#include "base/base64.h"
+#include "base/containers/span.h"
+#include "base/files/file_enumerator.h"
+#include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
+#include "base/no_destructor.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/string_split.h"
+#include "base/strings/utf_string_conversions.h"
+#include "base/task/single_thread_task_runner.h"
+#include "base/task/thread_pool.h"
+#include "base/values.h"
+#include "components/input/native_web_keyboard_event.h"
+#include "components/printing/browser/print_composite_client.h"
+#include "components/viz/common/frame_sinks/copy_output_result.h"
+#include "content/public/browser/browser_context.h"
+#include "content/public/browser/browser_thread.h"
+#include "content/public/browser/context_menu_params.h"
+#include "content/public/browser/document_picture_in_picture_window_controller.h"
+#include "content/public/browser/eye_dropper.h"
+#include "content/public/browser/file_select_listener.h"
+#include "content/public/browser/host_zoom_map.h"
+#include "content/public/browser/invalidate_type.h"
+#include "content/public/browser/media_session.h"
+#include "content/public/browser/media_stream_request.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_details.h"
+#include "content/public/browser/navigation_entry.h"
+#include "content/public/browser/navigation_entry_restore_context.h"
+#include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/page_navigator.h"
+#include "content/public/browser/permission_controller.h"
+#include "content/public/browser/picture_in_picture_window_controller.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/render_process_host.h"
+#include "content/public/browser/render_widget_host_view.h"
+#include "content/public/browser/restore_type.h"
+#include "content/public/browser/save_page_type.h"
+#include "content/public/browser/site_instance.h"
+#include "content/public/browser/ssl_status.h"
+#include "content/public/browser/storage_partition.h"
+#include "content/public/browser/storage_partition_config.h"
+#include "content/public/browser/weak_document_ptr.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/common/isolated_world_ids.h"
+#include "content/public/common/mhtml_generation_params.h"
+#include "content/public/common/result_codes.h"
+#include "content/public/common/stop_find_action.h"
+#include "engine/capture.h"
+#include "engine/client.h"
+#include "engine/host.h"
+#include "engine/media.h"
+#include "engine/print.h"
+#include "engine/profile.h"
+#include "engine/tools.h"
+#include "net/base/net_errors.h"
+#include "net/cert/cert_status_flags.h"
+#include "net/cert/x509_certificate.h"
+#include "net/cert/x509_util.h"
+#include "net/http/http_response_headers.h"
+#include "third_party/blink/public/common/context_menu_data/context_menu_data.h"
+#include "third_party/blink/public/common/context_menu_data/edit_flags.h"
+#include "third_party/blink/public/common/page/page_zoom.h"
+#include "third_party/blink/public/common/page_state/page_state.h"
+#include "third_party/blink/public/common/page_state/page_state_serialization.h"
+#include "third_party/blink/public/mojom/choosers/file_chooser.mojom.h"
+#include "third_party/blink/public/mojom/context_menu/context_menu.mojom.h"
+#include "third_party/blink/public/mojom/favicon/favicon_url.mojom.h"
+#include "third_party/blink/public/mojom/frame/find_in_page.mojom.h"
+#include "third_party/blink/public/mojom/frame/media_player_action.mojom.h"
+#include "third_party/blink/public/mojom/input/pointer_lock_result.mojom.h"
+#include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
+#include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
+#include "third_party/skia/include/core/SkBitmap.h"
+#include "ui/gfx/codec/png_codec.h"
+#include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/geometry/size.h"
+#include "url/url_constants.h"
+
+namespace engine {
+namespace {
+
+std::map<EngineTab, std::unique_ptr<Tab>>& Tabs() {
+  static base::NoDestructor<std::map<EngineTab, std::unique_ptr<Tab>>> tabs;
+  return *tabs;
+}
+
+bool IsWeb(const GURL& url) {
+  return url.is_valid() && (url.SchemeIsHTTPOrHTTPS() || url.IsAboutBlank());
+}
+
+std::string SiteOf(content::RenderFrameHost* frame) {
+  return frame->GetLastCommittedOrigin().Serialize();
+}
+
+constexpr int kWorld = content::ISOLATED_WORLD_ID_CONTENT_END + 1;
+constexpr size_t kMostPlaces = 512;
+constexpr size_t kMostPages = 50;
+
+struct Script {
+  std::u16string code;
+  bool frames;
+  bool secret;
+};
+
+std::map<EngineRequest, Script>& Scripts() {
+  static base::NoDestructor<std::map<EngineRequest, Script>> scripts;
+  return *scripts;
+}
+
+struct Place {
+  content::WeakDocumentPtr frame;
+  EngineRequest script;
+};
+
+std::map<EngineRequest, Place>& Places() {
+  static base::NoDestructor<std::map<EngineRequest, Place>> places;
+  return *places;
+}
+
+void Said(EngineRequest page, base::Value value) {
+  auto found = Places().find(page);
+  content::RenderFrameHost* frame =
+      found == Places().end()
+          ? nullptr
+          : found->second.frame.AsRenderFrameHostIfValid();
+  const EngineTab tab =
+      frame ? Tab::IdOf(content::WebContents::FromRenderFrameHost(frame)) : 0;
+  if (!tab || value.is_none()) {
+    if (found != Places().end()) {
+      Places().erase(found);
+    }
+    return;
+  }
+  const std::string text = base::WriteJson(value).value_or(std::string());
+  Host().said(tab, found->second.script, page, Text(SiteOf(frame)),
+              Text(text));
+}
+
+void EndProcess(content::ChildProcessId id) {
+  if (content::RenderProcessHost* process =
+          content::RenderProcessHost::FromID(id)) {
+    process->FastShutdownIfPossible(1, true, false, false, false, true);
+  }
+}
+
+std::vector<blink::mojom::FileChooserFileInfoPtr> FilesIn(
+    const base::FilePath& folder) {
+  std::vector<blink::mojom::FileChooserFileInfoPtr> files;
+  base::FileEnumerator list(folder, true, base::FileEnumerator::FILES);
+  for (base::FilePath path = list.Next(); !path.empty(); path = list.Next()) {
+    files.push_back(blink::mojom::FileChooserFileInfo::NewNativeFile(
+        blink::mojom::NativeFileInfo::New(path, std::u16string(),
+                                          std::vector<std::u16string>())));
+  }
+  return files;
+}
+
+blink::PageState StateOf(const GURL& url, const std::string* text) {
+  std::string encoded;
+  blink::ExplodedPageState state;
+  if (text && base::Base64Decode(*text, &encoded) &&
+      blink::DecodePageState(encoded, &state) &&
+      GURL(state.top.url_string.value_or(std::u16string())) == url) {
+    return blink::PageState::CreateFromEncodedData(std::move(encoded));
+  }
+  return blink::PageState::CreateFromURL(url);
+}
+
+EngineOpening HowTo(WindowOpenDisposition disposition,
+                    const blink::mojom::WindowFeatures& features,
+                    bool clicked) {
+  EnginePlace place = EngineInFront;
+  switch (disposition) {
+    case WindowOpenDisposition::kNewBackgroundTab:
+      place = EngineBehind;
+      break;
+    case WindowOpenDisposition::kNewWindow:
+      place = EngineInWindow;
+      break;
+    case WindowOpenDisposition::kNewPopup:
+      place = EngineInPopup;
+      break;
+    case WindowOpenDisposition::kNewPictureInPicture:
+      place = EngineInFloat;
+      break;
+    default:
+      break;
+  }
+  return {place,
+          clicked,
+          features.has_x ? features.bounds.x() : 0,
+          features.has_y ? features.bounds.y() : 0,
+          features.has_width ? features.bounds.width() : 0,
+          features.has_height ? features.bounds.height() : 0};
+}
+
+EngineMenuKind KindOf(blink::mojom::ContextMenuDataMediaType type) {
+  using Type = blink::mojom::ContextMenuDataMediaType;
+  switch (type) {
+    case Type::kNone:
+      return EngineOnPage;
+    case Type::kImage:
+      return EngineOnImage;
+    case Type::kVideo:
+      return EngineOnVideo;
+    case Type::kAudio:
+      return EngineOnAudio;
+    case Type::kCanvas:
+      return EngineOnCanvas;
+    case Type::kFile:
+    case Type::kPlugin:
+      return EngineOnFile;
+  }
+}
+
+uint32_t CanOf(const content::ContextMenuParams& params) {
+  using Data = blink::ContextMenuData;
+  using Edit = blink::ContextMenuDataEditFlags;
+  uint32_t can = 0;
+  auto set = [&](int from, int flag, EngineMenuCan bit) {
+    can |= from & flag ? bit : 0;
+  };
+  set(params.edit_flags, Edit::kCanUndo, EngineCanUndo);
+  set(params.edit_flags, Edit::kCanRedo, EngineCanRedo);
+  set(params.edit_flags, Edit::kCanCut, EngineCanCut);
+  set(params.edit_flags, Edit::kCanCopy, EngineCanCopy);
+  set(params.edit_flags, Edit::kCanPaste, EngineCanPaste);
+  set(params.edit_flags, Edit::kCanDelete, EngineCanDelete);
+  set(params.edit_flags, Edit::kCanSelectAll, EngineCanSelectAll);
+  if (can & EngineCanPaste) {
+    set(params.edit_flags, Edit::kCanEditRichly, EngineCanPastePlain);
+  }
+  set(params.media_flags, Data::kMediaCanLoop, EngineCanLoop);
+  set(params.media_flags, Data::kMediaCanToggleControls,
+      EngineCanShowControls);
+  set(params.media_flags, Data::kMediaCanPictureInPicture, EngineCanFloat);
+  set(params.media_flags, Data::kMediaLoop, EngineLoops);
+  set(params.media_flags, Data::kMediaControls, EngineShowsControls);
+  set(params.media_flags, Data::kMediaPictureInPicture, EngineFloats);
+  return can;
+}
+
+std::vector<uint8_t> Encoded(const SkBitmap& bitmap) {
+  return gfx::PNGCodec::FastEncodeBGRASkBitmap(bitmap, false)
+      .value_or(std::vector<uint8_t>());
+}
+
+void GiveImage(void* context, EngineImageDone done, const SkBitmap& bitmap) {
+  if (bitmap.drawsNothing()) {
+    done(context, {});
+    return;
+  }
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(&Encoded, bitmap),
+      base::BindOnce(
+          [](void* context, EngineImageDone done, std::vector<uint8_t> png) {
+            done(context, Text(base::as_string_view(png)));
+          },
+          base::Unretained(context), base::Unretained(done)));
+}
+
+void Delete(std::unique_ptr<Tab> tab) {
+  base::SingleThreadTaskRunner::GetCurrentDefault()->DeleteSoon(
+      FROM_HERE, std::move(tab));
+}
+
+std::map<EngineTab, std::unique_ptr<Tab>>& Leaving() {
+  static base::NoDestructor<std::map<EngineTab, std::unique_ptr<Tab>>> leaving;
+  return *leaving;
+}
+
+base::OnceClosure& AllLeft() {
+  static base::NoDestructor<base::OnceClosure> all_left;
+  return *all_left;
+}
+
+void Left(EngineTab id) {
+  auto node = Leaving().extract(id);
+  if (!node.empty()) {
+    Delete(std::move(node.mapped()));
+  }
+  if (Leaving().empty() && AllLeft()) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, std::move(AllLeft()));
+  }
+}
+
+}
+
+EngineTab Tab::Open(content::BrowserContext* context) {
+  content::WebContents::CreateParams params(context);
+  params.initially_hidden = true;
+  return Adopt(content::WebContents::Create(params));
+}
+
+EngineTab Tab::OpenIn(const content::StoragePartitionConfig& space,
+                      content::BrowserContext* context) {
+  if (space.is_default()) {
+    return Open(context);
+  }
+  content::WebContents::CreateParams params(
+      context, content::SiteInstance::CreateForFixedStoragePartition(
+                   context, GURL("https://space.invalid/"), space));
+  params.initially_hidden = true;
+  return Adopt(content::WebContents::Create(params));
+}
+
+EngineTab Tab::Adopt(std::unique_ptr<content::WebContents> contents) {
+  static EngineTab next = 1;
+  EngineTab id = next++;
+  Tabs().emplace(id, std::make_unique<Tab>(id, std::move(contents)));
+  return id;
+}
+
+Tab* Tab::Find(EngineTab id) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  auto it = Tabs().find(id);
+  return it == Tabs().end() ? nullptr : it->second.get();
+}
+
+EngineTab Tab::IdOf(content::WebContents* contents) {
+  for (const auto& [id, tab] : Tabs()) {
+    if (contents && tab->contents_.get() == contents) {
+      return id;
+    }
+  }
+  return 0;
+}
+
+void Tab::Close(EngineTab id) {
+  auto node = Tabs().extract(id);
+  if (node.empty()) {
+    return;
+  }
+  ForgetQuestions(id);
+  std::unique_ptr<Tab> tab = std::move(node.mapped());
+  content::WebContents* contents = tab->contents_.get();
+  if (tab->left_ || !contents->NeedToFireBeforeUnloadOrUnloadEvents()) {
+    Delete(std::move(tab));
+    return;
+  }
+  tab->leaving_ = true;
+  DropView(contents);
+  Leaving().emplace(id, std::move(tab));
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE, base::BindOnce(&Left, id), base::Seconds(1));
+  contents->ClosePage();
+}
+
+void Tab::CloseAll() {
+  Leaving().clear();
+  while (!Tabs().empty()) {
+    EngineTab id = Tabs().begin()->first;
+    ForgetQuestions(id);
+    Tabs().erase(id);
+  }
+}
+
+void Tab::LeaveAll(base::OnceClosure done) {
+  std::vector<EngineTab> ids;
+  for (const auto& [id, tab] : Tabs()) {
+    ids.push_back(id);
+  }
+  for (EngineTab id : ids) {
+    Close(id);
+  }
+  if (Leaving().empty()) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, std::move(done));
+  } else {
+    AllLeft() = std::move(done);
+  }
+}
+
+void Tab::CloseAndTell(EngineTab id) {
+  if (Tabs().contains(id)) {
+    Close(id);
+    Host().closed(id);
+  }
+}
+
+void Tab::ForEach(
+    base::RepeatingCallback<void(content::WebContents*)> callback) {
+  for (const auto& [id, tab] : Tabs()) {
+    callback.Run(tab->contents_.get());
+  }
+}
+
+Tab::Tab(EngineTab id, std::unique_ptr<content::WebContents> contents)
+    : content::WebContentsObserver(contents.get()),
+      id_(id),
+      contents_(std::move(contents)) {
+  contents_->SetDelegate(this);
+  Printer::Attach(contents_.get());
+  if (content::MediaSession* session =
+          content::MediaSession::GetIfExists(contents_.get())) {
+    MediaSessionCreated(session);
+  }
+  Client::Get()->Apply(contents_.get());
+}
+
+Tab::~Tab() {
+  Observe(nullptr);
+  contents_->SetDelegate(nullptr);
+}
+
+bool Tab::Load(std::string_view address) {
+  GURL url(address);
+  if (!IsWeb(url)) {
+    return false;
+  }
+  content::NavigationController::LoadURLParams params(url);
+  params.transition_type = ui::PAGE_TRANSITION_TYPED;
+  contents_->GetController().LoadURLWithParams(params);
+  return true;
+}
+
+void Tab::Do(EngineAction action) {
+  content::NavigationController& history = contents_->GetController();
+  switch (action) {
+    case EngineBack:
+      if (history.CanGoBack()) {
+        history.GoBack();
+      }
+      return;
+    case EngineForward:
+      if (history.CanGoForward()) {
+        history.GoForward();
+      }
+      return;
+    case EngineReload:
+      history.Reload(content::ReloadType::NORMAL, true);
+      return;
+    case EngineStop:
+      contents_->Stop();
+      return;
+    case EngineShow:
+      contents_->WasShown();
+      if (contents_->WasDiscarded()) {
+        history.SetNeedsReload();
+        history.LoadIfNecessary();
+      }
+      return;
+    case EngineHide:
+      contents_->WasHidden();
+      return;
+    case EngineFreeze:
+      if (!Busy()) {
+        contents_->SetPageFrozen(true);
+      }
+      return;
+    case EngineUnload:
+      if (!Busy() && !contents_->WasDiscarded()) {
+        contents_->SetPageFrozen(false);
+        contents_->Discard(base::BindOnce(
+            &EndProcess,
+            contents_->GetPrimaryMainFrame()->GetProcess()->GetID()));
+      }
+      return;
+    case EngineMute:
+      contents_->SetAudioMuted(true);
+      return;
+    case EngineUnmute:
+      contents_->SetAudioMuted(false);
+      return;
+    case EngineExitFullscreen:
+      if (fullscreen_) {
+        contents_->ExitFullscreen(true);
+      }
+      return;
+    case EngineFocus:
+      contents_->Focus();
+      return;
+    case EngineCopy:
+      contents_->Copy();
+      return;
+    case EngineCut:
+      contents_->Cut();
+      return;
+    case EnginePaste:
+      contents_->Paste();
+      return;
+    case EngineSelectAll:
+      contents_->SelectAll();
+      return;
+    case EngineLeave:
+      if (contents_->NeedToFireBeforeUnloadOrUnloadEvents()) {
+        contents_->DispatchBeforeUnload(false);
+      } else {
+        CloseAndTell(id_);
+      }
+      return;
+    case EngineUndo:
+      contents_->Undo();
+      return;
+    case EngineRedo:
+      contents_->Redo();
+      return;
+    case EngineDelete:
+      contents_->Delete();
+      return;
+    case EnginePastePlain:
+      contents_->PasteAndMatchStyle();
+      return;
+    case EngineViewSource:
+      if (!locked_) {
+        contents_->GetPrimaryMainFrame()->ViewSource();
+      }
+      return;
+    case EngineKill:
+      contents_->GetPrimaryMainFrame()->GetProcess()->Shutdown(
+          content::RESULT_CODE_HUNG);
+      return;
+    case EngineStopCapture:
+      StopCapture(id_);
+      return;
+    case EnginePlay:
+    case EnginePause:
+    case EngineNext:
+    case EnginePrevious:
+    case EnginePopOut:
+    case EnginePopIn:
+      Media::Do(contents_.get(), action);
+      return;
+  }
+}
+
+bool Tab::Busy() {
+  return contents_->GetVisibility() == content::Visibility::VISIBLE ||
+         contents_->IsBeingCaptured() || Capturing(id_) ||
+         contents_->HasPictureInPictureVideo();
+}
+
+uint32_t Tab::State() {
+  content::NavigationController& history = contents_->GetController();
+  uint32_t state = 0;
+  auto set = [&](bool on, EngineState bit) { state |= on ? bit : 0; };
+  set(contents_->IsLoading(), EngineIsLoading);
+  set(history.CanGoBack(), EngineCanGoBack);
+  set(history.CanGoForward(), EngineCanGoForward);
+  set(contents_->IsCurrentlyAudible(), EngineIsAudible);
+  set(contents_->IsAudioMuted(), EngineIsMuted);
+  set(fullscreen_, EngineIsFullscreen);
+  set(contents_->IsCrashed(), EngineIsCrashed);
+  set(contents_->GetBrowserContext()->IsOffTheRecord(), EngineIsPrivate);
+  set(contents_->WasDiscarded() || history.NeedsReload(), EngineIsUnloaded);
+  set(stuck_, EngineIsStuck);
+  set(contents_->IsBeingCaptured(), EngineIsShared);
+  set(contents_->HasPictureInPictureVideo(), EngineIsFloating);
+  state |= Capturing(id_);
+  if (content::NavigationEntry* entry = history.GetVisibleEntry()) {
+    const content::SSLStatus& ssl = entry->GetSSL();
+    set(entry->GetURL().SchemeIs(url::kHttpsScheme) && ssl.certificate &&
+            !net::IsCertStatusError(ssl.cert_status) &&
+            ssl.content_status == content::SSLStatus::NORMAL_CONTENT,
+        EngineIsSecure);
+  }
+  return state;
+}
+
+std::string Tab::Read(EngineChange what) {
+  switch (what) {
+    case EngineAddress:
+      return contents_->GetVisibleURL().spec();
+    case EngineTitle:
+      return base::UTF16ToUTF8(contents_->GetTitle());
+    case EngineHover:
+      return hover_.spec();
+    case EngineColor: {
+      std::optional<SkColor> color = contents_->GetThemeColor();
+      return color ? base::HexEncode(std::vector<uint8_t>{
+                         static_cast<uint8_t>(SkColorGetR(*color)),
+                         static_cast<uint8_t>(SkColorGetG(*color)),
+                         static_cast<uint8_t>(SkColorGetB(*color))})
+                   : std::string();
+    }
+    case EngineMatches:
+      return base::NumberToString(match_) + "/" +
+             base::NumberToString(matches_);
+    case EngineProblem:
+      return problem_ ? net::ErrorToShortString(problem_) : std::string();
+    case EngineShield:
+      return shield_;
+    case EngineBadge:
+      return badge_;
+    case EngineHistory:
+      return History();
+    case EngineProgress:
+      return base::NumberToString(
+          contents_->IsLoading()
+              ? static_cast<int>(contents_->GetLoadProgress() * 100)
+              : 100);
+    case EngineMedia:
+      return media_ ? media_->Read() : std::string();
+    case EngineCertificate:
+      return Certificate();
+    case EngineProcess:
+      return base::NumberToString(contents_->GetPrimaryMainFrame()
+                                      ->GetProcess()
+                                      ->GetProcess()
+                                      .Pid());
+    case EngineIcon:
+      for (const auto& icon : contents_->GetFaviconURLs()) {
+        if (icon->icon_type == blink::mojom::FaviconIconType::kFavicon) {
+          return icon->icon_url.spec();
+        }
+      }
+      return std::string();
+    default:
+      return std::string();
+  }
+}
+
+std::string Tab::Certificate() {
+  content::NavigationEntry* entry =
+      contents_->GetController().GetVisibleEntry();
+  if (!entry || !entry->GetSSL().certificate) {
+    return std::string();
+  }
+  const net::X509Certificate& cert = *entry->GetSSL().certificate;
+  base::ListValue chain;
+  chain.Append(base::Base64Encode(
+      net::x509_util::CryptoBufferAsSpan(cert.cert_buffer())));
+  for (const auto& one : cert.intermediate_buffers()) {
+    chain.Append(
+        base::Base64Encode(net::x509_util::CryptoBufferAsSpan(one.get())));
+  }
+  return base::WriteJson(chain).value_or(std::string());
+}
+
+void Tab::MenuDo(EngineMenuAction action) {
+  using Type = blink::mojom::MediaPlayerActionType;
+  content::RenderFrameHost* frame = menu_frame_.AsRenderFrameHostIfValid();
+  if (!frame) {
+    return;
+  }
+  auto play = [&](Type type, bool on) {
+    frame->ExecuteMediaPlayerActionAtLocation(
+        menu_at_, blink::mojom::MediaPlayerAction(type, on));
+  };
+  switch (action) {
+    case EngineCopyImage:
+      frame->CopyImageAt(menu_at_.x(), menu_at_.y());
+      return;
+    case EngineSaveImage:
+      if (menu_image_.SchemeIsHTTPOrHTTPS() || menu_image_.SchemeIsBlob()) {
+        contents_->SaveFrame(
+            menu_image_,
+            content::Referrer::SanitizeForRequest(
+                menu_image_,
+                content::Referrer(
+                    frame->GetLastCommittedURL().GetAsReferrer(),
+                    network::mojom::ReferrerPolicy::
+                        kStrictOriginWhenCrossOrigin)),
+            frame);
+      } else {
+        frame->SaveImageAt(menu_at_.x(), menu_at_.y());
+      }
+      return;
+    case EngineCopyFrame:
+      play(Type::kCopyVideoFrame, true);
+      return;
+    case EngineLoop:
+      play(Type::kLoop, true);
+      return;
+    case EngineUnloop:
+      play(Type::kLoop, false);
+      return;
+    case EngineShowControls:
+      play(Type::kControls, true);
+      return;
+    case EngineHideControls:
+      play(Type::kControls, false);
+      return;
+    case EngineFloat:
+      play(Type::kPictureInPicture, true);
+      return;
+  }
+}
+
+void Tab::Picture(int width, void* context, EngineImageDone done) {
+  content::RenderWidgetHostView* view = contents_->GetRenderWidgetHostView();
+  const gfx::Size size =
+      view ? view->GetVisibleViewportSize() : gfx::Size();
+  if (size.IsEmpty() || width <= 0 || Hidden()) {
+    done(context, {});
+    return;
+  }
+  const int wide = std::min(width, 4 * size.width());
+  view->CopyFromSurface(
+      gfx::Rect(),
+      gfx::Size(wide, std::max(1, wide * size.height() / size.width())),
+      base::Seconds(3),
+      base::BindOnce(
+          [](void* context, EngineImageDone done,
+             const content::CopyFromSurfaceResult& copied) {
+            GiveImage(context, done,
+                      copied.has_value() ? copied->bitmap : SkBitmap());
+          },
+          base::Unretained(context), base::Unretained(done)));
+}
+
+void Tab::Image(const GURL& url,
+                int size,
+                void* context,
+                EngineImageDone done) {
+  if ((!url.SchemeIsHTTPOrHTTPS() && !url.SchemeIs(url::kDataScheme)) ||
+      size <= 0) {
+    done(context, {});
+    return;
+  }
+  contents_->DownloadImage(
+      url, true, gfx::Size(size, size), 0, false,
+      base::BindOnce(
+          [](int size, void* context, EngineImageDone done, int id, int status,
+             const GURL& url, const std::vector<SkBitmap>& bitmaps,
+             const std::vector<gfx::Size>& sizes) {
+            const SkBitmap* best = nullptr;
+            for (const SkBitmap& one : bitmaps) {
+              if (!best ||
+                  (best->width() < size ? one.width() > best->width()
+                                        : one.width() >= size &&
+                                              one.width() < best->width())) {
+                best = &one;
+              }
+            }
+            GiveImage(context, done, best ? *best : SkBitmap());
+          },
+          size, base::Unretained(context), base::Unretained(done)));
+}
+
+bool Tab::SavePage(const base::FilePath& file) {
+  if (!file.IsAbsolute() || file.ReferencesParent() || Hidden()) {
+    return false;
+  }
+  if (file.MatchesExtension(".mhtml")) {
+    contents_->GenerateMHTML(content::MHTMLGenerationParams(file),
+                             base::DoNothing());
+    return true;
+  }
+  return contents_->SavePage(
+      file,
+      file.RemoveExtension().InsertBeforeExtensionASCII("_files"),
+      content::SAVE_PAGE_TYPE_AS_COMPLETE_HTML);
+}
+
+std::string Tab::History() {
+  content::NavigationController& history = contents_->GetController();
+  const bool secret = contents_->GetBrowserContext()->IsOffTheRecord();
+  base::ListValue pages;
+  int at = 0;
+  for (int i = 0; i < history.GetEntryCount(); ++i) {
+    content::NavigationEntry* entry = history.GetEntryAtIndex(i);
+    if (entry->IsInitialEntry() || !IsWeb(entry->GetURL())) {
+      continue;
+    }
+    if (i <= history.GetLastCommittedEntryIndex()) {
+      at = static_cast<int>(pages.size());
+    }
+    auto page = base::DictValue()
+                    .Set("address", entry->GetURL().spec())
+                    .Set("title", entry->GetTitle())
+                    .Set("posted", entry->GetHasPostData());
+    if (!secret) {
+      page.Set("state",
+               base::Base64Encode(entry->GetPageState().ToEncodedData()));
+    }
+    pages.Append(std::move(page));
+  }
+  return pages.empty()
+             ? std::string()
+             : base::WriteJson(
+                   base::DictValue().Set("at", at).Set("pages",
+                                                       std::move(pages)))
+                   .value_or(std::string());
+}
+
+bool Tab::Restore(std::string_view text) {
+  content::NavigationController& history = contents_->GetController();
+  std::optional<base::DictValue> saved =
+      base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC);
+  const base::ListValue* pages = saved ? saved->FindList("pages") : nullptr;
+  if (!pages || pages->empty() || pages->size() > kMostPages ||
+      history.GetPendingEntry() ||
+      !history.GetLastCommittedEntry()->IsInitialEntry()) {
+    return false;
+  }
+  auto places = content::NavigationEntryRestoreContext::Create();
+  std::vector<std::unique_ptr<content::NavigationEntry>> entries;
+  for (const base::Value& value : *pages) {
+    const base::DictValue* page = value.GetIfDict();
+    const std::string* address = page ? page->FindString("address") : nullptr;
+    const std::string* title = page ? page->FindString("title") : nullptr;
+    const GURL url(address ? *address : std::string());
+    if (!IsWeb(url)) {
+      return false;
+    }
+    auto entry = content::NavigationController::CreateNavigationEntry(
+        url, content::Referrer(), std::nullopt, std::nullopt,
+        ui::PAGE_TRANSITION_RELOAD, false, std::string(),
+        contents_->GetBrowserContext(), nullptr);
+    entry->SetPageState(StateOf(url, page->FindString("state")), places.get());
+    entry->SetTitle(base::UTF8ToUTF16(title ? *title : std::string()));
+    entry->SetHasPostData(page->FindBool("posted").value_or(false));
+    entries.push_back(std::move(entry));
+  }
+  history.Restore(std::clamp(saved->FindInt("at").value_or(0), 0,
+                             static_cast<int>(entries.size()) - 1),
+                  content::RestoreType::kRestored, &entries);
+  if (contents_->GetVisibility() == content::Visibility::VISIBLE) {
+    history.LoadIfNecessary();
+  }
+  Changed(EngineAddress | EngineTitle | EngineHistory);
+  return true;
+}
+
+void Tab::ShowBadge(std::string text) {
+  if (badge_ != text) {
+    badge_ = std::move(text);
+    Changed(EngineBadge);
+  }
+}
+
+void Tab::MediaSessionCreated(content::MediaSession* session) {
+  media_ = std::make_unique<Media>(
+      session,
+      base::BindRepeating(&Tab::Changed, base::Unretained(this), EngineMedia));
+}
+
+void Tab::LoadProgressChanged(double progress) {
+  Changed(EngineProgress);
+}
+
+void Tab::OnCapabilityTypesChanged(
+    content::WebContentsCapabilityType type,
+    bool used) {
+  Changed(EngineCapture);
+}
+
+void Tab::MediaPictureInPictureChanged(bool on) {
+  Changed(EngineMedia);
+}
+
+void Tab::NavigationEntryCommitted(
+    const content::LoadCommittedDetails& details) {
+  Changed(EngineHistory);
+}
+
+void Tab::NavigationListPruned(const content::PrunedDetails& details) {
+  Changed(EngineHistory);
+}
+
+void Tab::NavigationEntriesDeleted() {
+  Changed(EngineHistory);
+}
+
+void Tab::Search(std::string_view text, bool forward, bool again) {
+  if (text.empty()) {
+    StopSearch();
+    return;
+  }
+  auto options = blink::mojom::FindOptions::New();
+  options->forward = forward;
+  options->new_session = !again;
+  contents_->Find(base::UTF8ToUTF16(text), std::move(options), false,
+                  [this](int request) { search_ = request; });
+}
+
+void Tab::Lock(bool on) {
+  locked_ = on;
+  if (on) {
+    Tools::Close(contents_.get());
+  }
+}
+
+Visited* Tab::Visits() {
+  return static_cast<Profile*>(contents_->GetBrowserContext())->visited();
+}
+
+void Tab::ReadyToCommitNavigation(content::NavigationHandle* handle) {
+  if (Visited* visited = Visits()) {
+    visited->Committing(handle);
+  }
+}
+
+void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
+  if (Visited* visited = Visits()) {
+    visited->Committed(handle);
+  }
+  if (handle->IsInPrimaryMainFrame() && !handle->IsSameDocument()) {
+    Forget(std::exchange(waiting_, 0));
+  }
+  if (!handle->IsInPrimaryMainFrame() || !handle->HasCommitted() ||
+      handle->IsSameDocument()) {
+    return;
+  }
+  LeaveQuestions(id_);
+  locked_ = false;
+  problem_ = handle->IsErrorPage() ? handle->GetNetErrorCode() : 0;
+  shield_.clear();
+  if (!handle->IsSameOrigin()) {
+    ShowBadge(std::string());
+  }
+  const net::HttpResponseHeaders* headers = handle->GetResponseHeaders();
+  if (headers && handle->GetURL().SchemeIs(url::kHttpsScheme)) {
+    const std::string wanted =
+        headers->GetNormalizedHeader("Page-Shield").value_or(std::string());
+    for (std::string_view one :
+         base::SplitStringPiece(wanted, ",", base::TRIM_WHITESPACE,
+                                base::SPLIT_WANT_NONEMPTY)) {
+      if (one == "capture" || one == "tools") {
+        shield_ += (shield_.empty() ? "" : ",") + std::string(one);
+      }
+    }
+  }
+  Changed(EngineProblem | EngineShield);
+}
+
+void Tab::DOMContentLoaded(content::RenderFrameHost* frame) {
+  if (!frame->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() || locked_ ||
+      frame->IsErrorDocument()) {
+    return;
+  }
+  const bool secret = frame->GetBrowserContext()->IsOffTheRecord();
+  for (const auto& [id, script] : Scripts()) {
+    if ((script.frames || frame->IsInPrimaryMainFrame()) &&
+        (script.secret || !secret)) {
+      if (Places().size() > kMostPlaces) {
+        std::erase_if(Places(), [](const auto& entry) {
+          return !entry.second.frame.AsRenderFrameHostIfValid();
+        });
+      }
+      const EngineRequest page = NextRequest();
+      Places().emplace(page, Place{frame->GetWeakDocumentPtr(), id});
+      frame->ExecuteJavaScriptInIsolatedWorld(
+          script.code, base::BindOnce(&Said, page), kWorld);
+    }
+  }
+}
+
+bool Tab::HandleKeyboardEvent(content::WebContents* source,
+                              const input::NativeWebKeyboardEvent& event) {
+  return PassKey(event);
+}
+
+void Tab::PrintCrossProcessSubframe(content::WebContents* contents,
+                                    const gfx::Rect& rect,
+                                    int cookie,
+                                    content::RenderFrameHost* frame) const {
+  if (auto* client =
+          printing::PrintCompositeClient::FromWebContents(contents)) {
+    client->PrintCrossProcessSubframe(rect, cookie, frame);
+  }
+}
+
+void Tab::StopSearch() {
+  contents_->StopFinding(content::STOP_FIND_ACTION_KEEP_SELECTION);
+  search_ = matches_ = match_ = 0;
+  Changed(EngineMatches);
+}
+
+void Tab::DidReceiveFindReply(int request,
+                              int count,
+                              const gfx::Rect& selection,
+                              int current,
+                              bool final_update) {
+  if (request != search_) {
+    return;
+  }
+  if (count >= 0) {
+    matches_ = count;
+  }
+  if (current >= 0) {
+    match_ = current;
+  }
+  Changed(EngineMatches);
+}
+
+void Tab::Changed(uint32_t changes) {
+  if (Find(id_) == this) {
+    Host().changed(id_, changes);
+  }
+}
+
+content::WebContents* Tab::OpenURLFromTab(
+    content::WebContents* source,
+    const content::OpenURLParams& params,
+    base::OnceCallback<void(content::NavigationHandle&)> callback) {
+  content::WebContents* target = source;
+  if (params.disposition != WindowOpenDisposition::kCurrentTab) {
+    EngineTab id =
+        OpenIn(source->GetPrimaryMainFrame()->GetStoragePartition()->GetConfig(),
+               source->GetBrowserContext());
+    const EngineOpening how =
+        HowTo(params.disposition, blink::mojom::WindowFeatures(),
+              params.user_gesture);
+    if (!Host().opened(id_, id, &how)) {
+      Close(id);
+      return nullptr;
+    }
+    Tab* tab = Find(id);
+    if (!tab) {
+      return nullptr;
+    }
+    target = tab->contents_.get();
+  }
+  base::WeakPtr<content::NavigationHandle> navigation =
+      target->GetController().LoadURLWithParams(
+          content::NavigationController::LoadURLParams(params));
+  if (callback && navigation) {
+    std::move(callback).Run(*navigation);
+  }
+  return target;
+}
+
+content::WebContents* Tab::AddNewContents(
+    content::WebContents* source,
+    std::unique_ptr<content::WebContents> contents,
+    const GURL& url,
+    WindowOpenDisposition disposition,
+    const blink::mojom::WindowFeatures& features,
+    bool clicked,
+    bool* blocked) {
+  using Floats = content::PictureInPictureWindowController;
+  const bool floats =
+      disposition == WindowOpenDisposition::kNewPictureInPicture;
+  if (floats) {
+    Floats::GetOrCreateDocumentPictureInPictureController(contents_.get())
+        ->Close(true);
+  }
+  EngineOpening how = HowTo(disposition, features, clicked);
+  if (const auto& wanted = contents->GetPictureInPictureOptions()) {
+    how.width = static_cast<int32_t>(std::min<uint64_t>(wanted->width, 9999));
+    how.height = static_cast<int32_t>(std::min<uint64_t>(wanted->height, 9999));
+  }
+  EngineTab id = Adopt(std::move(contents));
+  if (!Host().opened(id_, id, &how)) {
+    Close(id);
+    if (blocked) {
+      *blocked = true;
+    }
+    return nullptr;
+  }
+  Tab* tab = Find(id);
+  if (!tab) {
+    return nullptr;
+  }
+  if (floats) {
+    auto* window =
+        Floats::GetOrCreateDocumentPictureInPictureController(contents_.get());
+    window->SetChildWebContents(tab->contents_.get());
+    window->Show();
+  }
+  return tab->contents_.get();
+}
+
+void Tab::ActivateContents(content::WebContents* source) {
+  Changed(EngineAttention);
+}
+
+void Tab::RendererUnresponsive(content::WebContents* source,
+                               content::RenderWidgetHost* widget,
+                               base::RepeatingClosure wait) {
+  wait.Run();
+  if (!std::exchange(stuck_, true)) {
+    Changed(EngineStuck);
+  }
+}
+
+void Tab::RendererResponsive(content::WebContents* source,
+                             content::RenderWidgetHost* widget) {
+  if (std::exchange(stuck_, false)) {
+    Changed(EngineStuck);
+  }
+}
+
+bool Tab::ShowRepostFormWarningDialog(content::WebContents* source) {
+  Ask(id_, EngineAskRepost, SiteOf(contents_->GetPrimaryMainFrame()), "",
+      base::BindOnce(
+          [](base::WeakPtr<content::WebContents> contents, bool yes,
+             const std::string&) {
+            if (!contents) {
+              return;
+            }
+            if (yes) {
+              contents->GetController().ContinuePendingReload();
+            } else {
+              contents->GetController().CancelPendingReload();
+            }
+          },
+          contents_->GetWeakPtr()));
+  return true;
+}
+
+void Tab::RegisterProtocolHandler(content::RenderFrameHost* frame,
+                                  const std::string& protocol,
+                                  const GURL& url,
+                                  bool clicked) {
+  if (clicked && frame->IsInPrimaryMainFrame()) {
+    Ask(id_, EngineAskHandler, SiteOf(frame), Joined({protocol, url.spec()}),
+        base::DoNothing());
+  }
+}
+
+std::unique_ptr<content::EyeDropper> Tab::OpenEyeDropper(
+    content::RenderFrameHost* frame,
+    content::EyeDropperListener* listener) {
+  return MakeDropper(listener);
+}
+
+bool Tab::IsBackForwardCacheSupported(content::WebContents& contents) {
+  return true;
+}
+
+content::PictureInPictureResult Tab::EnterPictureInPicture(
+    content::WebContents* contents) {
+  return Hidden() ? content::PictureInPictureResult::kNotSupported
+                  : content::PictureInPictureResult::kSuccess;
+}
+
+void Tab::NavigationStateChanged(content::WebContents* source,
+                                 content::InvalidateTypes changes) {
+  uint32_t changed = 0;
+  if (changes & content::INVALIDATE_TYPE_URL) {
+    changed |= EngineAddress;
+  }
+  if (changes & content::INVALIDATE_TYPE_TITLE) {
+    changed |= EngineTitle;
+  }
+  if (changes & content::INVALIDATE_TYPE_LOAD) {
+    changed |= EngineLoading;
+  }
+  if (changed) {
+    Changed(changed);
+  }
+}
+
+void Tab::VisibleSecurityStateChanged(content::WebContents* source) {
+  Changed(EngineSecurity);
+}
+
+void Tab::LoadingStateChanged(content::WebContents* source, bool show) {
+  Changed(EngineLoading);
+}
+
+void Tab::BeforeUnloadFired(content::WebContents* source,
+                            bool proceed,
+                            bool* proceed_to_fire_unload) {
+  *proceed_to_fire_unload = proceed;
+}
+
+void Tab::CloseContents(content::WebContents* source) {
+  left_ = true;
+  if (leaving_) {
+    Left(id_);
+    return;
+  }
+  CloseAndTell(id_);
+}
+
+void Tab::UpdateTargetURL(content::WebContents* source, const GURL& url) {
+  if (hover_ != url) {
+    hover_ = url;
+    Changed(EngineHover);
+  }
+}
+
+bool Tab::HandleContextMenu(content::RenderFrameHost& frame,
+                            const content::ContextMenuParams& params) {
+  const std::string link = params.link_url.spec();
+  const std::string image = params.src_url.spec();
+  const std::string selection = base::UTF16ToUTF8(params.selection_text);
+  const std::string misspelled = base::UTF16ToUTF8(params.misspelled_word);
+  const std::string title = base::UTF16ToUTF8(params.link_text);
+  const std::string address = params.is_subframe ? params.frame_url.spec() : "";
+  std::vector<std::string> words;
+  for (const std::u16string& word : params.dictionary_suggestions) {
+    words.push_back(base::UTF16ToUTF8(word));
+  }
+  const std::string suggestions = Joined(words);
+  menu_frame_ = frame.GetWeakDocumentPtr();
+  menu_at_ = gfx::Point(params.x, params.y);
+  menu_image_ = params.src_url;
+  EngineMenu menu = {params.x,
+                     params.y,
+                     Text(link),
+                     Text(image),
+                     Text(selection),
+                     Text(misspelled),
+                     Text(suggestions),
+                     Text(title),
+                     Text(address),
+                     KindOf(params.media_type),
+                     CanOf(params),
+                     params.is_editable};
+  Host().menu(id_, &menu);
+  return true;
+}
+
+content::JavaScriptDialogManager* Tab::GetJavaScriptDialogManager(
+    content::WebContents* source) {
+  return this;
+}
+
+void Tab::RunFileChooser(content::RenderFrameHost* frame,
+                         scoped_refptr<content::FileSelectListener> listener,
+                         const blink::mojom::FileChooserParams& params) {
+  using Mode = blink::mojom::FileChooserParams::Mode;
+  const Mode mode = params.mode;
+  if (mode != Mode::kOpen && mode != Mode::kOpenMultiple &&
+      mode != Mode::kUploadFolder) {
+    listener->FileSelectionCanceled();
+    return;
+  }
+  std::string detail = mode == Mode::kOpenMultiple   ? "many"
+                       : mode == Mode::kUploadFolder ? "folder"
+                                                     : "one";
+  for (const std::u16string& type : params.accept_types) {
+    detail += "," + base::UTF16ToUTF8(type);
+  }
+  Ask(id_, EngineAskFiles, SiteOf(frame), detail,
+      base::BindOnce(
+          [](scoped_refptr<content::FileSelectListener> listener, Mode mode,
+             bool yes, const std::string& text) {
+            if (yes && mode == Mode::kUploadFolder) {
+              const base::FilePath folder(text);
+              if (!folder.IsAbsolute() || folder.ReferencesParent()) {
+                listener->FileSelectionCanceled();
+                return;
+              }
+              base::ThreadPool::PostTaskAndReplyWithResult(
+                  FROM_HERE, {base::MayBlock()},
+                  base::BindOnce(&FilesIn, folder),
+                  base::BindOnce(
+                      [](scoped_refptr<content::FileSelectListener> listener,
+                         const base::FilePath& folder,
+                         std::vector<blink::mojom::FileChooserFileInfoPtr>
+                             files) {
+                        listener->FileSelected(std::move(files), folder,
+                                               Mode::kUploadFolder);
+                      },
+                      listener, folder));
+              return;
+            }
+            std::vector<blink::mojom::FileChooserFileInfoPtr> files;
+            for (const std::string& name :
+                 base::SplitString(text, std::string_view("\0", 1),
+                                   base::KEEP_WHITESPACE,
+                                   base::SPLIT_WANT_NONEMPTY)) {
+              base::FilePath path(name);
+              if (path.IsAbsolute() && !path.ReferencesParent()) {
+                files.push_back(
+                    blink::mojom::FileChooserFileInfo::NewNativeFile(
+                        blink::mojom::NativeFileInfo::New(
+                            path, std::u16string(),
+                            std::vector<std::u16string>())));
+              }
+            }
+            if (!yes || files.empty() ||
+                (mode == Mode::kOpen && files.size() > 1)) {
+              listener->FileSelectionCanceled();
+              return;
+            }
+            listener->FileSelected(std::move(files), base::FilePath(), mode);
+          },
+          std::move(listener), mode));
+}
+
+void Tab::EnterFullscreenModeForTab(
+    content::RenderFrameHost* frame,
+    const blink::mojom::FullscreenOptions& options) {
+  fullscreen_ = true;
+  Changed(EngineFullscreen);
+}
+
+void Tab::ExitFullscreenModeForTab(content::WebContents* contents) {
+  fullscreen_ = false;
+  Changed(EngineFullscreen);
+}
+
+bool Tab::IsFullscreenForTabOrPending(const content::WebContents* contents) {
+  return fullscreen_;
+}
+
+void Tab::RequestPointerLock(content::WebContents* contents,
+                             bool clicked,
+                             bool last_unlocked_by_target) {
+  contents->GotResponseToPointerLockRequest(
+      clicked || last_unlocked_by_target
+          ? blink::mojom::PointerLockResult::kSuccess
+          : blink::mojom::PointerLockResult::kRequiresUserGesture);
+}
+
+void Tab::RequestMediaAccessPermission(
+    content::WebContents* contents,
+    const content::MediaStreamRequest& request,
+    content::MediaResponseCallback callback) {
+  Capture(id_, contents, request, std::move(callback));
+}
+
+bool Tab::CheckMediaAccessPermission(content::RenderFrameHost* frame,
+                                     const url::Origin& origin,
+                                     blink::mojom::MediaStreamType type) {
+  return false;
+}
+
+void Tab::PrimaryMainFrameRenderProcessGone(base::TerminationStatus status) {
+  Changed(EngineCrash);
+}
+
+void Tab::OnAudioStateChanged(bool audible) {
+  Changed(EngineAudio);
+}
+
+void Tab::DidUpdateAudioMutingState(bool muted) {
+  Changed(EngineAudio);
+}
+
+void Tab::DidChangeThemeColor() {
+  Changed(EngineColor);
+}
+
+void Tab::DidUpdateFaviconURL(
+    content::RenderFrameHost* frame,
+    const std::vector<blink::mojom::FaviconURLPtr>& candidates,
+    blink::mojom::FaviconUpdateReason reason) {
+  if (frame->IsInPrimaryMainFrame()) {
+    Changed(EngineIcon);
+  }
+}
+
+void Tab::RunJavaScriptDialog(content::WebContents* contents,
+                              content::RenderFrameHost* frame,
+                              content::JavaScriptDialogType type,
+                              const std::u16string& message,
+                              const std::u16string& text,
+                              DialogClosedCallback callback,
+                              bool* suppressed) {
+  EngineQuestion question = EngineAskAlert;
+  std::string detail = base::UTF16ToUTF8(message);
+  if (type == content::JAVASCRIPT_DIALOG_TYPE_CONFIRM) {
+    question = EngineAskConfirm;
+  } else if (type == content::JAVASCRIPT_DIALOG_TYPE_PROMPT) {
+    question = EngineAskPrompt;
+    detail += std::string(1, '\0') + base::UTF16ToUTF8(text);
+  }
+  Ask(id_, question, SiteOf(frame), detail,
+      base::BindOnce(
+          [](DialogClosedCallback callback, bool yes,
+             const std::string& text) {
+            std::move(callback).Run(yes, base::UTF8ToUTF16(text));
+          },
+          std::move(callback)));
+}
+
+void Tab::RunBeforeUnloadDialog(content::WebContents* contents,
+                                content::RenderFrameHost* frame,
+                                bool reload,
+                                DialogClosedCallback callback) {
+  Ask(id_, EngineAskLeave, SiteOf(frame), reload ? "reload" : "leave",
+      base::BindOnce(
+          [](DialogClosedCallback callback, bool yes, const std::string&) {
+            std::move(callback).Run(yes, std::u16string());
+          },
+          std::move(callback)));
+}
+
+void Tab::CancelDialogs(content::WebContents* contents, bool reset) {
+  LeaveQuestions(id_);
+}
+
+}
+
+EngineTab EngineOpen(bool secret) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  content::BrowserContext* profile = engine::Client::Get()->profile(secret);
+  return profile ? engine::Tab::Open(profile) : 0;
+}
+
+EngineTab EngineOpenSpace(EngineText name) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  content::BrowserContext* profile = engine::Client::Get()->profile(false);
+  const std::string_view space = engine::View(name);
+  if (!profile || space.empty()) {
+    return 0;
+  }
+  return engine::Tab::OpenIn(
+      content::StoragePartitionConfig::Create(profile, "space", space, false),
+      profile);
+}
+
+void EngineClose(EngineTab tab) {
+  if (engine::Tab::Find(tab)) {
+    engine::Tab::Close(tab);
+  }
+}
+
+void* EngineView(EngineTab tab) {
+  return engine::NativeView(tab);
+}
+
+bool EngineLoad(EngineTab tab, EngineText address) {
+  engine::Tab* found = engine::Tab::Find(tab);
+  return found && found->Load(engine::View(address));
+}
+
+void EngineDo(EngineTab tab, EngineAction action) {
+  if (engine::Tab* found = engine::Tab::Find(tab)) {
+    found->Do(action);
+  }
+}
+
+void EngineMenuDo(EngineTab tab, EngineMenuAction action) {
+  if (engine::Tab* found = engine::Tab::Find(tab)) {
+    found->MenuDo(action);
+  }
+}
+
+void EngineSeek(EngineTab tab, double seconds) {
+  engine::Tab* found = engine::Tab::Find(tab);
+  if (found && std::isfinite(seconds) && seconds >= 0) {
+    engine::Media::Seek(found->web_contents(), seconds);
+  }
+}
+
+void EnginePicture(EngineTab tab,
+                   int32_t width,
+                   void* context,
+                   EngineImageDone done) {
+  if (engine::Tab* found = engine::Tab::Find(tab)) {
+    found->Picture(width, context, done);
+  } else {
+    done(context, {});
+  }
+}
+
+void EngineImage(EngineTab tab,
+                 EngineText address,
+                 int32_t size,
+                 void* context,
+                 EngineImageDone done) {
+  if (engine::Tab* found = engine::Tab::Find(tab)) {
+    found->Image(GURL(engine::View(address)), size, context, done);
+  } else {
+    done(context, {});
+  }
+}
+
+bool EngineSavePage(EngineTab tab, EngineText file) {
+  engine::Tab* found = engine::Tab::Find(tab);
+  return found && found->SavePage(base::FilePath(engine::View(file)));
+}
+
+void EngineGo(EngineTab tab, int32_t steps) {
+  if (engine::Tab* found = engine::Tab::Find(tab)) {
+    content::NavigationController& history =
+        found->web_contents()->GetController();
+    if (steps && history.CanGoToOffset(steps)) {
+      history.GoToOffset(steps);
+    }
+  }
+}
+
+bool EngineRestore(EngineTab tab, EngineText history) {
+  engine::Tab* found = engine::Tab::Find(tab);
+  return found && found->Restore(engine::View(history));
+}
+
+void EngineZoom(EngineTab tab, double percent) {
+  engine::Tab* found = engine::Tab::Find(tab);
+  if (found && std::isfinite(percent)) {
+    content::HostZoomMap::SetZoomLevel(
+        found->web_contents(),
+        blink::ZoomFactorToZoomLevel(std::clamp(percent, 25.0, 500.0) / 100));
+  }
+}
+
+uint32_t EngineGet(EngineTab tab) {
+  engine::Tab* found = engine::Tab::Find(tab);
+  return found ? found->State() : 0;
+}
+
+size_t EngineRead(EngineTab tab, EngineChange what, char* out, size_t room) {
+  engine::Tab* found = engine::Tab::Find(tab);
+  if (!found) {
+    return 0;
+  }
+  const std::string text = found->Read(what);
+  if (out) {
+    text.copy(out, std::min(room, text.size()));
+  }
+  return text.size();
+}
+
+void EngineFind(EngineTab tab, EngineText text, bool forward, bool again) {
+  if (engine::Tab* found = engine::Tab::Find(tab)) {
+    found->Search(engine::View(text), forward, again);
+  }
+}
+
+void EngineFindStop(EngineTab tab) {
+  if (engine::Tab* found = engine::Tab::Find(tab)) {
+    found->StopSearch();
+  }
+}
+
+EngineTab EngineInspect(EngineTab tab, int32_t x, int32_t y) {
+  engine::Tab* found = engine::Tab::Find(tab);
+  return found && !found->locked()
+             ? engine::Tools::Open(found->web_contents(), x, y)
+             : 0;
+}
+
+EngineRequest EngineAddScript(EngineText code, bool frames, bool secret) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  const std::string_view text = engine::View(code);
+  if (text.empty()) {
+    return 0;
+  }
+  const EngineRequest id = engine::NextRequest();
+  engine::Scripts().emplace(
+      id, engine::Script{base::UTF8ToUTF16(text), frames, secret});
+  return id;
+}
+
+void EngineRemoveScript(EngineRequest script) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  engine::Scripts().erase(script);
+}
+
+void EngineSay(EngineRequest page, EngineText code) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  auto found = engine::Places().find(page);
+  if (found == engine::Places().end()) {
+    return;
+  }
+  if (content::RenderFrameHost* frame =
+          found->second.frame.AsRenderFrameHostIfValid()) {
+    frame->ExecuteJavaScriptInIsolatedWorld(
+        base::UTF8ToUTF16(engine::View(code)),
+        base::BindOnce(&engine::Said, page), engine::kWorld);
+  } else {
+    engine::Places().erase(found);
+  }
+}
+
+void EngineLock(EngineTab tab, bool on) {
+  if (engine::Tab* found = engine::Tab::Find(tab)) {
+    found->Lock(on);
+  }
+}
+
+void EnginePrint(EngineTab tab) {
+  engine::Tab* found = engine::Tab::Find(tab);
+  if (engine::Printer* printer =
+          found ? engine::Printer::FromWebContents(found->web_contents())
+                : nullptr) {
+    printer->Print();
+  }
+}
+
+void EngineSave(EngineTab tab, EngineText address) {
+  engine::Tab* found = engine::Tab::Find(tab);
+  const GURL url(engine::View(address));
+  if (found && (url.SchemeIsHTTPOrHTTPS() || url.SchemeIsBlob() ||
+                url.SchemeIs(url::kDataScheme))) {
+    content::WebContents* contents = found->web_contents();
+    contents->SaveFrame(url, content::Referrer(),
+                        contents->GetPrimaryMainFrame());
+  }
+}
+
+void EngineReplace(EngineTab tab, EngineText word) {
+  if (engine::Tab* found = engine::Tab::Find(tab)) {
+    found->web_contents()->ReplaceMisspelling(
+        base::UTF8ToUTF16(engine::View(word)));
+  }
+}

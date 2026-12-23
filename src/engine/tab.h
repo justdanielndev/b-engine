@@ -1,0 +1,202 @@
+#ifndef ENGINE_TAB_H_
+#define ENGINE_TAB_H_
+
+#include <memory>
+#include <string>
+#include <string_view>
+
+#include "base/files/file_path.h"
+#include "base/functional/callback.h"
+#include "content/public/browser/javascript_dialog_manager.h"
+#include "content/public/browser/web_contents_delegate.h"
+#include "content/public/browser/weak_document_ptr.h"
+#include "content/public/browser/web_contents_observer.h"
+#include "engine/engine.h"
+#include "engine/media.h"
+#include "ui/gfx/geometry/point.h"
+
+namespace engine {
+
+class Visited;
+
+class Tab : public content::WebContentsDelegate,
+            public content::WebContentsObserver,
+            public content::JavaScriptDialogManager {
+ public:
+  static EngineTab Open(content::BrowserContext* context);
+  static EngineTab OpenIn(const content::StoragePartitionConfig& space,
+                          content::BrowserContext* context);
+  static EngineTab Adopt(std::unique_ptr<content::WebContents> contents);
+  static Tab* Find(EngineTab id);
+  static EngineTab IdOf(content::WebContents* contents);
+  static void Close(EngineTab id);
+  static void CloseAll();
+  static void LeaveAll(base::OnceClosure done);
+  static void CloseAndTell(EngineTab id);
+  static void ForEach(
+      base::RepeatingCallback<void(content::WebContents*)> callback);
+
+  Tab(EngineTab id, std::unique_ptr<content::WebContents> contents);
+  Tab(const Tab&) = delete;
+  Tab& operator=(const Tab&) = delete;
+  ~Tab() override;
+
+  bool Load(std::string_view address);
+  void Do(EngineAction action);
+  uint32_t State();
+  std::string Read(EngineChange what);
+  void Search(std::string_view text, bool forward, bool again);
+  void StopSearch();
+  void Lock(bool on);
+  void PopupBlocked() { Changed(EnginePopup); }
+  void ShowBadge(std::string text);
+  void Waiting(EngineRequest request) { waiting_ = request; }
+  bool Restore(std::string_view text);
+  void MenuDo(EngineMenuAction action);
+  void Picture(int width, void* context, EngineImageDone done);
+  void Image(const GURL& url, int size, void* context, EngineImageDone done);
+  bool SavePage(const base::FilePath& file);
+  bool Hidden() const { return shield_.find("capture") != std::string::npos; }
+  void Changed(uint32_t changes);
+  bool locked() const { return locked_; }
+
+ private:
+  bool Busy();
+  Visited* Visits();
+  std::string History();
+  std::string Certificate();
+
+  content::WebContents* OpenURLFromTab(
+      content::WebContents* source,
+      const content::OpenURLParams& params,
+      base::OnceCallback<void(content::NavigationHandle&)> callback) override;
+  content::WebContents* AddNewContents(
+      content::WebContents* source,
+      std::unique_ptr<content::WebContents> contents,
+      const GURL& url,
+      WindowOpenDisposition disposition,
+      const blink::mojom::WindowFeatures& features,
+      bool clicked,
+      bool* blocked) override;
+  void NavigationStateChanged(content::WebContents* source,
+                              content::InvalidateTypes changes) override;
+  void VisibleSecurityStateChanged(content::WebContents* source) override;
+  void LoadingStateChanged(content::WebContents* source, bool show) override;
+  void CloseContents(content::WebContents* source) override;
+  void BeforeUnloadFired(content::WebContents* source,
+                         bool proceed,
+                         bool* proceed_to_fire_unload) override;
+  void ActivateContents(content::WebContents* source) override;
+  void RendererUnresponsive(content::WebContents* source,
+                            content::RenderWidgetHost* widget,
+                            base::RepeatingClosure wait) override;
+  void RendererResponsive(content::WebContents* source,
+                          content::RenderWidgetHost* widget) override;
+  bool ShowRepostFormWarningDialog(content::WebContents* source) override;
+  void RegisterProtocolHandler(content::RenderFrameHost* frame,
+                               const std::string& protocol,
+                               const GURL& url,
+                               bool clicked) override;
+  std::unique_ptr<content::EyeDropper> OpenEyeDropper(
+      content::RenderFrameHost* frame,
+      content::EyeDropperListener* listener) override;
+  bool IsBackForwardCacheSupported(content::WebContents& contents) override;
+  content::PictureInPictureResult EnterPictureInPicture(
+      content::WebContents* contents) override;
+  void UpdateTargetURL(content::WebContents* source, const GURL& url) override;
+  bool HandleContextMenu(content::RenderFrameHost& frame,
+                         const content::ContextMenuParams& params) override;
+  content::JavaScriptDialogManager* GetJavaScriptDialogManager(
+      content::WebContents* source) override;
+  void RunFileChooser(content::RenderFrameHost* frame,
+                      scoped_refptr<content::FileSelectListener> listener,
+                      const blink::mojom::FileChooserParams& params) override;
+  void EnterFullscreenModeForTab(
+      content::RenderFrameHost* frame,
+      const blink::mojom::FullscreenOptions& options) override;
+  void ExitFullscreenModeForTab(content::WebContents* contents) override;
+  bool IsFullscreenForTabOrPending(
+      const content::WebContents* contents) override;
+  bool HandleKeyboardEvent(
+      content::WebContents* source,
+      const input::NativeWebKeyboardEvent& event) override;
+  void PrintCrossProcessSubframe(
+      content::WebContents* contents,
+      const gfx::Rect& rect,
+      int cookie,
+      content::RenderFrameHost* frame) const override;
+  void RequestPointerLock(content::WebContents* contents,
+                          bool clicked,
+                          bool last_unlocked_by_target) override;
+  void RequestMediaAccessPermission(
+      content::WebContents* contents,
+      const content::MediaStreamRequest& request,
+      content::MediaResponseCallback callback) override;
+  bool CheckMediaAccessPermission(content::RenderFrameHost* frame,
+                                  const url::Origin& origin,
+                                  blink::mojom::MediaStreamType type) override;
+
+  void DidReceiveFindReply(int request,
+                           int count,
+                           const gfx::Rect& selection,
+                           int current,
+                           bool final_update) override;
+  void ReadyToCommitNavigation(content::NavigationHandle* handle) override;
+  void DidFinishNavigation(content::NavigationHandle* handle) override;
+  void MediaSessionCreated(content::MediaSession* session) override;
+  void LoadProgressChanged(double progress) override;
+  void OnCapabilityTypesChanged(content::WebContentsCapabilityType type,
+                                bool used) override;
+  void MediaPictureInPictureChanged(bool on) override;
+  void NavigationEntryCommitted(
+      const content::LoadCommittedDetails& details) override;
+  void NavigationListPruned(const content::PrunedDetails& details) override;
+  void NavigationEntriesDeleted() override;
+  void DOMContentLoaded(content::RenderFrameHost* frame) override;
+  void PrimaryMainFrameRenderProcessGone(
+      base::TerminationStatus status) override;
+  void OnAudioStateChanged(bool audible) override;
+  void DidUpdateAudioMutingState(bool muted) override;
+  void DidChangeThemeColor() override;
+  void DidUpdateFaviconURL(
+      content::RenderFrameHost* frame,
+      const std::vector<blink::mojom::FaviconURLPtr>& candidates,
+      blink::mojom::FaviconUpdateReason reason) override;
+
+  void RunJavaScriptDialog(content::WebContents* contents,
+                           content::RenderFrameHost* frame,
+                           content::JavaScriptDialogType type,
+                           const std::u16string& message,
+                           const std::u16string& text,
+                           DialogClosedCallback callback,
+                           bool* suppressed) override;
+  void RunBeforeUnloadDialog(content::WebContents* contents,
+                             content::RenderFrameHost* frame,
+                             bool reload,
+                             DialogClosedCallback callback) override;
+  void CancelDialogs(content::WebContents* contents, bool reset) override;
+
+  const EngineTab id_;
+  std::unique_ptr<content::WebContents> contents_;
+  GURL hover_;
+  bool fullscreen_ = false;
+  bool leaving_ = false;
+  bool left_ = false;
+  bool locked_ = false;
+  int problem_ = 0;
+  std::string shield_;
+  std::string badge_;
+  EngineRequest waiting_ = 0;
+  bool stuck_ = false;
+  std::unique_ptr<Media> media_;
+  content::WeakDocumentPtr menu_frame_;
+  gfx::Point menu_at_;
+  GURL menu_image_;
+  int search_ = 0;
+  int matches_ = 0;
+  int match_ = 0;
+};
+
+}
+
+#endif

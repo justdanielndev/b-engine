@@ -1,0 +1,46 @@
+target_os = "mac"
+target_cpu = "arm64"
+mac_min_system_version = "26.0"
+is_debug = false
+is_official_build = true
+use_thin_lto = false
+chrome_pgo_phase = 2
+is_component_build = false
+dcheck_always_on = false
+symbol_level = 0
+blink_symbol_level = 0
+v8_symbol_level = 0
+treat_warnings_as_errors = false
+proprietary_codecs = true
+ffmpeg_branding = "Chrome"
+enable_widevine = false
+enable_library_cdms = false
+mojo_media_services = [
+  "audio_decoder",
+  "audio_encoder",
+  "video_decoder",
+  "cdm",
+]
+use_kerberos = false
+enable_vr = false
+enable_swiftshader = false
+angle_enable_vulkan = false
+angle_enable_wgpu = false
+dawn_enable_vulkan = false
+dawn_enable_null = false
+dawn_use_swiftshader = false
+dawn_enable_vulkan_validation_layers = false
+build_dawn_tests = false
+webnn_use_tflite = false
+webnn_use_litert = false
+build_tflite_with_xnnpack = false
+use_crash_key_stubs = true
+enable_reporting = false
+enable_media_remoting = false
+enable_paint_preview = false
+enable_ipc_fuzzer = false
+enable_gwp_asan = false
+use_viz_debugger = false
+disable_fieldtrial_testing_config = true
+rtc_disable_metrics = true
+rtc_disable_trace_events = true

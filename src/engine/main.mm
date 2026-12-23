@@ -1,0 +1,316 @@
+#import <Cocoa/Cocoa.h>
+
+#include <array>
+#include <cmath>
+#include <memory>
+#include <optional>
+#include <string>
+
+#include "base/apple/bundle_locations.h"
+#include "base/apple/foundation_util.h"
+#include "base/apple/scoped_nsautorelease_pool.h"
+#include "base/auto_reset.h"
+#include "base/base_switches.h"
+#include "base/command_line.h"
+#include "base/memory/raw_ptr.h"
+#include "base/memory/ref_counted_memory.h"
+#include "base/memory/weak_ptr.h"
+#include "base/message_loop/message_pump_apple.h"
+#include "base/metrics/record_histogram_checker.h"
+#include "base/metrics/statistics_recorder.h"
+#include "base/observer_list.h"
+#include "base/path_service.h"
+#include "base/strings/string_util.h"
+#include "base/strings/sys_string_conversions.h"
+#include "components/input/native_web_keyboard_event.h"
+#include "content/public/app/content_main.h"
+#include "content/public/app/content_main_delegate.h"
+#include "content/public/browser/eye_dropper.h"
+#include "content/public/browser/eye_dropper_listener.h"
+#include "content/public/browser/native_event_processor_mac.h"
+#include "content/public/browser/native_event_processor_observer_mac.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/common/content_client.h"
+#include "content/public/common/content_paths.h"
+#include "content/public/common/content_switches.h"
+#include "content/public/renderer/content_renderer_client.h"
+#include "content/public/utility/content_utility_client.h"
+#include "engine/client.h"
+#include "engine/engine.h"
+#include "engine/host.h"
+#include "engine/renderer.h"
+#include "engine/tab.h"
+#include "engine/trust.h"
+#include "net/ssl/client_cert_store_mac.h"
+#include "services/device/public/cpp/geolocation/geolocation_system_permission_manager.h"
+#include "services/device/public/cpp/geolocation/system_geolocation_source_apple.h"
+#include "ui/base/l10n/l10n_util.h"
+#include "ui/base/resource/resource_bundle.h"
+#include "ui/gfx/image/image.h"
+
+@interface EngineApplication
+    : NSApplication <CrAppProtocol, NativeEventProcessor>
+@end
+
+@implementation EngineApplication {
+  base::ObserverList<content::NativeEventProcessorObserver>::Unchecked
+      _observers;
+  BOOL _handling;
+}
+
+- (BOOL)isHandlingSendEvent {
+  return _handling;
+}
+
+- (void)sendEvent:(NSEvent*)event {
+  base::AutoReset<BOOL> scope(&_handling, YES);
+  content::ScopedNotifyNativeEventProcessorObserver notify(&_observers, event);
+  [super sendEvent:event];
+}
+
+- (void)terminate:(id)sender {
+  engine::QuitLoop();
+}
+
+- (void)addNativeEventProcessorObserver:
+    (content::NativeEventProcessorObserver*)observer {
+  _observers.AddObserver(observer);
+}
+
+- (void)removeNativeEventProcessorObserver:
+    (content::NativeEventProcessorObserver*)observer {
+  _observers.RemoveObserver(observer);
+}
+
+@end
+
+namespace engine {
+namespace {
+
+constexpr char kOff[] =
+    "AttributionReporting,FencedFrames,PrivacySandboxAdsAPIsOverride,"
+    "TopicsAPI,PrivateStateTokens,AIPromptAPI,AISummarizationAPI,"
+    "TranslationAPI,LanguageDetectionAPI,AIWriterAPI,AIRewriterAPI,"
+    "AIProofreadingAPI,WebOTP,WebPayments,NetworkErrorLogging,Reporting";
+
+constexpr char kOn[] =
+    "WebContentsDiscard,HideDelegatedFrameHostMac,AdjustGpuProcessPriority";
+
+constexpr char kWeb[] =
+    "AOMAriaRelationshipPropertiesAriaOwns,AccessKeyLabel,"
+    "CSSAnimationIterationComposite,CSSColorMixVariadic,"
+    "CSSLangExtendedRanges,CSSTextTransformFullSizeKana,"
+    "CSSTextTransformFullWidth,CSSTimelineScopeAll,ExtendedTextMetrics,"
+    "HeadingOffset,InputTypeColorEnhancements,"
+    "WebShare,WebVTTLineAndPositionAlignment,WebVTTRegions";
+
+class Resources : public content::ContentClient {
+ public:
+  std::u16string GetLocalizedString(int id) override {
+    return l10n_util::GetStringUTF16(id);
+  }
+
+  std::string_view GetDataResource(int id,
+                                   ui::ResourceScaleFactor scale) override {
+    return ui::ResourceBundle::GetSharedInstance().GetRawDataResourceForScale(
+        id, scale);
+  }
+
+  scoped_refptr<base::RefCountedMemory> GetDataResourceBytes(int id) override {
+    return ui::ResourceBundle::GetSharedInstance().LoadDataResourceBytes(id);
+  }
+
+  std::string GetDataResourceString(int id) override {
+    return ui::ResourceBundle::GetSharedInstance().LoadDataResourceString(id);
+  }
+
+  gfx::Image& GetNativeImageNamed(int id) override {
+    return ui::ResourceBundle::GetSharedInstance().GetNativeImageNamed(id);
+  }
+};
+
+class NoStats : public base::RecordHistogramChecker {
+ public:
+  bool ShouldRecord(uint32_t hash) const override { return false; }
+};
+
+class Main : public content::ContentMainDelegate {
+ public:
+  std::optional<int> BasicStartupComplete() override {
+    base::StatisticsRecorder::SetRecordChecker(std::make_unique<NoStats>());
+    base::CommandLine* line = base::CommandLine::ForCurrentProcess();
+    const bool child = line->HasSwitch(switches::kProcessType);
+    if (!child) {
+      line->AppendSwitchASCII(switches::kDisableFeatures, kOff);
+      line->AppendSwitchASCII(switches::kEnableFeatures, kOn);
+      line->AppendSwitchASCII(switches::kEnableBlinkFeatures, kWeb);
+    }
+    base::FilePath contents;
+    base::PathService::Get(base::FILE_EXE, &contents);
+    for (int i = 0; i < (child ? 9 : 2); ++i) {
+      contents = contents.DirName();
+    }
+    if (contents.BaseName().value() != "Contents") {
+      return 1;
+    }
+    base::apple::SetOverrideOuterBundlePath(contents.DirName());
+    base::apple::SetOverrideFrameworkBundlePath(
+        contents.Append("Frameworks").Append("Engine.framework"));
+    base::apple::SetBaseBundleIDOverride(base::SysNSStringToUTF8(
+        base::apple::OuterBundle().bundleIdentifier));
+    base::PathService::OverrideAndCreateIfNeeded(
+        content::CHILD_PROCESS_EXE,
+        base::apple::FrameworkBundlePath()
+            .Append("Helpers")
+            .Append("Engine Helper.app")
+            .Append("Contents")
+            .Append("MacOS")
+            .Append("Engine Helper"),
+        true, false);
+    return std::nullopt;
+  }
+
+  void PreSandboxStartup() override {
+    ui::ResourceBundle::InitSharedInstanceWithPakPath(
+        base::apple::PathForFrameworkBundleResource("engine.pak"));
+  }
+
+ protected:
+  content::ContentClient* CreateContentClient() override {
+    return &resources_;
+  }
+
+  content::ContentRendererClient* CreateContentRendererClient() override {
+    renderer_ = MakeRenderer();
+    return renderer_.get();
+  }
+
+  content::ContentUtilityClient* CreateContentUtilityClient() override {
+    utility_ = MakeUtility();
+    return utility_.get();
+  }
+
+  content::ContentBrowserClient* CreateContentBrowserClient() override {
+    client_ = std::make_unique<Client>();
+    return client_.get();
+  }
+
+ private:
+  Resources resources_;
+  std::unique_ptr<Client> client_;
+  std::unique_ptr<content::ContentRendererClient> renderer_;
+  std::unique_ptr<content::ContentUtilityClient> utility_;
+};
+
+int Run(int argc, const char** argv) {
+  base::apple::ScopedNSAutoreleasePool pool;
+  Main main;
+  content::ContentMainParams params(&main);
+  params.argc = argc;
+  params.argv = argv;
+  params.autorelease_pool = &pool;
+  return content::ContentMain(std::move(params));
+}
+
+}
+
+std::unique_ptr<device::GeolocationSystemPermissionManager> MakeLocation() {
+  return device::SystemGeolocationSourceApple::
+      CreateGeolocationSystemPermissionManager();
+}
+
+std::unique_ptr<net::ClientCertStore> MakeIdentities() {
+  return std::make_unique<net::ClientCertStoreMac>();
+}
+
+namespace {
+
+class Dropper : public content::EyeDropper {
+ public:
+  explicit Dropper(content::EyeDropperListener* listener)
+      : listener_(listener) {
+    base::WeakPtr<Dropper> self = weak_.GetWeakPtr();
+    [sampler_ showSamplerWithSelectionHandler:^(NSColor* color) {
+      if (self) {
+        self->Picked(color);
+      }
+    }];
+  }
+
+ private:
+  void Picked(NSColor* color) {
+    NSColor* plain =
+        [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    if (!plain) {
+      listener_->ColorSelectionCanceled();
+      return;
+    }
+    auto part = [](CGFloat value) {
+      return static_cast<int>(std::lround(value * 255));
+    };
+    listener_->ColorSelected(SkColorSetRGB(part(plain.redComponent),
+                                           part(plain.greenComponent),
+                                           part(plain.blueComponent)));
+  }
+
+  const raw_ptr<content::EyeDropperListener> listener_;
+  NSColorSampler* __strong sampler_ = [[NSColorSampler alloc] init];
+  base::WeakPtrFactory<Dropper> weak_{this};
+};
+
+}
+
+std::unique_ptr<content::EyeDropper> MakeDropper(
+    content::EyeDropperListener* listener) {
+  return std::make_unique<Dropper>(listener);
+}
+
+Paper GetPaper() {
+  NSPrintInfo* info = NSPrintInfo.sharedPrintInfo;
+  return {info.paperSize.width, info.paperSize.height, info.topMargin,
+          info.bottomMargin,    info.leftMargin,       info.rightMargin};
+}
+
+bool PassKey(const input::NativeWebKeyboardEvent& event) {
+  NSEvent* key = event.os_event.Get();
+  return !event.skip_if_unhandled && key.type == NSEventTypeKeyDown &&
+         [NSApp.mainMenu performKeyEquivalent:key];
+}
+
+void DropView(content::WebContents* contents) {
+  [contents->GetNativeView().GetNativeNSView() removeFromSuperview];
+}
+
+void* NativeView(EngineTab tab) {
+  Tab* found = Tab::Find(tab);
+  return found ? (__bridge void*)found->web_contents()
+                     ->GetNativeView()
+                     .GetNativeNSView()
+               : nullptr;
+}
+
+}
+
+int EngineRun(const EngineHost* host) {
+  static bool used = false;
+  if (used || !NSThread.isMainThread || !engine::SetHost(host)) {
+    return 1;
+  }
+  used = true;
+  [EngineApplication sharedApplication];
+  if (![NSApp isKindOfClass:EngineApplication.class]) {
+    return 1;
+  }
+  std::string name = NSProcessInfo.processInfo.arguments[0].UTF8String;
+  std::array<const char*, 2> argv = {name.c_str(), nullptr};
+  return engine::Run(1, argv.data());
+}
+
+extern "C" ENGINE_EXPORT int EngineChild(int argc, const char** argv) {
+  for (int i = 1; i < argc; ++i) {
+    if (base::StartsWith(argv[i], "--type=")) {
+      return engine::Run(argc, argv);
+    }
+  }
+  return 1;
+}

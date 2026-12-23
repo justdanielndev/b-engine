@@ -1,0 +1,225 @@
+#include "engine/host.h"
+
+#include <algorithm>
+#include <iterator>
+#include <map>
+#include <optional>
+#include <utility>
+#include <vector>
+
+#include "base/check.h"
+#include "base/containers/span.h"
+#include "base/containers/to_vector.h"
+#include "base/functional/bind.h"
+#include "base/functional/function_ref.h"
+#include "base/no_destructor.h"
+#include "base/strings/string_util.h"
+#include "base/task/sequenced_task_runner.h"
+#include "content/public/browser/browser_thread.h"
+#include "engine/tab.h"
+
+namespace engine {
+namespace {
+
+constexpr size_t kFileKey = 32;
+
+struct State {
+  EngineHost host = {};
+  base::FilePath folder;
+  std::string languages;
+  std::vector<uint8_t> key;
+};
+
+struct Question {
+  EngineTab tab;
+  std::optional<EngineQuestion> kind;
+  Answer answer;
+  Reply reply;
+};
+
+State& GetState() {
+  static base::NoDestructor<State> state;
+  return *state;
+}
+
+std::map<EngineRequest, Question>& Questions() {
+  static base::NoDestructor<std::map<EngineRequest, Question>> questions;
+  return *questions;
+}
+
+void Drop(base::FunctionRef<bool(const Question&)> match, bool tell) {
+  std::vector<std::pair<EngineRequest, Question>> dropped;
+  std::erase_if(Questions(), [&](auto& entry) {
+    if (!match(entry.second)) {
+      return false;
+    }
+    dropped.emplace_back(entry.first, std::move(entry.second));
+    return true;
+  });
+  for (auto& [request, question] : dropped) {
+    if (tell) {
+      Host().dropped(request);
+    }
+    if (question.answer) {
+      std::move(question.answer).Run(false, std::string(kLater));
+    } else {
+      std::move(question.reply).Run({}, {});
+    }
+  }
+}
+
+}
+
+bool SetHost(const EngineHost* host) {
+  if (!host || host->version != ENGINE_VERSION || !host->ready ||
+      !host->changed || !host->opened || !host->closed || !host->ask ||
+      !host->menu || !host->serve || !host->dropped || !host->notice ||
+      !host->unnotice || !host->download || !host->printed ||
+      !host->passkey || !host->sign ||
+      !host->unlock || !host->visited ||
+      !host->said || !host->updated || !host->floated || !host->swiped) {
+    return false;
+  }
+  State& state = GetState();
+  state.folder = base::FilePath(View(host->folder));
+  state.languages = std::string(View(host->languages));
+  if (!state.folder.IsAbsolute() || state.folder.ReferencesParent()) {
+    return false;
+  }
+  if (host->key.length != 0 && host->key.length != kFileKey) {
+    return false;
+  }
+  state.key = Bytes(host->key);
+  if (state.languages.empty()) {
+    state.languages = "en";
+  }
+  state.host = *host;
+  state.host.folder = {};
+  state.host.languages = {};
+  state.host.key = {};
+  return true;
+}
+
+const EngineHost& Host() {
+  return GetState().host;
+}
+
+const base::FilePath& Folder() {
+  return GetState().folder;
+}
+
+const std::string& Languages() {
+  return GetState().languages;
+}
+
+const std::vector<uint8_t>& FileKey() {
+  return GetState().key;
+}
+
+std::string_view View(EngineText text) {
+  if (!text.bytes) {
+    return {};
+  }
+  std::string_view view(text.bytes, text.length);
+  return base::IsStringUTF8AllowingNoncharacters(view) ? view
+                                                       : std::string_view();
+}
+
+std::vector<uint8_t> Bytes(EngineText text) {
+  return text.bytes ? base::ToVector(base::as_byte_span(
+                          std::string_view(text.bytes, text.length)))
+                    : std::vector<uint8_t>();
+}
+
+EngineText Text(std::string_view text) {
+  return {text.data(), text.size()};
+}
+
+std::string Joined(const std::vector<std::string>& parts) {
+  std::string text;
+  for (const std::string& part : parts) {
+    if (&part != &parts.front()) {
+      text += '\0';
+    }
+    std::ranges::copy_if(part, std::back_inserter(text),
+                         [](char one) { return one != '\0'; });
+  }
+  return text;
+}
+
+EngineRequest NextRequest() {
+  static EngineRequest next = 1;
+  return next++;
+}
+
+EngineRequest Ask(EngineTab tab,
+                  EngineQuestion question,
+                  std::string_view site,
+                  std::string_view detail,
+                  Answer answer) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  const EngineRequest request = NextRequest();
+  if (tab && !Tab::Find(tab)) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(std::move(answer), false, std::string(kLater)));
+    return request;
+  }
+  Questions().emplace(request, Question{tab, question, std::move(answer), {}});
+  Host().ask(tab, request, question, Text(site), Text(detail));
+  return request;
+}
+
+EngineRequest Expect(EngineTab tab, Reply reply) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  const EngineRequest request = NextRequest();
+  Questions().emplace(request, Question{tab, std::nullopt, {}, std::move(reply)});
+  return request;
+}
+
+void Update(EngineRequest request, std::string_view detail) {
+  if (Questions().contains(request)) {
+    Host().updated(request, Text(detail));
+  }
+}
+
+void Forget(EngineRequest request) {
+  if (Questions().erase(request)) {
+    Host().dropped(request);
+  }
+}
+
+void ForgetQuestions(EngineTab tab) {
+  Drop([&](const Question& question) { return question.tab == tab; }, false);
+}
+
+void LeaveQuestions(EngineTab tab) {
+  Drop(
+      [&](const Question& question) {
+        return question.tab == tab && question.kind != EngineAskDownload &&
+               question.kind != EngineAskSavePassword &&
+               question.kind != EngineAskHandler;
+      },
+      true);
+}
+
+}
+
+void EngineAnswer(EngineRequest request, bool yes, EngineText text) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  auto found = engine::Questions().find(request);
+  if (found != engine::Questions().end() && found->second.answer) {
+    auto node = engine::Questions().extract(found);
+    std::move(node.mapped().answer)
+        .Run(yes, std::string(engine::View(text)));
+  }
+}
+
+void EngineReply(EngineRequest request, EngineText key, EngineText data) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  auto found = engine::Questions().find(request);
+  if (found != engine::Questions().end() && found->second.reply) {
+    auto node = engine::Questions().extract(found);
+    std::move(node.mapped().reply)
+        .Run(engine::Bytes(key), engine::Bytes(data));
+  }
+}

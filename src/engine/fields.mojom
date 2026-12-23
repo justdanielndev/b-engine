@@ -1,0 +1,13 @@
+module engine.mojom;
+
+import "ui/gfx/geometry/mojom/geometry.mojom";
+
+struct Choice {
+  string value;
+  string label;
+};
+
+interface Fields {
+  Offer(gfx.mojom.Rect box, array<Choice> choices) => (string? value);
+  Withdraw();
+};

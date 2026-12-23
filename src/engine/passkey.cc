@@ -1,0 +1,350 @@
+#include "engine/passkey.h"
+
+#include <array>
+#include <optional>
+#include <utility>
+
+#include "base/functional/bind.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/utf_string_conversions.h"
+#include "content/public/browser/browser_context.h"
+#include "content/public/browser/global_routing_id.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/storage_partition.h"
+#include "content/public/browser/web_contents.h"
+#include "crypto/random.h"
+#include "device/fido/authenticator_get_assertion_response.h"
+#include "device/fido/cable/v2_handshake.h"
+#include "device/fido/discoverable_credential_metadata.h"
+#include "device/fido/fido_discovery_factory.h"
+#include "device/fido/pin.h"
+#include "engine/chip.h"
+#include "engine/host.h"
+#include "engine/tab.h"
+
+namespace engine {
+namespace {
+
+using BleStatus = device::FidoRequestHandlerBase::BleStatus;
+
+network::mojom::NetworkContext* Network(content::GlobalRenderFrameHostId id) {
+  content::RenderFrameHost* frame = content::RenderFrameHost::FromID(id);
+  return frame ? frame->GetStoragePartition()->GetNetworkContext() : nullptr;
+}
+
+EngineTab TabOf(content::GlobalRenderFrameHostId id) {
+  content::RenderFrameHost* frame = content::RenderFrameHost::FromID(id);
+  return frame ? Tab::IdOf(content::WebContents::FromRenderFrameHost(frame))
+               : 0;
+}
+
+std::string Listed(std::string name) {
+  std::erase(name, '\0');
+  return std::string(1, '\0') + name;
+}
+
+EnginePasskeyState StateOf(BleStatus status) {
+  switch (status) {
+    case BleStatus::kOff:
+      return EnginePasskeyBluetoothOff;
+    case BleStatus::kPermissionDenied:
+      return EnginePasskeyBluetoothDenied;
+    default:
+      return EnginePasskeyWaiting;
+  }
+}
+
+}
+
+bool Passkeys::SupportsResidentKeys(content::RenderFrameHost* frame) {
+  return true;
+}
+
+void Passkeys::IsUserVerifyingPlatformAuthenticatorAvailableOverride(
+    content::RenderFrameHost* frame,
+    base::OnceCallback<void(std::optional<bool>)> callback) {
+  std::move(callback).Run(Chip::Get().on());
+}
+
+void Passkeys::PasskeyUnrecognized(content::WebContents* contents,
+                                   const url::Origin& origin,
+                                   const std::vector<uint8_t>& id,
+                                   const std::string& site) {
+  Chip::Get().Hide(site, id);
+}
+
+void Passkeys::SignalAllAcceptedCredentials(
+    content::WebContents* contents,
+    const url::Origin& origin,
+    const std::string& site,
+    const std::vector<uint8_t>& user,
+    const std::vector<std::vector<uint8_t>>& ids) {
+  Chip::Get().Keep(site, user, ids);
+}
+
+void Passkeys::UpdateUserPasskeys(content::WebContents* contents,
+                                  const url::Origin& origin,
+                                  const std::string& site,
+                                  std::vector<uint8_t>& user,
+                                  const std::string& name,
+                                  const std::string& full) {
+  Chip::Get().Rename(site, user, name, full);
+}
+
+Passkey::Passkey(base::RepeatingCallback<EngineTab()> tab,
+                 device::NetworkContextFactory network,
+                 bool secret)
+    : tab_(std::move(tab)), network_(std::move(network)), secret_(secret) {}
+
+std::unique_ptr<Passkey> Passkey::For(content::RenderFrameHost* frame) {
+  const content::GlobalRenderFrameHostId id = frame->GetGlobalId();
+  return std::make_unique<Passkey>(
+      base::BindRepeating(&TabOf, id), base::BindRepeating(&Network, id),
+      frame->GetBrowserContext()->IsOffTheRecord());
+}
+
+Passkey::~Passkey() {
+  weak_.InvalidateWeakPtrs();
+  Forget(question_);
+  Forget(second_);
+}
+
+void Passkey::StartObserving(device::FidoRequestHandlerBase* handler) {
+  handler->SetObserver(this);
+}
+
+void Passkey::StopObserving(device::FidoRequestHandlerBase* handler) {
+  handler->RemoveObserver(this);
+}
+
+void Passkey::SetRelyingPartyId(const std::string& site) {
+  site_ = site;
+}
+
+void Passkey::SetUIPresentation(UIPresentation presentation) {
+  presentation_ = presentation;
+}
+
+void Passkey::RegisterActionCallbacks(
+    base::OnceClosure cancel,
+    base::OnceClosure not_found,
+    base::RepeatingClosure start_over,
+    AccountPreselectedCallback account,
+    PasswordSelectedCallback password,
+    device::FidoRequestHandlerBase::RequestCallback request,
+    base::OnceClosure stop_timeout,
+    base::RepeatingClosure bluetooth_on,
+    base::RepeatingCallback<
+        void(device::FidoRequestHandlerBase::BlePermissionCallback)>
+        bluetooth_ask) {
+  cancel_ = std::move(cancel);
+  not_found_ = std::move(not_found);
+  request_ = std::move(request);
+  bluetooth_ask_ = std::move(bluetooth_ask);
+}
+
+void Passkey::ConfigureDiscoveries(
+    const url::Origin& origin,
+    const std::string& site,
+    RequestSource source,
+    device::FidoRequestType type,
+    std::optional<device::ResidentKeyRequirement> resident,
+    device::UserVerificationRequirement verification,
+    bool cmtg,
+    std::optional<std::string_view> user,
+    bool enclave,
+    device::FidoDiscoveryFactory* factory) {
+  make_ = type == device::FidoRequestType::kMakeCredential;
+  name_ = std::string(user.value_or(std::string_view()));
+  if (!factory || presentation_ != UIPresentation::kModal) {
+    return;
+  }
+  std::array<uint8_t, device::cablev2::kQRKeySize> key;
+  crypto::RandBytes(key);
+  code_ = device::cablev2::qr::Encode(key, type);
+  factory->set_cable_event_callback(
+      base::BindRepeating(&Passkey::Heard, weak_.GetWeakPtr()));
+  factory->set_cable_data(type, key, network_);
+}
+
+void Passkey::OnTransportAvailabilityEnumerated(
+    device::FidoRequestHandlerBase::TransportAvailabilityInfo info) {
+  std::vector<device::DiscoverableCredentialMetadata> found =
+      chip_ ? std::move(info.recognized_credentials)
+            : std::vector<device::DiscoverableCredentialMetadata>();
+  std::string names;
+  for (const auto& one : found) {
+    names += Listed(one.user.name.value_or(
+        one.user.display_name.value_or(site_)));
+  }
+  switch (presentation_) {
+    case UIPresentation::kModal:
+      break;
+    case UIPresentation::kModalImmediate:
+      if (names.empty() && not_found_) {
+        std::move(not_found_).Run();
+        return;
+      }
+      break;
+    case UIPresentation::kAutofill:
+    case UIPresentation::kAmbient:
+      if (!names.empty()) {
+        question_ = Ask(tab_.Run(), EngineAskSuggest, site_, names.substr(1),
+                        base::BindOnce(&Passkey::Chosen, weak_.GetWeakPtr(),
+                                       std::move(found)));
+      }
+      return;
+    case UIPresentation::kPasskeyUpgrade:
+      Cancel();
+      return;
+    case UIPresentation::kDisabled:
+      return;
+  }
+  if (make_ && chip_ && Chip::Get().ready() &&
+      info.make_credential_attachment !=
+          device::AuthenticatorAttachment::kCrossPlatform) {
+    names = Listed(name_.empty() ? site_ : name_);
+  }
+  const bool phone = info.available_transports.Has(
+      device::FidoTransportProtocol::kHybrid);
+  const std::string detail = std::string(make_ ? "make" : "use") +
+                             std::string(1, '\0') + (phone ? code_ : "") +
+                             names;
+  question_ = Ask(tab_.Run(), EngineAskPasskey, site_, detail,
+                  base::BindOnce(&Passkey::Chosen, weak_.GetWeakPtr(),
+                                 std::move(found)));
+  if (!phone) {
+    return;
+  }
+  if (info.ble_status == BleStatus::kPendingPermissionRequest &&
+      bluetooth_ask_) {
+    bluetooth_ask_.Run(base::BindOnce(&Passkey::BluetoothAdapterStatusChanged,
+                                      weak_.GetWeakPtr()));
+    return;
+  }
+  Tell(StateOf(info.ble_status));
+}
+
+void Passkey::Chosen(
+    std::vector<device::DiscoverableCredentialMetadata> found,
+    bool yes,
+    const std::string& text) {
+  question_ = 0;
+  size_t picked = 0;
+  if (yes && chip_ && request_ && base::StringToSizeT(text, &picked) &&
+      (make_ ? picked == 0 : picked < found.size())) {
+    if (!make_) {
+      chip_->Choose(found[picked].cred_id);
+    }
+    request_.Run(chip_->GetId());
+  } else if (presentation_ != UIPresentation::kAutofill &&
+             presentation_ != UIPresentation::kAmbient) {
+    Cancel();
+  }
+}
+
+std::vector<std::unique_ptr<device::FidoDiscoveryBase>>
+Passkey::CreatePlatformDiscoveries() {
+  std::vector<std::unique_ptr<device::FidoDiscoveryBase>> discoveries;
+  if (Chip::Get().on() && !(make_ && secret_)) {
+    auto discovery = std::make_unique<ChipDiscovery>(tab_.Run());
+    chip_ = discovery->authenticator();
+    discoveries.push_back(std::move(discovery));
+  }
+  return discoveries;
+}
+
+bool Passkey::EmbedderControlsAuthenticatorDispatch(
+    const device::FidoAuthenticator& authenticator) {
+  return presentation_ != UIPresentation::kModal ||
+         authenticator.AuthenticatorTransport() ==
+             device::FidoTransportProtocol::kInternal;
+}
+
+void Passkey::BluetoothAdapterStatusChanged(BleStatus status) {
+  Tell(StateOf(status));
+}
+
+void Passkey::Heard(device::cablev2::Event event) {
+  Tell(event == device::cablev2::Event::kReady ? EnginePasskeyPhoneReady
+                                               : EnginePasskeyPhoneFound);
+}
+
+void Passkey::Tell(EnginePasskeyState state) {
+  if (question_) {
+    Host().passkey(question_, state);
+  }
+}
+
+void Passkey::Cancel() {
+  if (cancel_) {
+    std::move(cancel_).Run();
+  }
+}
+
+void Passkey::SelectAccount(
+    std::vector<device::AuthenticatorGetAssertionResponse> responses,
+    base::OnceCallback<void(device::AuthenticatorGetAssertionResponse)>
+        callback) {
+  std::string names;
+  for (const auto& one : responses) {
+    names += Listed(one.user_entity ? one.user_entity->name.value_or("") : "");
+  }
+  names.erase(0, 1);
+  second_ = Ask(
+      tab_.Run(), EngineAskAccount, site_, names,
+      base::BindOnce(
+          [](base::WeakPtr<Passkey> self,
+             std::vector<device::AuthenticatorGetAssertionResponse> responses,
+             base::OnceCallback<void(
+                 device::AuthenticatorGetAssertionResponse)> callback,
+             bool yes, const std::string& text) {
+            if (!self) {
+              return;
+            }
+            self->second_ = 0;
+            size_t picked = 0;
+            if (yes && base::StringToSizeT(text, &picked) &&
+                picked < responses.size()) {
+              std::move(callback).Run(std::move(responses[picked]));
+            } else {
+              self->Cancel();
+            }
+          },
+          weak_.GetWeakPtr(), std::move(responses), std::move(callback)));
+}
+
+bool Passkey::SupportsPIN() const {
+  return true;
+}
+
+void Passkey::CollectPIN(CollectPINOptions options,
+                         base::OnceCallback<void(std::u16string)> callback) {
+  const std::string detail =
+      std::string(options.reason == device::pin::PINEntryReason::kChallenge
+                      ? "enter"
+                      : "set") +
+      std::string(1, '\0') + base::NumberToString(options.attempts) +
+      std::string(1, '\0') +
+      (options.error == device::pin::PINEntryError::kNoError ? "" : "wrong");
+  second_ = Ask(tab_.Run(), EngineAskPin, site_, detail,
+                base::BindOnce(
+                    [](base::WeakPtr<Passkey> self,
+                       base::OnceCallback<void(std::u16string)> callback,
+                       bool yes, const std::string& text) {
+                      if (!self) {
+                        return;
+                      }
+                      self->second_ = 0;
+                      if (yes) {
+                        std::move(callback).Run(base::UTF8ToUTF16(text));
+                      } else {
+                        self->Cancel();
+                      }
+                    },
+                    weak_.GetWeakPtr(), std::move(callback)));
+}
+
+void Passkey::FinishCollectToken() {}
+
+}

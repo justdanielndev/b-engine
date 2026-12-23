@@ -1,0 +1,15 @@
+buildtools/mac
+components/variations/test_data/cipd
+third_party/cpython3/host
+third_party/dawn/tools/golang/mac-arm64
+third_party/devtools-frontend/src/node_modules
+third_party/devtools-frontend/src/third_party/esbuild
+third_party/devtools-frontend/src/third_party/typescript/mac-arm64/src
+third_party/llvm-build/Release+Asserts
+third_party/llvm-libclang
+third_party/ninja
+third_party/node/mac_arm64
+third_party/node/node_modules
+third_party/rust-toolchain
+third_party/typescript/mac-arm64/src
+ui/gl/resources/angle-metal

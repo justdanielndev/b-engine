@@ -1,0 +1,29 @@
+name: Build
+on: workflow_dispatch
+permissions:
+  checks: write
+  contents: read
+concurrency: build
+jobs:
+  first:
+    uses: ./.github/workflows/part.yml
+    with:
+      part: "1"
+  second:
+    needs: first
+    if: needs.first.outputs.done != 'true'
+    uses: ./.github/workflows/part.yml
+    with:
+      part: "2"
+  third:
+    needs: second
+    if: needs.second.outputs.done != 'true'
+    uses: ./.github/workflows/part.yml
+    with:
+      part: "3"
+  fourth:
+    needs: third
+    if: needs.third.outputs.done != 'true'
+    uses: ./.github/workflows/part.yml
+    with:
+      part: "4"

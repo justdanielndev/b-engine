@@ -1,0 +1,217 @@
+#ifndef ENGINE_CLIENT_H_
+#define ENGINE_CLIENT_H_
+
+#include <memory>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "components/os_crypt/async/browser/os_crypt_async.h"
+#include "content/public/browser/authenticator_request_client_delegate.h"
+#include "content/public/browser/content_browser_client.h"
+#include "content/public/browser/login_delegate.h"
+#include "engine/engine.h"
+#include "mojo/public/cpp/bindings/receiver_set.h"
+#include "services/network/public/mojom/cookie_encryption_provider.mojom.h"
+#include "url/gurl.h"
+#include "url/origin.h"
+
+namespace engine {
+
+class Profile;
+class Proxy;
+
+std::unique_ptr<device::GeolocationSystemPermissionManager> MakeLocation();
+
+class Client : public content::ContentBrowserClient,
+               public network::mojom::CookieEncryptionProvider {
+ public:
+  static Client* Get();
+
+  Client();
+  ~Client() override;
+
+  void Start();
+  void Stop();
+  content::BrowserContext* profile(bool secret);
+  void Unlock(base::OnceCallback<
+              void(scoped_refptr<os_crypt_async::Encryptor>)> callback);
+  void Set(EngineSetting setting, bool on);
+  void Apply(content::WebContents* contents);
+  void AllowCookies(const GURL& site, bool allow);
+  void AllowPopups(const url::Origin& site, bool allow);
+  void CarefulWith(const std::string& site, bool on);
+  void AllowStorage(const url::Origin& site, const url::Origin& page);
+
+  std::unique_ptr<content::BrowserMainParts> CreateBrowserMainParts(
+      bool is_integration_test) override;
+  std::string GetUserAgent() override;
+  blink::UserAgentMetadata GetUserAgentMetadata() override;
+  std::string GetAcceptLangs(content::BrowserContext* context) override;
+  std::string GetDefaultDownloadName() override;
+  bool IsHandledURL(const GURL& url) override;
+  bool ShouldEnableStrictSiteIsolation() override;
+  bool IsJitDisabledForSite(content::BrowserContext* context,
+                            const GURL& site) override;
+  content::GeneratedCodeCacheSettings GetGeneratedCodeCacheSettings(
+      content::BrowserContext* context) override;
+  void ConfigureNetworkContextParams(
+      content::BrowserContext* context,
+      bool in_memory,
+      const base::FilePath& relative_partition_path,
+      network::mojom::NetworkContextParams* params,
+      cert_verifier::mojom::CertVerifierCreationParams* cert_params) override;
+  std::vector<base::FilePath> GetNetworkContextsParentDirectory() override;
+  base::FilePath GetSandboxedStorageServiceDataDirectory() override;
+  bool HandleExternalProtocol(
+      const GURL& url,
+      base::RepeatingCallback<content::WebContents*()> contents,
+      content::FrameTreeNodeId frame,
+      content::NavigationUIData* data,
+      bool is_primary_main_frame,
+      bool is_in_fenced_frame_tree,
+      network::mojom::WebSandboxFlags sandbox_flags,
+      ui::PageTransition transition,
+      bool clicked,
+      const std::optional<url::Origin>& origin,
+      content::RenderFrameHost* document,
+      const net::IsolationInfo& isolation,
+      mojo::PendingRemote<network::mojom::URLLoaderFactory>* factory) override;
+  bool CanCreateWindow(content::RenderFrameHost* opener,
+                       const GURL& opener_url,
+                       const GURL& opener_top_level_frame_url,
+                       const url::Origin& source,
+                       content::mojom::WindowContainerType container,
+                       const GURL& target,
+                       const content::Referrer& referrer,
+                       const std::string& name,
+                       WindowOpenDisposition disposition,
+                       const blink::mojom::WindowFeatures& features,
+                       bool clicked,
+                       bool opener_suppressed,
+                       bool* no_javascript_access) override;
+  void OpenURL(
+      content::SiteInstance* site,
+      const content::OpenURLParams& params,
+      base::OnceCallback<void(content::WebContents*)> callback) override;
+  void AllowCertificateError(
+      content::WebContents* contents,
+      int error,
+      const net::SSLInfo& info,
+      const GURL& url,
+      bool is_primary_main_frame,
+      bool strict,
+      base::OnceCallback<void(content::CertificateRequestResultType)> callback)
+      override;
+  base::OnceClosure SelectClientCertificate(
+      content::BrowserContext* context,
+      content::ChildProcessId process,
+      content::WebContents* contents,
+      net::SSLCertRequestInfo* wanted,
+      net::ClientCertIdentityList found,
+      std::unique_ptr<content::ClientCertificateDelegate> delegate) override;
+  std::unique_ptr<net::ClientCertStore> CreateClientCertStore(
+      content::BrowserContext* context) override;
+  void CreateThrottlesForNavigation(
+      content::NavigationThrottleRegistry& registry) override;
+  std::vector<std::unique_ptr<content::URLLoaderRequestInterceptor>>
+  WillCreateURLLoaderRequestInterceptors(
+      content::NavigationUIData* data,
+      content::FrameTreeNodeId frame,
+      int64_t navigation,
+      bool keep_plain,
+      scoped_refptr<base::SequencedTaskRunner> runner) override;
+  std::unique_ptr<content::LoginDelegate> CreateLoginDelegate(
+      const net::AuthChallengeInfo& challenge,
+      content::WebContents* contents,
+      content::BrowserContext* context,
+      const content::GlobalRequestID& request,
+      bool is_primary_main_frame,
+      bool is_navigation,
+      const GURL& url,
+      scoped_refptr<net::HttpResponseHeaders> headers,
+      bool first,
+      bool quiet,
+      content::GuestPageHolder* guest,
+      content::LoginDelegate::LoginAuthRequiredCallback callback) override;
+  std::unique_ptr<content::AuthenticatorRequestClientDelegate>
+  GetWebAuthenticationRequestDelegate(
+      content::RenderFrameHost* frame) override;
+  content::WebAuthenticationDelegate* GetWebAuthenticationDelegate() override;
+  void OverrideWebPreferences(content::WebContents* contents,
+                              content::SiteInstance& site,
+                              blink::web_pref::WebPreferences* prefs) override;
+  void WillCreateURLLoaderFactory(
+      content::BrowserContext* context,
+      content::RenderFrameHost* frame,
+      int process,
+      URLLoaderFactoryType type,
+      const url::Origin& initiator,
+      const net::IsolationInfo& isolation,
+      std::optional<int64_t> navigation,
+      ukm::SourceIdObj source,
+      network::URLLoaderFactoryBuilder& builder,
+      mojo::PendingRemote<network::mojom::TrustedURLLoaderHeaderClient>* headers,
+      bool* bypass_redirect_checks,
+      bool* disable_secure_dns,
+      network::mojom::URLLoaderFactoryOverridePtr* factory_override,
+      scoped_refptr<base::SequencedTaskRunner> runner,
+      bool for_network_service) override;
+  device::GeolocationSystemPermissionManager*
+  GetGeolocationSystemPermissionManager() override;
+  content::BluetoothDelegate* GetBluetoothDelegate() override;
+  content::HidDelegate* GetHidDelegate() override;
+  content::SerialDelegate* GetSerialDelegate() override;
+  content::UsbDelegate* GetUsbDelegate() override;
+  std::unique_ptr<content::IdentityRequestDialogController>
+  CreateIdentityRequestDialogController(
+      content::WebContents* contents) override;
+  std::unique_ptr<content::VideoOverlayWindow>
+  CreateWindowForVideoPictureInPicture(
+      content::VideoPictureInPictureWindowController* controller) override;
+  std::unique_ptr<content::WebContentsViewDelegate> GetWebContentsViewDelegate(
+      content::WebContents* contents) override;
+  bool ShouldSandboxNetworkService() override;
+  std::unique_ptr<content::DevToolsManagerDelegate>
+  CreateDevToolsManagerDelegate() override;
+  void OnNetworkServiceCreated(
+      network::mojom::NetworkService* service) override;
+  void RegisterBrowserInterfaceBindersForFrame(
+      content::RenderFrameHost* frame,
+      mojo::BinderMapWithContext<content::RenderFrameHost*>* map) override;
+  void RegisterBrowserInterfaceBindersForServiceWorker(
+      content::BrowserContext* context,
+      const content::ServiceWorkerVersionBaseInfo& worker,
+      mojo::BinderMapWithContext<const content::ServiceWorkerVersionBaseInfo&>*
+          map) override;
+  void RegisterAssociatedInterfaceBindersForRenderFrameHost(
+      content::RenderFrameHost& frame,
+      blink::AssociatedInterfaceRegistry& registry) override;
+
+  void BindMediaServiceReceiver(
+      content::RenderFrameHost* frame,
+      mojo::GenericPendingReceiver receiver) override;
+
+  void GetEncryptor(GetEncryptorCallback callback) override;
+
+ private:
+  std::unique_ptr<device::GeolocationSystemPermissionManager> location_;
+  std::unique_ptr<os_crypt_async::OSCryptAsync> crypt_;
+  mojo::ReceiverSet<network::mojom::CookieEncryptionProvider> encryptors_;
+  std::unique_ptr<Profile> normal_;
+  std::unique_ptr<Profile> private_;
+  bool do_not_sell_ = false;
+  bool dark_pages_ = false;
+  bool block_cookies_ = false;
+  std::set<GURL> cookie_sites_;
+  std::set<url::Origin> popup_sites_;
+  std::set<std::pair<url::Origin, url::Origin>> storage_;
+  bool careful_ = false;
+  bool secure_first_ = false;
+  std::set<std::string> careful_sites_;
+  std::unique_ptr<Proxy> proxy_;
+};
+
+}
+
+#endif
