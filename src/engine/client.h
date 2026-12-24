@@ -63,6 +63,10 @@ class Client : public content::ContentBrowserClient,
       cert_verifier::mojom::CertVerifierCreationParams* cert_params) override;
   std::vector<base::FilePath> GetNetworkContextsParentDirectory() override;
   base::FilePath GetSandboxedStorageServiceDataDirectory() override;
+  base::FilePath GetShaderDiskCacheDirectory() override;
+  base::FilePath GetGrShaderDiskCacheDirectory() override;
+  base::FilePath GetGraphiteDawnDiskCacheDirectory() override;
+  base::FilePath GetGPUPersistentCacheDirectory() override;
   bool HandleExternalProtocol(
       const GURL& url,
       base::RepeatingCallback<content::WebContents*()> contents,

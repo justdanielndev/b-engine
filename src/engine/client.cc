@@ -374,6 +374,22 @@ base::FilePath Client::GetSandboxedStorageServiceDataDirectory() {
   return Folder();
 }
 
+base::FilePath Client::GetShaderDiskCacheDirectory() {
+  return Folder().Append("Graphics").Append("Pages");
+}
+
+base::FilePath Client::GetGrShaderDiskCacheDirectory() {
+  return Folder().Append("Graphics").Append("Skia");
+}
+
+base::FilePath Client::GetGraphiteDawnDiskCacheDirectory() {
+  return Folder().Append("Graphics").Append("Dawn");
+}
+
+base::FilePath Client::GetGPUPersistentCacheDirectory() {
+  return Folder().Append("Graphics").Append("Kept");
+}
+
 bool Client::HandleExternalProtocol(
     const GURL& url,
     base::RepeatingCallback<content::WebContents*()> contents,

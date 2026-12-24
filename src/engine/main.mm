@@ -13,6 +13,7 @@
 #include "base/auto_reset.h"
 #include "base/base_switches.h"
 #include "base/command_line.h"
+#include "base/features.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/ref_counted_memory.h"
 #include "base/memory/weak_ptr.h"
@@ -42,7 +43,9 @@
 #include "engine/renderer.h"
 #include "engine/tab.h"
 #include "engine/trust.h"
+#include "net/base/network_anonymization_key.h"
 #include "net/cert/internal/system_trust_store.h"
+#include "net/http/http_cache.h"
 #include "net/ssl/client_cert_store_mac.h"
 #include "services/device/public/cpp/geolocation/geolocation_system_permission_manager.h"
 #include "services/device/public/cpp/geolocation/system_geolocation_source_apple.h"
@@ -179,6 +182,9 @@ class Main : public content::ContentMainDelegate {
   }
 
   std::optional<int> PostEarlyInitialization(InvokedIn invoked_in) override {
+    net::HttpCache::SplitCacheFeatureEnableByDefault();
+    net::NetworkAnonymizationKey::PartitionByDefault();
+    base::features::Init();
     if (std::holds_alternative<InvokedInBrowserProcess>(invoked_in)) {
       screen_ = std::make_unique<display::ScopedNativeScreen>();
       net::InitializeTrustStoreMacCache();
