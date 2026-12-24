@@ -59,6 +59,7 @@
 #include "engine/capture.h"
 #include "engine/client.h"
 #include "engine/host.h"
+#include "engine/mate.h"
 #include "engine/media.h"
 #include "engine/print.h"
 #include "engine/profile.h"
@@ -435,6 +436,18 @@ bool Tab::Load(std::string_view address) {
   return true;
 }
 
+void Tab::Expect(std::string_view address, bool load) {
+  ahead_.Expect(GURL(address), load && !locked_);
+}
+
+content::PreloadingEligibility Tab::IsPrerender2Supported(
+    content::WebContents& contents,
+    content::PreloadingTriggerType type) {
+  return AheadAllowed() && !locked_
+             ? content::PreloadingEligibility::kEligible
+             : content::PreloadingEligibility::kPreloadingDisabled;
+}
+
 void Tab::Do(EngineAction action) {
   content::NavigationController& history = contents_->GetController();
   switch (action) {
@@ -567,6 +580,7 @@ uint32_t Tab::State() {
   set(stuck_, EngineIsStuck);
   set(contents_->IsBeingCaptured(), EngineIsShared);
   set(contents_->HasPictureInPictureVideo(), EngineIsFloating);
+  set(Mate::Of(contents_.get()), EngineIsJoined);
   state |= Capturing(id_);
   if (content::NavigationEntry* entry = history.GetVisibleEntry()) {
     const content::SSLStatus& ssl = entry->GetSSL();
@@ -890,6 +904,7 @@ void Tab::Lock(bool on) {
   locked_ = on;
   if (on) {
     Tools::Close(contents_.get());
+    Mate::Join(contents_.get(), false);
   }
 }
 
@@ -914,6 +929,7 @@ void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
       handle->IsSameDocument()) {
     return;
   }
+  ahead_.Arrived();
   LeaveQuestions(id_);
   locked_ = false;
   problem_ = handle->IsErrorPage() ? handle->GetNetErrorCode() : 0;
@@ -1181,6 +1197,7 @@ void Tab::CloseContents(content::WebContents* source) {
 void Tab::UpdateTargetURL(content::WebContents* source, const GURL& url) {
   if (hover_ != url) {
     hover_ = url;
+    ahead_.Hover(url);
     Changed(EngineHover);
   }
 }
@@ -1422,6 +1439,12 @@ void* EngineView(EngineTab tab) {
 bool EngineLoad(EngineTab tab, EngineText address) {
   engine::Tab* found = engine::Tab::Find(tab);
   return found && found->Load(engine::View(address));
+}
+
+void EngineExpect(EngineTab tab, EngineText address, bool load) {
+  if (engine::Tab* found = engine::Tab::Find(tab)) {
+    found->Expect(engine::View(address), load);
+  }
 }
 
 void EngineDo(EngineTab tab, EngineAction action) {

@@ -33,6 +33,7 @@
 #include "content/public/browser/overlay_window.h"
 #include "content/public/common/result_codes.h"
 #include "engine/accounts.h"
+#include "engine/ahead.h"
 #include "engine/badge.h"
 #include "engine/chip.h"
 #include "engine/devices.h"
@@ -347,6 +348,8 @@ void Client::ConfigureNetworkContextParams(
       ->content_settings[ContentSettingsType::COOKIES] =
       Allowed(cookie_sites_);
   proxy_->Add(params);
+  params->split_auth_cache_by_network_anonymization_key = true;
+  params->acam_preflight_spec_conformant = true;
   if (in_memory || context->IsOffTheRecord()) {
     return;
   }
@@ -362,6 +365,8 @@ void Client::ConfigureNetworkContextParams(
   params->file_paths->transport_security_persister_file_name =
       base::FilePath("Security");
   params->enable_encrypted_cookies = true;
+  params->persist_session_cookies = keep_session_;
+  params->restore_old_session_cookies = keep_session_;
   encryptors_.Add(
       this, params->cookie_encryption_provider.InitWithNewPipeAndPassReceiver());
 }
@@ -621,6 +626,17 @@ Client::GetWebContentsViewDelegate(content::WebContents* contents) {
   return MakeViewDelegate(contents);
 }
 
+std::unique_ptr<content::AnchorElementPreconnectDelegate>
+Client::CreateAnchorElementPreconnectDelegate(
+    content::RenderFrameHost& frame) {
+  return MakeAhead(frame);
+}
+
+std::unique_ptr<content::PrefetchServiceDelegate>
+Client::CreatePrefetchServiceDelegate(content::BrowserContext* context) {
+  return MakePrefetches(GetAcceptLangs(context));
+}
+
 bool Client::ShouldSandboxNetworkService() {
   return true;
 }
@@ -654,6 +670,12 @@ void Client::Set(EngineSetting setting, bool on) {
       return;
     case EngineSpelling:
       SetSpelling(on);
+      return;
+    case EngineAhead:
+      AllowAhead(on);
+      return;
+    case EngineKeepSession:
+      keep_session_ = on;
       return;
     case EngineLocalPasskeys:
       Chip::Get().Allow(on);
@@ -734,6 +756,8 @@ void Client::RegisterBrowserInterfaceBindersForFrame(
   map->Add<media::mojom::OnDeviceSpeechRecognition>(
       base::BindRepeating(&BindListenHere));
   map->Add<mojom::Fields>(base::BindRepeating(&BindFields));
+  map->Add<network_hints::mojom::NetworkHintsHandler>(
+      base::BindRepeating(&BindHints));
   map->Add<spellcheck::mojom::SpellCheckHost>(base::BindRepeating(
       [](content::RenderFrameHost* frame,
          mojo::PendingReceiver<spellcheck::mojom::SpellCheckHost> receiver) {

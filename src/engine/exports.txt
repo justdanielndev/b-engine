@@ -1,3 +1,4 @@
+_EngineAct
 _EngineAddScript
 _EngineAllowCookies
 _EngineAllowPopups
@@ -9,6 +10,7 @@ _EngineClose
 _EngineCookies
 _EngineDo
 _EngineDownloadDo
+_EngineExpect
 _EngineFind
 _EngineFindStop
 _EngineForgetPasskey
@@ -18,13 +20,16 @@ _EngineGo
 _EngineHear
 _EngineImage
 _EngineInspect
+_EngineJoin
 _EngineKey
 _EngineLoad
 _EngineLock
+_EngineLook
 _EngineMenuDo
 _EngineNoticed
 _EngineOpen
 _EngineOpenSpace
+_EnginePack
 _EnginePasskeys
 _EnginePicture
 _EnginePrint
@@ -47,6 +52,7 @@ _EngineServeBytes
 _EngineServeEnd
 _EngineServeStart
 _EngineSet
+_EngineUnpack
 _EngineView
 _EngineVisited
 _EngineZoom

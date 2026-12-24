@@ -8,9 +8,12 @@
 #include "base/files/file_path.h"
 #include "base/functional/callback.h"
 #include "content/public/browser/javascript_dialog_manager.h"
+#include "content/public/browser/preloading.h"
+#include "content/public/browser/preloading_trigger_type.h"
 #include "content/public/browser/web_contents_delegate.h"
 #include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "engine/ahead.h"
 #include "engine/engine.h"
 #include "engine/media.h"
 #include "ui/gfx/geometry/point.h"
@@ -42,6 +45,7 @@ class Tab : public content::WebContentsDelegate,
   ~Tab() override;
 
   bool Load(std::string_view address);
+  void Expect(std::string_view address, bool load);
   void Do(EngineAction action);
   uint32_t State();
   std::string Read(EngineChange what);
@@ -66,6 +70,9 @@ class Tab : public content::WebContentsDelegate,
   std::string History();
   std::string Certificate();
 
+  content::PreloadingEligibility IsPrerender2Supported(
+      content::WebContents& contents,
+      content::PreloadingTriggerType type) override;
   content::WebContents* OpenURLFromTab(
       content::WebContents* source,
       const content::OpenURLParams& params,
@@ -178,6 +185,7 @@ class Tab : public content::WebContentsDelegate,
 
   const EngineTab id_;
   std::unique_ptr<content::WebContents> contents_;
+  Ahead ahead_{contents_.get()};
   GURL hover_;
   bool fullscreen_ = false;
   bool leaving_ = false;

@@ -44,6 +44,7 @@ typedef enum : uint32_t {
   EngineAttention = 1 << 20,
   EngineCertificate = 1 << 21,
   EngineProcess = 1 << 22,
+  EngineTaken = 1 << 23,
 } EngineChange;
 
 typedef enum : uint32_t {
@@ -63,6 +64,7 @@ typedef enum : uint32_t {
   EngineIsSharing = 1 << 13,
   EngineIsShared = 1 << 14,
   EngineIsFloating = 1 << 15,
+  EngineIsJoined = 1 << 16,
 } EngineState;
 
 typedef enum : uint32_t {
@@ -199,6 +201,8 @@ typedef enum : uint32_t {
   EngineLocalPasskeys,
   EngineCareful,
   EngineSecureFirst,
+  EngineAhead,
+  EngineKeepSession,
 } EngineSetting;
 
 typedef enum : uint32_t {
@@ -319,6 +323,7 @@ typedef struct {
 } EngineHost;
 
 typedef void (*EngineImageDone)(void* _Nullable context, EngineText png);
+typedef void (*EngineTextDone)(void* _Nullable context, EngineText text);
 
 ENGINE_EXPORT int EngineRun(const EngineHost* _Nonnull host);
 ENGINE_EXPORT void EngineQuit(void);
@@ -327,6 +332,7 @@ ENGINE_EXPORT EngineTab EngineOpenSpace(EngineText name);
 ENGINE_EXPORT void EngineClose(EngineTab tab);
 ENGINE_EXPORT void* _Nullable EngineView(EngineTab tab);
 ENGINE_EXPORT bool EngineLoad(EngineTab tab, EngineText address);
+ENGINE_EXPORT void EngineExpect(EngineTab tab, EngineText address, bool load);
 ENGINE_EXPORT void EngineDo(EngineTab tab, EngineAction action);
 ENGINE_EXPORT void EngineGo(EngineTab tab, int32_t steps);
 ENGINE_EXPORT bool EngineRestore(EngineTab tab, EngineText history);
@@ -402,6 +408,21 @@ ENGINE_EXPORT void EngineImage(EngineTab tab,
                                int32_t size,
                                void* _Nullable context,
                                EngineImageDone _Nonnull done);
+ENGINE_EXPORT bool EngineJoin(EngineTab tab, bool on);
+ENGINE_EXPORT void EngineLook(EngineTab tab,
+                              void* _Nullable context,
+                              EngineTextDone _Nonnull done);
+ENGINE_EXPORT void EngineAct(EngineTab tab,
+                             EngineText what,
+                             void* _Nullable context,
+                             EngineTextDone _Nonnull done);
+ENGINE_EXPORT void EnginePack(EngineTab tab,
+                              void* _Nullable context,
+                              EngineTextDone _Nonnull done);
+ENGINE_EXPORT void EngineUnpack(EngineTab tab,
+                                EngineText parcel,
+                                void* _Nullable context,
+                                EngineTextDone _Nonnull done);
 ENGINE_EXPORT bool EngineSavePage(EngineTab tab, EngineText file);
 ENGINE_EXPORT void EngineHear(EngineRequest request,
                               EngineText text,

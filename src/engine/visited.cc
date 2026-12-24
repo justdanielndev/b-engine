@@ -57,6 +57,8 @@ void Visited::Committing(content::NavigationHandle* handle) {
 
 void Visited::Committed(content::NavigationHandle* handle) {
   if (!handle->HasCommitted() || handle->IsErrorPage() ||
+      handle->GetRenderFrameHost()->IsInLifecycleState(
+          content::RenderFrameHost::LifecycleState::kPrerendering) ||
       !handle->ShouldUpdateHistory() ||
       !handle->GetURL().SchemeIsHTTPOrHTTPS()) {
     return;

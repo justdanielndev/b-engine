@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "chrome/renderer/loadtimes_bindings.h"
+#include "components/network_hints/renderer/web_prescient_networking_impl.h"
 #include "components/printing/renderer/print_render_frame_helper.h"
 #include "components/services/print_compositor/print_compositor_impl.h"
 #include "components/spellcheck/renderer/spellcheck.h"
@@ -249,6 +250,11 @@ class Renderer : public content::ContentRendererClient,
     new Known(frame);
     new printing::PrintRenderFrameHelper(frame,
                                          std::make_unique<PrintDelegate>());
+  }
+
+  std::unique_ptr<blink::WebPrescientNetworking> CreatePrescientNetworking(
+      content::RenderFrame* frame) override {
+    return std::make_unique<network_hints::WebPrescientNetworkingImpl>(frame);
   }
 
   void ExposeInterfacesToBrowser(mojo::BinderMap* binders) override {

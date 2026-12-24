@@ -175,7 +175,12 @@ class Client : public content::ContentBrowserClient,
       content::VideoPictureInPictureWindowController* controller) override;
   std::unique_ptr<content::WebContentsViewDelegate> GetWebContentsViewDelegate(
       content::WebContents* contents) override;
+  std::unique_ptr<content::PrefetchServiceDelegate>
+  CreatePrefetchServiceDelegate(content::BrowserContext* context) override;
   bool ShouldSandboxNetworkService() override;
+  std::unique_ptr<content::AnchorElementPreconnectDelegate>
+  CreateAnchorElementPreconnectDelegate(
+      content::RenderFrameHost& frame) override;
   std::unique_ptr<content::DevToolsManagerDelegate>
   CreateDevToolsManagerDelegate() override;
   void OnNetworkServiceCreated(
@@ -207,6 +212,7 @@ class Client : public content::ContentBrowserClient,
   bool do_not_sell_ = false;
   bool dark_pages_ = false;
   bool block_cookies_ = false;
+  bool keep_session_ = true;
   std::set<GURL> cookie_sites_;
   std::set<url::Origin> popup_sites_;
   std::set<std::pair<url::Origin, url::Origin>> storage_;
