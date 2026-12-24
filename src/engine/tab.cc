@@ -252,7 +252,14 @@ uint32_t CanOf(const content::ContextMenuParams& params) {
 }
 
 std::vector<uint8_t> Encoded(const SkBitmap& bitmap) {
-  return gfx::PNGCodec::FastEncodeBGRASkBitmap(bitmap, false)
+  SkBitmap plain;
+  if (!plain.tryAllocPixels(SkImageInfo::MakeN32(
+          bitmap.width(), bitmap.height(), bitmap.alphaType(),
+          SkColorSpace::MakeSRGB())) ||
+      !bitmap.readPixels(plain.pixmap())) {
+    return {};
+  }
+  return gfx::PNGCodec::FastEncodeBGRASkBitmap(plain, false)
       .value_or(std::vector<uint8_t>());
 }
 
@@ -320,6 +327,7 @@ EngineTab Tab::OpenIn(const content::StoragePartitionConfig& space,
 EngineTab Tab::Adopt(std::unique_ptr<content::WebContents> contents) {
   static EngineTab next = 1;
   EngineTab id = next++;
+  ShowView(contents.get());
   Tabs().emplace(id, std::make_unique<Tab>(id, std::move(contents)));
   return id;
 }

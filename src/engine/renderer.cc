@@ -1,13 +1,17 @@
 #include "engine/renderer.h"
 
 #include <string>
+#include <tuple>
 #include <utility>
 
+#include "chrome/renderer/loadtimes_bindings.h"
 #include "components/printing/renderer/print_render_frame_helper.h"
 #include "components/services/print_compositor/print_compositor_impl.h"
 #include "components/spellcheck/renderer/spellcheck.h"
 #include "components/spellcheck/renderer/spellcheck_provider.h"
 #include "components/visitedlink/renderer/visitedlink_reader.h"
+#include "content/public/common/isolated_world_ids.h"
+#include "content/public/renderer/chrome_object_extensions_utils.h"
 #include "content/public/renderer/content_renderer_client.h"
 #include "content/public/renderer/render_frame.h"
 #include "content/public/utility/content_utility_client.h"
@@ -15,6 +19,8 @@
 #include "content/public/renderer/render_frame_observer.h"
 #include "engine/fields.mojom.h"
 #include "engine/hidden.h"
+#include "gin/converter.h"
+#include "gin/dictionary.h"
 #include "media/base/eme_constants.h"
 #include "media/base/key_system_info.h"
 #include "mojo/public/cpp/bindings/binder_map.h"
@@ -29,6 +35,9 @@
 #include "third_party/blink/public/web/web_input_element.h"
 #include "third_party/blink/public/web/web_local_frame.h"
 #include "third_party/blink/public/web/web_option_element.h"
+#include "v8/include/v8-context.h"
+#include "v8/include/v8-function.h"
+#include "v8/include/v8-isolate.h"
 
 namespace engine {
 namespace {
@@ -72,6 +81,79 @@ class Hidden : public media::KeySystemInfo {
   }
   media::EmeFeatureSupport GetDistinctiveIdentifierSupport() const override {
     return media::EmeFeatureSupport::NOT_SUPPORTED;
+  }
+};
+
+class Known : public content::RenderFrameObserver {
+ public:
+  explicit Known(content::RenderFrame* frame)
+      : content::RenderFrameObserver(frame) {}
+
+ private:
+  void OnDestruct() override { delete this; }
+
+  void DidCreateScriptContext(v8::Local<v8::Context> context,
+                              int32_t world) override {
+    if (world != content::ISOLATED_WORLD_ID_GLOBAL) {
+      return;
+    }
+    v8::Isolate* isolate = v8::Isolate::GetCurrent();
+    v8::HandleScope handles(isolate);
+    v8::Context::Scope scope(context);
+    gin::Dictionary installs = gin::Dictionary::CreateEmpty(isolate);
+    installs.Set("DISABLED", std::string("disabled"));
+    installs.Set("INSTALLED", std::string("installed"));
+    installs.Set("NOT_INSTALLED", std::string("not_installed"));
+    gin::Dictionary runs = gin::Dictionary::CreateEmpty(isolate);
+    runs.Set("CANNOT_RUN", std::string("cannot_run"));
+    runs.Set("READY_TO_RUN", std::string("ready_to_run"));
+    runs.Set("RUNNING", std::string("running"));
+    gin::Dictionary app(
+        isolate, content::GetOrCreateObject(
+                     isolate, context,
+                     content::GetOrCreateChromeObject(isolate, context),
+                     "app"));
+    app.Set("isInstalled", false);
+    app.Set("InstallState", installs);
+    app.Set("RunningState", runs);
+    Add(context, app, "getDetails",
+        [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+          info.GetReturnValue().SetNull();
+        });
+    Add(context, app, "getIsInstalled",
+        [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+          info.GetReturnValue().Set(false);
+        });
+    Add(context, app, "installState",
+        [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+          v8::Isolate* isolate = info.GetIsolate();
+          v8::Local<v8::Context> context = isolate->GetCurrentContext();
+          if (info.Length() && info[0]->IsFunction()) {
+            v8::Local<v8::Value> state =
+                gin::StringToV8(isolate, "not_installed");
+            std::ignore = info[0].As<v8::Function>()->Call(
+                context, v8::Undefined(isolate), 1, &state);
+          }
+        });
+    Add(context, app, "runningState",
+        [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+          info.GetReturnValue().Set(
+              gin::StringToV8(info.GetIsolate(), "cannot_run"));
+        });
+    LoadTimesBindings::Install(context);
+  }
+
+  static void Add(v8::Local<v8::Context> context,
+                  gin::Dictionary& to,
+                  const std::string& name,
+                  v8::FunctionCallback call) {
+    v8::Local<v8::Function> made;
+    if (v8::Function::New(context, call, v8::Local<v8::Value>(), 0,
+                          v8::ConstructorBehavior::kThrow)
+            .ToLocal(&made)) {
+      made->SetName(gin::StringToV8(v8::Isolate::GetCurrent(), name));
+      to.Set(name, made);
+    }
   }
 };
 
@@ -164,6 +246,7 @@ class Renderer : public content::ContentRendererClient,
   void RenderFrameCreated(content::RenderFrame* frame) override {
     new SpellCheckProvider(frame, spelling_.get());
     new Suggestions(frame);
+    new Known(frame);
     new printing::PrintRenderFrameHelper(frame,
                                          std::make_unique<PrintDelegate>());
   }

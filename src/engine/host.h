@@ -64,6 +64,7 @@ struct Paper {
 void* NativeView(EngineTab tab);
 Paper GetPaper();
 bool PassKey(const input::NativeWebKeyboardEvent& event);
+void ShowView(content::WebContents* contents);
 void DropView(content::WebContents* contents);
 std::unique_ptr<content::EyeDropper> MakeDropper(
     content::EyeDropperListener* listener);

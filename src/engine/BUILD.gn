@@ -35,6 +35,8 @@ source_set("hidden") {
 
 source_set("library") {
   sources = [
+    "//chrome/renderer/loadtimes_bindings.cc",
+    "//chrome/renderer/loadtimes_bindings.h",
     "accounts.cc",
     "accounts.h",
     "badge.cc",
@@ -135,6 +137,7 @@ source_set("library") {
     "//crypto",
     "//device/bluetooth/public/cpp",
     "//device/fido",
+    "//gin",
     "//media",
     "//media/mojo/mojom",
     "//mojo/public/cpp/bindings",
@@ -166,6 +169,7 @@ source_set("library") {
     "//ui/gfx/geometry",
     "//ui/native_theme",
     "//url",
+    "//v8",
   ]
   frameworks = [
     "Cocoa.framework",

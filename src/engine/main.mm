@@ -289,6 +289,10 @@ bool PassKey(const input::NativeWebKeyboardEvent& event) {
          [NSApp.mainMenu performKeyEquivalent:key];
 }
 
+void ShowView(content::WebContents* contents) {
+  contents->GetNativeView().GetNativeNSView().hidden = NO;
+}
+
 void DropView(content::WebContents* contents) {
   [contents->GetNativeView().GetNativeNSView() removeFromSuperview];
 }
