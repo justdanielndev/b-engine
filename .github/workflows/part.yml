@@ -55,10 +55,18 @@ jobs:
           path: work/src/out
           key: engine-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.part }}
       - if: steps.build.outputs.done == 'true'
-        run: ditto -c -k --keepParent work/src/out/engine/Engine.framework engine.zip
+        run: |
+          ditto -c -k --keepParent work/src/out/engine/Engine.framework engine.zip
+          ditto -c -k --keepParent work/src/out/engine/Engine.dSYM symbols.zip
       - if: steps.build.outputs.done == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: engine
           path: engine.zip
+          retention-days: 5
+      - if: steps.build.outputs.done == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: symbols
+          path: symbols.zip
           retention-days: 5

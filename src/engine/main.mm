@@ -5,6 +5,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <variant>
 
 #include "base/apple/bundle_locations.h"
 #include "base/apple/foundation_util.h"
@@ -41,11 +42,13 @@
 #include "engine/renderer.h"
 #include "engine/tab.h"
 #include "engine/trust.h"
+#include "net/cert/internal/system_trust_store.h"
 #include "net/ssl/client_cert_store_mac.h"
 #include "services/device/public/cpp/geolocation/geolocation_system_permission_manager.h"
 #include "services/device/public/cpp/geolocation/system_geolocation_source_apple.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/resource/resource_bundle.h"
+#include "ui/display/screen.h"
 #include "ui/gfx/image/image.h"
 
 @interface EngineApplication
@@ -175,6 +178,14 @@ class Main : public content::ContentMainDelegate {
         base::apple::PathForFrameworkBundleResource("engine.pak"));
   }
 
+  std::optional<int> PostEarlyInitialization(InvokedIn invoked_in) override {
+    if (std::holds_alternative<InvokedInBrowserProcess>(invoked_in)) {
+      screen_ = std::make_unique<display::ScopedNativeScreen>();
+      net::InitializeTrustStoreMacCache();
+    }
+    return std::nullopt;
+  }
+
  protected:
   content::ContentClient* CreateContentClient() override {
     return &resources_;
@@ -197,6 +208,7 @@ class Main : public content::ContentMainDelegate {
 
  private:
   Resources resources_;
+  std::unique_ptr<display::ScopedNativeScreen> screen_;
   std::unique_ptr<Client> client_;
   std::unique_ptr<content::ContentRendererClient> renderer_;
   std::unique_ptr<content::ContentUtilityClient> utility_;
