@@ -3,6 +3,7 @@ _EngineAddScript
 _EngineAllowCookies
 _EngineAllowPopups
 _EngineAnswer
+_EngineAskOthers
 _EngineCarefulWith
 _EngineChild
 _EngineClear
@@ -39,11 +40,14 @@ _EnginePush
 _EngineQuit
 _EngineRead
 _EngineRemoveScript
+_EngineReopen
 _EngineReplace
 _EngineReply
 _EngineResolver
 _EngineRestore
 _EngineRevoked
+_EngineRoute
+_EngineRouteSite
 _EngineRun
 _EngineSave
 _EngineSavePage

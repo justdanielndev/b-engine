@@ -1,0 +1,67 @@
+#ifndef ENGINE_ROUTE_H_
+#define ENGINE_ROUTE_H_
+
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "base/functional/callback_forward.h"
+#include "base/time/time.h"
+#include "base/timer/timer.h"
+#include "mojo/public/cpp/bindings/remote_set.h"
+#include "net/base/ip_address.h"
+#include "net/base/proxy_server.h"
+#include "services/network/public/mojom/network_context.mojom.h"
+
+class GURL;
+
+namespace content {
+class NavigationThrottleRegistry;
+}
+
+namespace engine {
+
+class Routes {
+ public:
+  static Routes& Get();
+
+  void Add(network::mojom::NetworkContextParams* params);
+  bool Server(std::string_view server,
+              std::string_view user,
+              std::string_view password);
+  bool Site(const GURL& site, int seconds);
+  bool Has(const GURL& url) const;
+  bool Knows(const std::string& host) const;
+  void Learn(const std::string& host,
+             std::vector<net::IPAddress> addresses,
+             base::OnceClosure done);
+
+ private:
+  struct Stay {
+    base::TimeDelta after;
+    base::TimeTicks seen;
+  };
+  struct Answer {
+    std::vector<net::IPAddress> addresses;
+    base::TimeTicks until;
+  };
+
+  network::mojom::CustomProxyConfigPtr Config();
+  void Send(base::OnceClosure done);
+  void Look();
+
+  net::ProxyServer server_;
+  std::string login_;
+  std::string token_;
+  std::map<std::string, Stay> sites_;
+  std::map<std::string, Answer> answers_;
+  mojo::RemoteSet<network::mojom::CustomProxyConfigClient> clients_;
+  base::RepeatingTimer timer_;
+};
+
+void WatchNames(content::NavigationThrottleRegistry& registry);
+
+}
+
+#endif

@@ -246,7 +246,180 @@ CUTS = {
          '#include "third_party/blink/public/common/fingerprinting_protection/'
          'noise_token.h"\n'),
     ],
+    'net/socket/socks5_client_socket.cc': [
+        ('#include "net/socket/socks5_client_socket.h"\n',
+         '#include "net/socket/socks5_client_socket.h"\n\n'
+         '#include <string>\n'),
+        ('#include "base/numerics/byte_conversions.h"\n',
+         '#include "base/no_destructor.h"\n'
+         '#include "base/numerics/byte_conversions.h"\n'),
+        ('namespace net {\n',
+         'namespace net {\n\n'
+         'std::pair<std::string, uint16_t>& Socks5Login();\n'
+         'std::pair<std::string, uint16_t>& Socks5Login() {\n'
+         '  static base::NoDestructor<std::pair<std::string, uint16_t>> '
+         'login;\n'
+         '  return *login;\n'
+         '}\n\n'
+         'namespace {\n\n'
+         'constexpr std::array<uint8_t, 4> kSOCKS5GreetLoginData{\n'
+         '    0x05, 0x02, 0x00, 0x02};\n\n'
+         'bool HasLogin(const StreamSocket& socket) {\n'
+         '  IPEndPoint peer;\n'
+         '  return !Socks5Login().first.empty() &&\n'
+         '         socket.GetPeerAddress(&peer) == OK &&\n'
+         '         peer.port() == Socks5Login().second;\n'
+         '}\n\n'
+         '}\n'),
+        ('        base::MakeRefCounted<WrappedIOBuffer>'
+         '(kSOCKS5GreetWriteData);\n',
+         '        base::MakeRefCounted<WrappedIOBuffer>(\n'
+         '            HasLogin(*transport_socket_)\n'
+         '                ? base::span<const uint8_t>(kSOCKS5GreetLoginData)\n'
+         '                : base::span<const uint8_t>'
+         '(kSOCKS5GreetWriteData));\n'),
+        ('  if (read_data[0] != kSOCKS5Version) {\n'
+         '    net_log_.AddEventWithIntParams('
+         'NetLogEventType::SOCKS_UNEXPECTED_VERSION,\n'
+         '                                   "version", read_data[0]);\n'
+         '    return ERR_SOCKS_CONNECTION_FAILED;\n  }\n'
+         '  if (read_data[1] != 0x00) {\n',
+         '  if (read_data[0] == kSOCKS5Version && read_data[1] == 0x02 &&\n'
+         '      HasLogin(*transport_socket_)) {\n'
+         '    auto login = base::MakeRefCounted<StringIOBuffer>'
+         '(Socks5Login().first);\n'
+         '    const size_t size = login->size();\n'
+         '    write_buf_ = base::MakeRefCounted<DrainableIOBuffer>'
+         '(std::move(login), size);\n'
+         '    read_buf_.reset();\n'
+         '    next_state_ = STATE_GREET_WRITE;\n'
+         '    return OK;\n'
+         '  }\n'
+         '  if (read_data[0] == 0x01 && HasLogin(*transport_socket_)) {\n'
+         '    if (read_data[1] != 0x00) {\n'
+         '      return ERR_PROXY_AUTH_UNSUPPORTED;\n'
+         '    }\n'
+         '    read_buf_.reset();\n'
+         '    next_state_ = STATE_HANDSHAKE_WRITE;\n'
+         '    return OK;\n'
+         '  }\n'
+         '  if (read_data[0] != kSOCKS5Version) {\n'
+         '    net_log_.AddEventWithIntParams('
+         'NetLogEventType::SOCKS_UNEXPECTED_VERSION,\n'
+         '                                   "version", read_data[0]);\n'
+         '    return ERR_SOCKS_CONNECTION_FAILED;\n  }\n'
+         '  if (read_data[1] != 0x00) {\n'),
+    ],
+    'services/network/network_service_proxy_delegate.cc': [
+        ('#include "base/feature_list.h"\n',
+         '#include "base/base64.h"\n#include "base/feature_list.h"\n'),
+        ('#include "base/strings/strcat.h"\n',
+         '#include "base/strings/strcat.h"\n'
+         '#include "base/strings/string_number_conversions.h"\n'
+         '#include "base/strings/string_split.h"\n'),
+        ('namespace network {\nnamespace {\n',
+         'namespace net {\n'
+         'std::pair<std::string, uint16_t>& Socks5Login();\n'
+         'std::map<std::string, std::vector<IPAddress>>& KeptNames();\n'
+         '}\n\n'
+         'namespace network {\nnamespace {\n\n'
+         'GURL PageOf(const GURL& url, '
+         'const net::NetworkAnonymizationKey& key) {\n'
+         '  const std::optional<net::SchemefulSite>& site = '
+         'key.GetTopFrameSite();\n'
+         '  return site && !site->opaque() ? site->GetURL() : url;\n'
+         '}\n\n'
+         'void Learn(mojom::CustomProxyConfig& config) {\n'
+         '  net::HttpRequestHeaders& headers = '
+         'config.connect_tunnel_headers;\n'
+         '  net::Socks5Login() = {};\n'
+         '  if (const auto login = headers.GetHeader("Kept-Login")) {\n'
+         '    const auto parts = base::SplitStringOnce(*login, \':\');\n'
+         '    int port = 0;\n'
+         '    std::string message;\n'
+         '    if (parts && base::Base64Decode(parts->first, &message) &&\n'
+         '        base::StringToInt(parts->second, &port)) {\n'
+         '      net::Socks5Login() = {std::move(message), '
+         'static_cast<uint16_t>(port)};\n'
+         '    }\n'
+         '    headers.RemoveHeader("Kept-Login");\n'
+         '  }\n'
+         '  net::KeptNames().clear();\n'
+         '  if (const auto names = headers.GetHeader("Kept-Names")) {\n'
+         '    for (std::string_view one :\n'
+         '         base::SplitStringPiece(*names, ";", '
+         'base::TRIM_WHITESPACE,\n'
+         '                                base::SPLIT_WANT_NONEMPTY)) {\n'
+         '      const std::vector<std::string_view> parts =\n'
+         '          base::SplitStringPiece(one, ",", '
+         'base::TRIM_WHITESPACE,\n'
+         '                                 base::SPLIT_WANT_NONEMPTY);\n'
+         '      std::vector<net::IPAddress> addresses;\n'
+         '      for (size_t i = 1; i < parts.size(); ++i) {\n'
+         '        net::IPAddress address;\n'
+         '        if (address.AssignFromIPLiteral(parts[i])) {\n'
+         '          addresses.push_back(address);\n'
+         '        }\n'
+         '      }\n'
+         '      if (!addresses.empty()) {\n'
+         '        net::KeptNames()[std::string(parts[0])] = '
+         'std::move(addresses);\n'
+         '      }\n'
+         '    }\n'
+         '    headers.RemoveHeader("Kept-Names");\n'
+         '  }\n'
+         '}\n'),
+        ('    proxy_config_ = mojom::CustomProxyConfig::New();\n  }\n',
+         '    proxy_config_ = mojom::CustomProxyConfig::New();\n  }\n'
+         '  Learn(*proxy_config_);\n'),
+        ('  proxy_config_ = std::move(proxy_config);\n',
+         '  proxy_config_ = std::move(proxy_config);\n'
+         '  Learn(*proxy_config_);\n'),
+        ('  if (ApplyProxyConfigToProxyInfo(proxy_config_->rules, '
+         'proxy_retry_info, url,\n',
+         '  if (ApplyProxyConfigToProxyInfo(proxy_config_->rules, '
+         'proxy_retry_info,\n'
+         '                                  PageOf(url, '
+         'network_anonymization_key),\n'),
+        ('#include "net/base/proxy_server.h"\n',
+         '#include "net/base/proxy_server.h"\n'
+         '#include "net/base/schemeful_site.h"\n'),
+        ('#include "net/base/net_errors.h"\n',
+         '#include "net/base/ip_address.h"\n'
+         '#include "net/base/net_errors.h"\n'
+         '#include "net/base/network_anonymization_key.h"\n'),
+    ],
     'net/dns/host_resolver_manager.cc': [
+        ('  std::optional<HostCache::Entry> resolved =\n'
+         '      ServeLocalhost(job_key.host.GetHostname(), '
+         'job_key.query_types,\n',
+         '  if (const auto kept = '
+         'KeptNames().find(std::string(job_key.host.GetHostname()));\n'
+         '      kept != KeptNames().end()) {\n'
+         '    std::vector<IPEndPoint> endpoints;\n'
+         '    for (const IPAddress& one : kept->second) {\n'
+         '      if (job_key.query_types.Has('
+         'AddressFamilyToDnsQueryType(GetAddressFamily(one)))) {\n'
+         '        endpoints.emplace_back(one, 0);\n'
+         '      }\n'
+         '    }\n'
+         '    if (!endpoints.empty()) {\n'
+         '      return HostCache::Entry(OK, std::move(endpoints), '
+         'base::flat_set<std::string>(),\n'
+         '                              HostCache::Entry::SOURCE_UNKNOWN);\n'
+         '    }\n'
+         '  }\n'
+         '  std::optional<HostCache::Entry> resolved =\n'
+         '      ServeLocalhost(job_key.host.GetHostname(), '
+         'job_key.query_types,\n'),
+        ('HostCache::Entry HostResolverManager::ResolveLocally(\n',
+         'std::map<std::string, std::vector<IPAddress>>& KeptNames();\n'
+         'std::map<std::string, std::vector<IPAddress>>& KeptNames() {\n'
+         '  static base::NoDestructor<std::map<std::string, '
+         'std::vector<IPAddress>>> names;\n'
+         '  return *names;\n'
+         '}\n\n'
+         'HostCache::Entry HostResolverManager::ResolveLocally(\n'),
         ('  return hostname.ends_with(".local") || '
          'hostname.ends_with(".local.");\n',
          '  if (hostname.ends_with(".")) {\n'

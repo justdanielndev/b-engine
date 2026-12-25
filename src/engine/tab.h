@@ -7,6 +7,10 @@
 
 #include "base/files/file_path.h"
 #include "base/functional/callback.h"
+#include "base/memory/weak_ptr.h"
+#include "base/time/time.h"
+#include "base/timer/timer.h"
+#include "content/public/browser/commit_deferring_condition.h"
 #include "content/public/browser/javascript_dialog_manager.h"
 #include "content/public/browser/preloading.h"
 #include "content/public/browser/preloading_trigger_type.h"
@@ -16,6 +20,7 @@
 #include "engine/ahead.h"
 #include "engine/engine.h"
 #include "engine/media.h"
+#include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/gfx/geometry/point.h"
 
 namespace engine {
@@ -27,6 +32,9 @@ class Tab : public content::WebContentsDelegate,
             public content::JavaScriptDialogManager {
  public:
   static EngineTab Open(content::BrowserContext* context);
+  static EngineTab Reopen(const content::StoragePartitionConfig& space,
+                          content::BrowserContext* context,
+                          std::string_view saved);
   static EngineTab OpenIn(const content::StoragePartitionConfig& space,
                           content::BrowserContext* context);
   static EngineTab Adopt(std::unique_ptr<content::WebContents> contents);
@@ -59,6 +67,8 @@ class Tab : public content::WebContentsDelegate,
   void MenuDo(EngineMenuAction action);
   void Picture(int width, void* context, EngineImageDone done);
   void Shot(void* context, EngineShotDone done);
+  bool KeepShot(base::OnceClosure resume);
+  bool TakeShot(base::OnceClosure resume);
   void Image(const GURL& url, int size, void* context, EngineImageDone done);
   bool SavePage(const base::FilePath& file);
   bool Hidden() const { return shield_.find("capture") != std::string::npos; }
@@ -67,6 +77,7 @@ class Tab : public content::WebContentsDelegate,
 
  private:
   bool Busy();
+  void DropShot();
   Visited* Visits();
   std::string History();
   std::string Certificate();
@@ -149,6 +160,7 @@ class Tab : public content::WebContentsDelegate,
                            const gfx::Rect& selection,
                            int current,
                            bool final_update) override;
+  void DidStartNavigation(content::NavigationHandle* handle) override;
   void ReadyToCommitNavigation(content::NavigationHandle* handle) override;
   void DidFinishNavigation(content::NavigationHandle* handle) override;
   void DidFirstVisuallyNonEmptyPaint() override;
@@ -202,6 +214,10 @@ class Tab : public content::WebContentsDelegate,
   int problem_ = 0;
   std::string shield_;
   std::string motion_;
+  SkBitmap shot_;
+  GURL shot_of_;
+  base::TimeTicks shot_at_;
+  base::OneShotTimer shot_over_;
   std::string badge_;
   EngineRequest waiting_ = 0;
   bool stuck_ = false;
@@ -212,7 +228,12 @@ class Tab : public content::WebContentsDelegate,
   int search_ = 0;
   int matches_ = 0;
   int match_ = 0;
+  base::WeakPtrFactory<Tab> weak_{this};
 };
+
+bool KeepsShots();
+std::unique_ptr<content::CommitDeferringCondition> MakeShooter(
+    content::NavigationHandle& handle);
 
 }
 

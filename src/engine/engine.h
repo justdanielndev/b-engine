@@ -68,6 +68,7 @@ typedef enum : uint32_t {
   EngineIsFloating = 1 << 15,
   EngineIsJoined = 1 << 16,
   EngineCanReopen = 1 << 17,
+  EngineIsRouted = 1 << 18,
 } EngineState;
 
 typedef enum : uint32_t {
@@ -212,6 +213,7 @@ typedef enum : uint32_t {
   EngineNoAutoplay,
   EngineStill,
   EngineDisguise,
+  EngineKeepShot,
 } EngineSetting;
 
 typedef enum : uint32_t {
@@ -338,6 +340,7 @@ ENGINE_EXPORT int EngineRun(const EngineHost* _Nonnull host);
 ENGINE_EXPORT void EngineQuit(void);
 ENGINE_EXPORT EngineTab EngineOpen(bool secret);
 ENGINE_EXPORT EngineTab EngineOpenSpace(EngineText name);
+ENGINE_EXPORT EngineTab EngineReopen(EngineText space, EngineText saved);
 ENGINE_EXPORT void EngineClose(EngineTab tab);
 ENGINE_EXPORT void* _Nullable EngineView(EngineTab tab);
 ENGINE_EXPORT bool EngineLoad(EngineTab tab, EngineText address);
@@ -453,6 +456,11 @@ ENGINE_EXPORT void EngineSay(EngineRequest page, EngineText code);
 ENGINE_EXPORT void EngineSet(EngineSetting setting, bool on);
 ENGINE_EXPORT bool EngineOwn(EngineText site, bool on);
 ENGINE_EXPORT bool EngineDanger(EngineText marks);
+ENGINE_EXPORT bool EngineRoute(EngineText server,
+                               EngineText user,
+                               EngineText password);
+ENGINE_EXPORT bool EngineRouteSite(EngineText site, int32_t seconds);
+ENGINE_EXPORT bool EngineAskOthers(EngineText servers);
 ENGINE_EXPORT bool EngineResolver(EngineText address);
 ENGINE_EXPORT void EngineRevoked(EngineText list);
 ENGINE_EXPORT bool EngineServe(EngineText site, bool on);

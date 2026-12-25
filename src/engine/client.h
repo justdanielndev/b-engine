@@ -9,6 +9,7 @@
 
 #include "components/os_crypt/async/browser/os_crypt_async.h"
 #include "content/public/browser/authenticator_request_client_delegate.h"
+#include "content/public/browser/commit_deferring_condition.h"
 #include "content/public/browser/content_browser_client.h"
 #include "content/public/browser/login_delegate.h"
 #include "engine/engine.h"
@@ -28,11 +29,13 @@ class Client : public content::ContentBrowserClient,
                public network::mojom::CookieEncryptionProvider {
  public:
   static Client* Get();
+  bool keep_shot() const { return keep_shot_; }
 
   Client();
   ~Client() override;
 
   void Start();
+  void Sweep();
   void Stop();
   content::BrowserContext* profile(bool secret);
   void Unlock(base::OnceCallback<
@@ -179,6 +182,10 @@ class Client : public content::ContentBrowserClient,
   std::unique_ptr<content::PrefetchServiceDelegate>
   CreatePrefetchServiceDelegate(content::BrowserContext* context) override;
   void RenderProcessWillLaunch(content::RenderProcessHost* process) override;
+  std::vector<std::unique_ptr<content::CommitDeferringCondition>>
+  CreateCommitDeferringConditionsForNavigation(
+      content::NavigationHandle* handle,
+      content::CommitDeferringCondition::NavigationType type) override;
   bool ShouldUseSpareRenderProcessHost(
       content::BrowserContext* context,
       const GURL& site,
@@ -228,6 +235,7 @@ class Client : public content::ContentBrowserClient,
   bool no_autoplay_ = false;
   bool still_ = false;
   bool disguise_ = false;
+  bool keep_shot_ = false;
   std::set<int> own_;
   std::set<GURL> cookie_sites_;
   std::set<url::Origin> popup_sites_;

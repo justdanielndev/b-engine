@@ -13,6 +13,7 @@
 #include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/memory/ref_counted.h"
 #include "base/no_destructor.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/strcat.h"
@@ -30,6 +31,7 @@
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/context_menu_params.h"
 #include "content/public/browser/cookie_access_details.h"
+#include "content/public/browser/dom_storage_context.h"
 #include "content/public/browser/document_picture_in_picture_window_controller.h"
 #include "content/public/browser/eye_dropper.h"
 #include "content/public/browser/file_select_listener.h"
@@ -53,6 +55,7 @@
 #include "content/public/browser/site_instance.h"
 #include "content/public/browser/ssl_status.h"
 #include "content/public/browser/storage_partition.h"
+#include "content/public/browser/session_storage_namespace_handle.h"
 #include "content/public/browser/storage_partition_config.h"
 #include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
@@ -65,6 +68,7 @@
 #include "engine/host.h"
 #include "engine/mate.h"
 #include "engine/own.h"
+#include "engine/route.h"
 #include "engine/media.h"
 #include "engine/print.h"
 #include "engine/profile.h"
@@ -112,7 +116,30 @@ std::string SiteOf(content::RenderFrameHost* frame) {
 constexpr int kWorld = content::ISOLATED_WORLD_ID_CONTENT_END + 1;
 constexpr size_t kMostPlaces = 512;
 constexpr size_t kMostPages = 50;
+constexpr size_t kLongestMemory = 64;
 constexpr int32_t kTimes = 3;
+constexpr base::TimeDelta kLongestShot = base::Milliseconds(60);
+constexpr base::TimeDelta kFreshShot = base::Milliseconds(500);
+constexpr base::TimeDelta kLongestKept = base::Seconds(2);
+
+class Shooter : public content::CommitDeferringCondition {
+ public:
+  explicit Shooter(content::NavigationHandle& handle)
+      : content::CommitDeferringCondition(handle) {}
+
+  Result WillCommitNavigation(base::OnceClosure resume) override {
+    content::NavigationHandle& handle = GetNavigationHandle();
+    if (!handle.IsInPrimaryMainFrame() || handle.IsSameDocument() ||
+        handle.GetReloadType() != content::ReloadType::NONE) {
+      return Result::kProceed;
+    }
+    Tab* tab = Tab::Find(Tab::IdOf(handle.GetWebContents()));
+    return tab && tab->KeepShot(std::move(resume)) ? Result::kDefer
+                                                   : Result::kProceed;
+  }
+
+  const char* TraceEventName() const override { return "Shooter"; }
+};
 
 std::string Moving(std::string_view wanted) {
   const std::vector<std::string_view> parts = base::SplitStringPiece(
@@ -355,6 +382,39 @@ EngineTab Tab::OpenIn(const content::StoragePartitionConfig& space,
   return Adopt(content::WebContents::Create(params));
 }
 
+EngineTab Tab::Reopen(const content::StoragePartitionConfig& space,
+                      content::BrowserContext* context,
+                      std::string_view saved) {
+  const std::optional<base::DictValue> read =
+      base::JSONReader::ReadDict(saved, base::JSON_PARSE_RFC);
+  if (!read) {
+    return 0;
+  }
+  content::SessionStorageNamespaceHandleMap memories;
+  const std::string* memory = read->FindString("memory");
+  if (memory && !memory->empty() && memory->size() <= kLongestMemory &&
+      std::ranges::all_of(*memory, [](char c) {
+        return base::IsAsciiAlphaNumeric(c) || c == '_' || c == '-';
+      })) {
+    memories[space] = context->GetStoragePartition(space)
+                          ->GetDOMStorageContext()
+                          ->RecreateSessionStorage(*memory);
+  }
+  content::WebContents::CreateParams params(context);
+  if (!space.is_default()) {
+    params.site_instance = content::SiteInstance::CreateForFixedStoragePartition(
+        context, GURL("https://space.invalid/"), space);
+  }
+  params.initially_hidden = true;
+  const EngineTab id = Adopt(
+      content::WebContents::CreateWithSessionStorage(params, memories));
+  if (!Find(id)->Restore(saved)) {
+    Close(id);
+    return 0;
+  }
+  return id;
+}
+
 EngineTab Tab::Adopt(std::unique_ptr<content::WebContents> contents) {
   static EngineTab next = 1;
   EngineTab id = next++;
@@ -453,6 +513,11 @@ Tab::Tab(EngineTab id, std::unique_ptr<content::WebContents> contents)
 Tab::~Tab() {
   Observe(nullptr);
   contents_->SetDelegate(nullptr);
+}
+
+std::unique_ptr<content::CommitDeferringCondition> MakeShooter(
+    content::NavigationHandle& handle) {
+  return std::make_unique<Shooter>(handle);
 }
 
 bool Tab::Load(std::string_view address) {
@@ -612,6 +677,7 @@ uint32_t Tab::State() {
   set(contents_->HasPictureInPictureVideo(), EngineIsFloating);
   set(Mate::Of(contents_.get()), EngineIsJoined);
   set(reopens_, EngineCanReopen);
+  set(Routes::Get().Has(contents_->GetVisibleURL()), EngineIsRouted);
   state |= Capturing(id_);
   if (content::NavigationEntry* entry = history.GetVisibleEntry()) {
     const content::SSLStatus& ssl = entry->GetSSL();
@@ -746,20 +812,76 @@ void Tab::MenuDo(EngineMenuAction action) {
 }
 
 void Tab::Shot(void* context, EngineShotDone done) {
-  content::RenderWidgetHostView* view = contents_->GetRenderWidgetHostView();
-  if (!view || view->GetVisibleViewportSize().IsEmpty() || Hidden()) {
-    done(context, nullptr);
-    return;
+  GiveShot(context, done, std::exchange(shot_, SkBitmap()));
+}
+
+bool Tab::KeepShot(base::OnceClosure resume) {
+  if (!shot_.drawsNothing() && shot_of_ == contents_->GetLastCommittedURL() &&
+      base::TimeTicks::Now() - shot_at_ < kFreshShot) {
+    return false;
   }
+  shot_ = SkBitmap();
+  if (!TakeShot(std::move(resume))) {
+    return false;
+  }
+  return true;
+}
+
+bool Tab::TakeShot(base::OnceClosure resume) {
+  content::RenderWidgetHostView* view = contents_->GetRenderWidgetHostView();
+  if (Hidden() || !view || view->GetVisibleViewportSize().IsEmpty() ||
+      contents_->GetVisibility() != content::Visibility::VISIBLE ||
+      !IsWeb(contents_->GetLastCommittedURL())) {
+    return false;
+  }
+  auto [taken, late] = base::SplitOnceCallback(std::move(resume));
+  auto once = base::MakeRefCounted<base::RefCountedData<bool>>(false);
   view->CopyFromSurface(
-      gfx::Rect(), gfx::Size(), base::Seconds(1),
+      gfx::Rect(), gfx::Size(), kLongestShot,
       base::BindOnce(
-          [](void* context, EngineShotDone done,
+          [](base::WeakPtr<Tab> tab,
+             scoped_refptr<base::RefCountedData<bool>> once, const GURL& of,
+             base::OnceClosure resume,
              const content::CopyFromSurfaceResult& copied) {
-            GiveShot(context, done,
-                     copied.has_value() ? copied->bitmap : SkBitmap());
+            if (std::exchange(once->data, true)) {
+              return;
+            }
+            if (tab && copied.has_value() &&
+                tab->contents_->GetLastCommittedURL() == of) {
+              tab->shot_ = copied->bitmap;
+              tab->shot_of_ = of;
+              tab->shot_at_ = base::TimeTicks::Now();
+              tab->shot_over_.Start(FROM_HERE, kLongestKept,
+                                    base::BindOnce(&Tab::DropShot, tab));
+            }
+            std::move(resume).Run();
           },
-          base::Unretained(context), base::Unretained(done)));
+          weak_.GetWeakPtr(), once, contents_->GetLastCommittedURL(),
+          std::move(taken)));
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](scoped_refptr<base::RefCountedData<bool>> once,
+             base::OnceClosure resume) {
+            if (!std::exchange(once->data, true)) {
+              std::move(resume).Run();
+            }
+          },
+          once, std::move(late)),
+      kLongestShot);
+  return true;
+}
+
+void Tab::DidStartNavigation(content::NavigationHandle* handle) {
+  if (KeepsShots() && handle->IsInPrimaryMainFrame() &&
+      !handle->IsSameDocument() &&
+      handle->GetReloadType() == content::ReloadType::NONE) {
+    TakeShot(base::DoNothing());
+  }
+}
+
+void Tab::DropShot() {
+  shot_ = SkBitmap();
 }
 
 void Tab::Picture(int width, void* context, EngineImageDone done) {
@@ -851,12 +973,23 @@ std::string Tab::History() {
     }
     pages.Append(std::move(page));
   }
-  return pages.empty()
-             ? std::string()
-             : base::WriteJson(
-                   base::DictValue().Set("at", at).Set("pages",
-                                                       std::move(pages)))
-                   .value_or(std::string());
+  if (pages.empty()) {
+    return std::string();
+  }
+  auto saved =
+      base::DictValue().Set("at", at).Set("pages", std::move(pages));
+  if (!secret) {
+    for (const auto& [space, memory] :
+         history.GetSessionStorageNamespaceMap()) {
+      if (space == contents_->GetPrimaryMainFrame()
+                       ->GetStoragePartition()
+                       ->GetConfig()) {
+        memory->SetShouldPersist(true);
+        saved.Set("memory", memory->id());
+      }
+    }
+  }
+  return base::WriteJson(saved).value_or(std::string());
 }
 
 bool Tab::Restore(std::string_view text) {
@@ -1510,6 +1643,21 @@ EngineTab EngineOpenSpace(EngineText name) {
   return engine::Tab::OpenIn(
       content::StoragePartitionConfig::Create(profile, "space", space, false),
       profile);
+}
+
+EngineTab EngineReopen(EngineText space, EngineText saved) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  content::BrowserContext* profile = engine::Client::Get()->profile(false);
+  if (!profile) {
+    return 0;
+  }
+  const std::string_view name = engine::View(space);
+  return engine::Tab::Reopen(
+      name.empty()
+          ? content::StoragePartitionConfig::CreateDefault(profile)
+          : content::StoragePartitionConfig::Create(profile, "space", name,
+                                                    false),
+      profile, engine::View(saved));
 }
 
 void EngineClose(EngineTab tab) {

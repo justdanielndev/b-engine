@@ -89,6 +89,8 @@ source_set("library") {
     "push.h",
     "renderer.cc",
     "renderer.h",
+    "route.cc",
+    "route.h",
     "safety.cc",
     "safety.h",
     "saver.cc",

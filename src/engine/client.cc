@@ -31,6 +31,7 @@
 #include "content/public/browser/security_principal.h"
 #include "content/public/browser/site_instance.h"
 #include "content/public/browser/service_worker_version_base_info.h"
+#include "content/public/browser/dom_storage_context.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/storage_partition_config.h"
 #include "content/public/browser/url_loader_request_interceptor.h"
@@ -56,6 +57,7 @@
 #include "engine/passkey.h"
 #include "engine/print.h"
 #include "engine/profile.h"
+#include "engine/route.h"
 #include "engine/safety.h"
 #include "engine/saver.h"
 #include "engine/secure.h"
@@ -91,6 +93,8 @@
 
 namespace engine {
 namespace {
+
+constexpr base::TimeDelta kSweep = base::Minutes(3);
 
 Client* g_client = nullptr;
 
@@ -271,6 +275,19 @@ void Client::Start() {
   proxy_ = std::make_unique<Proxy>();
   SetUpCertificates();
   SetUpOwn();
+  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE, base::BindOnce(&Client::Sweep, base::Unretained(this)),
+      kSweep);
+}
+
+void Client::Sweep() {
+  if (normal_) {
+    normal_->ForEachLoadedStoragePartition(
+        [](content::StoragePartition* partition) {
+          partition->GetDOMStorageContext()
+              ->StartScavengingUnusedSessionStorage();
+        });
+  }
 }
 
 void Client::Stop() {
@@ -362,6 +379,7 @@ void Client::ConfigureNetworkContextParams(
       ->content_settings[ContentSettingsType::COOKIES] =
       Allowed(cookie_sites_);
   proxy_->Add(params);
+  Routes::Get().Add(params);
   params->split_auth_cache_by_network_anonymization_key = true;
   params->acam_preflight_spec_conformant = true;
   if (in_memory || context->IsOffTheRecord()) {
@@ -509,6 +527,7 @@ void Client::CreateThrottlesForNavigation(
     KeepTidy(registry);
   }
   WatchDanger(registry);
+  WatchNames(registry);
   if (secure_first_) {
     WatchNavigation(registry);
   }
@@ -661,6 +680,21 @@ Client::CreatePrefetchServiceDelegate(content::BrowserContext* context) {
   return MakePrefetches(GetAcceptLangs(context));
 }
 
+std::vector<std::unique_ptr<content::CommitDeferringCondition>>
+Client::CreateCommitDeferringConditionsForNavigation(
+    content::NavigationHandle* handle,
+    content::CommitDeferringCondition::NavigationType type) {
+  std::vector<std::unique_ptr<content::CommitDeferringCondition>> list;
+  if (keep_shot_) {
+    list.push_back(MakeShooter(*handle));
+  }
+  return list;
+}
+
+bool KeepsShots() {
+  return Client::Get()->keep_shot();
+}
+
 bool Client::ShouldUseSpareRenderProcessHost(
     content::BrowserContext* context,
     const GURL& site,
@@ -763,6 +797,9 @@ void Client::Set(EngineSetting setting, bool on) {
     case EngineNoAutoplay:
       no_autoplay_ = on;
       break;
+    case EngineKeepShot:
+      keep_shot_ = on;
+      return;
     case EngineDisguise:
       disguise_ = on;
       return;

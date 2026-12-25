@@ -1,0 +1,362 @@
+#include "engine/route.h"
+
+#include <algorithm>
+#include <memory>
+#include <optional>
+#include <utility>
+
+#include "base/barrier_closure.h"
+#include "base/base64.h"
+#include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
+#include "base/memory/weak_ptr.h"
+#include "base/no_destructor.h"
+#include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/string_util.h"
+#include "base/task/sequenced_task_runner.h"
+#include "content/public/browser/browser_thread.h"
+#include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/navigation_throttle.h"
+#include "content/public/browser/navigation_throttle_registry.h"
+#include "content/public/browser/page_navigator.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/storage_partition.h"
+#include "content/public/browser/web_contents.h"
+#include "engine/engine.h"
+#include "engine/host.h"
+#include "engine/tab.h"
+#include "mojo/public/cpp/bindings/receiver.h"
+#include "mojo/public/cpp/bindings/remote.h"
+#include "net/base/net_errors.h"
+#include "net/base/network_anonymization_key.h"
+#include "net/base/proxy_string_util.h"
+#include "net/base/registry_controlled_domains/registry_controlled_domain.h"
+#include "net/base/schemeful_site.h"
+#include "net/base/url_util.h"
+#include "net/dns/public/dns_config_overrides.h"
+#include "net/dns/public/dns_over_https_config.h"
+#include "net/dns/public/host_resolver_results.h"
+#include "net/dns/public/resolve_error_info.h"
+#include "services/network/public/cpp/resolve_host_client_base.h"
+#include "services/network/public/mojom/host_resolver.mojom.h"
+#include "url/gurl.h"
+
+namespace engine {
+namespace {
+
+constexpr base::TimeDelta kLook = base::Seconds(15);
+constexpr base::TimeDelta kLongestAnswer = base::Seconds(3);
+constexpr base::TimeDelta kKept = base::Minutes(10);
+constexpr size_t kMostAnswers = 200;
+
+std::string& Others() {
+  static base::NoDestructor<std::string> others;
+  return *others;
+}
+
+std::string SiteOf(const GURL& url) {
+  return url.SchemeIsHTTPOrHTTPS()
+             ? std::string(net::SchemefulSite(url).GetURL().GetHost())
+             : std::string();
+}
+
+bool IsHome(const GURL& url) {
+  std::string host(base::TrimString(url.GetHost(), ".", base::TRIM_TRAILING));
+  return url.HostIsIPAddress() || net::IsLocalhost(url) ||
+         host.find('.') == std::string::npos ||
+         std::ranges::any_of(
+             std::vector<std::string_view>{
+                 ".local", ".lan", ".home", ".home.arpa", ".internal",
+                 ".intranet", ".localdomain", ".private", ".ts.net"},
+             [&](std::string_view end) { return host.ends_with(end); });
+}
+
+bool IsMissing(int error) {
+  return error == net::ERR_NAME_NOT_RESOLVED ||
+         error == net::ERR_NAME_RESOLUTION_FAILED ||
+         error == net::ERR_DNS_TIMED_OUT ||
+         error == net::ERR_DNS_SERVER_FAILURE;
+}
+
+class Names : public content::NavigationThrottle,
+              public network::ResolveHostClientBase {
+ public:
+  explicit Names(content::NavigationThrottleRegistry& registry)
+      : content::NavigationThrottle(registry) {}
+
+  ThrottleCheckResult WillFailRequest() override {
+    content::NavigationHandle* handle = navigation_handle();
+    const GURL& url = handle->GetURL();
+    if (Others().empty() || asked_ || !IsMissing(handle->GetNetErrorCode()) ||
+        !handle->IsInPrimaryMainFrame() || handle->IsPost() || IsHome(url) ||
+        Routes::Get().Has(url) || Routes::Get().Knows(url.GetHost())) {
+      return PROCEED;
+    }
+    asked_ = true;
+    net::DnsConfigOverrides overrides;
+    overrides.dns_over_https_config =
+        net::DnsOverHttpsConfig::FromString(Others());
+    overrides.secure_dns_mode = net::SecureDnsMode::kSecure;
+    handle->GetWebContents()
+        ->GetPrimaryMainFrame()
+        ->GetStoragePartition()
+        ->GetNetworkContext()
+        ->CreateHostResolver(overrides, resolver_.BindNewPipeAndPassReceiver());
+    resolver_->ResolveHost(
+        network::mojom::HostResolverHost::NewHostPortPair(
+            net::HostPortPair::FromURL(url)),
+        net::NetworkAnonymizationKey::CreateSameSite(net::SchemefulSite(url)),
+        network::mojom::ResolveHostParameters::New(),
+        client_.BindNewPipeAndPassRemote());
+    late_.Start(FROM_HERE, kLongestAnswer,
+                base::BindOnce(&Names::GiveUp, base::Unretained(this)));
+    return DEFER;
+  }
+
+  const char* GetNameForLogging() override { return "Names"; }
+
+ private:
+  void OnComplete(int result,
+                  const net::ResolveErrorInfo& info,
+                  const net::AddressList& addresses,
+                  const net::HostResolverEndpointResults& more) override {
+    std::vector<net::IPAddress> found;
+    if (result == net::OK) {
+      for (const net::IPEndPoint& one : addresses) {
+        if (one.address().IsPubliclyRoutable()) {
+          found.push_back(one.address());
+        }
+      }
+    }
+    if (found.empty()) {
+      GiveUp();
+      return;
+    }
+    late_.Stop();
+    client_.reset();
+    Routes::Get().Learn(
+        std::string(navigation_handle()->GetURL().GetHost()), std::move(found),
+        base::BindOnce(&Names::Again, weak_.GetWeakPtr()));
+  }
+
+  void Again() {
+    content::NavigationHandle* handle = navigation_handle();
+    content::OpenURLParams params =
+        content::OpenURLParams::FromNavigationHandle(handle);
+    params.redirect_chain.clear();
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(
+            [](base::WeakPtr<content::WebContents> contents,
+               const content::OpenURLParams& params) {
+              if (contents) {
+                contents->OpenURL(params, {});
+              }
+            },
+            handle->GetWebContents()->GetWeakPtr(), std::move(params)));
+    CancelDeferredNavigation(CANCEL_AND_IGNORE);
+  }
+
+  void GiveUp() {
+    late_.Stop();
+    client_.reset();
+    resolver_.reset();
+    Resume();
+  }
+
+  bool asked_ = false;
+  base::OneShotTimer late_;
+  mojo::Remote<network::mojom::HostResolver> resolver_;
+  mojo::Receiver<network::mojom::ResolveHostClient> client_{this};
+  base::WeakPtrFactory<Names> weak_{this};
+};
+
+}
+
+Routes& Routes::Get() {
+  static base::NoDestructor<Routes> routes;
+  return *routes;
+}
+
+void Routes::Add(network::mojom::NetworkContextParams* params) {
+  mojo::PendingRemote<network::mojom::CustomProxyConfigClient> client;
+  params->custom_proxy_config_client_receiver =
+      client.InitWithNewPipeAndPassReceiver();
+  params->initial_custom_proxy_config = Config();
+  clients_.Add(std::move(client));
+}
+
+bool Routes::Server(std::string_view server,
+                    std::string_view user,
+                    std::string_view password) {
+  net::ProxyServer next;
+  if (!server.empty()) {
+    next = net::ProxyUriToProxyServer(server, net::ProxyServer::SCHEME_INVALID);
+    if (!next.is_valid() || next.is_quic() || user.size() > 255 ||
+        password.size() > 255 || user.empty() != password.empty()) {
+      return false;
+    }
+  }
+  server_ = next;
+  login_.clear();
+  token_.clear();
+  if (!user.empty() && server_.is_valid()) {
+    if (server_.is_socks()) {
+      const std::string message = base::StrCat(
+          {std::string(1, '\x01'), std::string(1, static_cast<char>(user.size())),
+           user, std::string(1, static_cast<char>(password.size())), password});
+      login_ = base::StrCat({base::Base64Encode(message), ":",
+                             base::NumberToString(server_.GetPort())});
+    } else {
+      token_ = base::StrCat(
+          {"Basic ", base::Base64Encode(base::StrCat({user, ":", password}))});
+    }
+  }
+  if (!server_.is_valid()) {
+    sites_.clear();
+    timer_.Stop();
+  }
+  Send(base::DoNothing());
+  return true;
+}
+
+bool Routes::Site(const GURL& site, int seconds) {
+  const std::string name = SiteOf(site);
+  if (name.empty() || (seconds > 0 && !server_.is_valid())) {
+    return false;
+  }
+  if (seconds > 0) {
+    sites_[name] = {base::Seconds(seconds), base::TimeTicks::Now()};
+    base::TimeDelta often = kLook;
+    for (const auto& [other, stay] : sites_) {
+      often = std::min(often, stay.after / 4);
+    }
+    timer_.Start(FROM_HERE, std::max(often, base::Seconds(1)), this,
+                 &Routes::Look);
+  } else {
+    sites_.erase(name);
+  }
+  Send(base::DoNothing());
+  return true;
+}
+
+bool Routes::Has(const GURL& url) const {
+  return sites_.contains(SiteOf(url));
+}
+
+bool Routes::Knows(const std::string& host) const {
+  const auto found = answers_.find(host);
+  return found != answers_.end() &&
+         found->second.until > base::TimeTicks::Now();
+}
+
+void Routes::Learn(const std::string& host,
+                   std::vector<net::IPAddress> addresses,
+                   base::OnceClosure done) {
+  std::erase_if(answers_, [](const auto& one) {
+    return one.second.until <= base::TimeTicks::Now();
+  });
+  if (answers_.size() >= kMostAnswers) {
+    answers_.clear();
+  }
+  answers_[host] = {std::move(addresses), base::TimeTicks::Now() + kKept};
+  Send(std::move(done));
+}
+
+network::mojom::CustomProxyConfigPtr Routes::Config() {
+  auto config = network::mojom::CustomProxyConfig::New();
+  if (server_.is_valid() && !sites_.empty()) {
+    config->rules.type = net::ProxyConfig::ProxyRules::Type::PROXY_LIST;
+    config->rules.single_proxies.SetSingleProxyServer(server_);
+    config->rules.reverse_bypass = true;
+    for (const auto& [name, stay] : sites_) {
+      config->rules.bypass_rules.AddRuleFromString(name);
+    }
+    config->should_override_existing_config = true;
+    config->allow_non_idempotent_methods = true;
+    if (!token_.empty()) {
+      config->connect_tunnel_headers.SetHeader("Proxy-Authorization", token_);
+    }
+    if (!login_.empty()) {
+      config->connect_tunnel_headers.SetHeader("Kept-Login", login_);
+    }
+  }
+  std::string names;
+  for (const auto& [host, answer] : answers_) {
+    if (answer.until > base::TimeTicks::Now()) {
+      names += host;
+      for (const net::IPAddress& one : answer.addresses) {
+        names += "," + one.ToString();
+      }
+      names += ";";
+    }
+  }
+  if (!names.empty()) {
+    config->connect_tunnel_headers.SetHeader("Kept-Names", names);
+  }
+  return config;
+}
+
+void Routes::Send(base::OnceClosure done) {
+  auto all = base::BarrierClosure(clients_.size(), std::move(done));
+  for (auto& client : clients_) {
+    client->OnCustomProxyConfigUpdated(
+        Config(), base::ScopedClosureRunner(all).Release());
+  }
+  Tab::ForEach(base::BindRepeating([](content::WebContents* contents) {
+    if (Tab* tab = Tab::Find(Tab::IdOf(contents))) {
+      tab->Changed(EngineAddress);
+    }
+  }));
+}
+
+void Routes::Look() {
+  const base::TimeTicks now = base::TimeTicks::Now();
+  Tab::ForEach(base::BindRepeating(
+      [](std::map<std::string, Stay>* sites, base::TimeTicks now,
+         content::WebContents* contents) {
+        const auto found = sites->find(SiteOf(contents->GetLastCommittedURL()));
+        if (found != sites->end()) {
+          found->second.seen = now;
+        }
+      },
+      &sites_, now));
+  if (std::erase_if(sites_, [&](const auto& one) {
+        return now - one.second.seen >= one.second.after;
+      })) {
+    Send(base::DoNothing());
+  }
+  if (sites_.empty()) {
+    timer_.Stop();
+  }
+}
+
+void WatchNames(content::NavigationThrottleRegistry& registry) {
+  if (!Others().empty()) {
+    registry.AddThrottle(std::make_unique<Names>(registry));
+  }
+}
+
+}
+
+bool EngineRoute(EngineText server, EngineText user, EngineText password) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  return engine::Routes::Get().Server(
+      engine::View(server), engine::View(user), engine::View(password));
+}
+
+bool EngineRouteSite(EngineText site, int32_t seconds) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  return engine::Routes::Get().Site(GURL(engine::View(site)), seconds);
+}
+
+bool EngineAskOthers(EngineText servers) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  const std::string text(engine::View(servers));
+  if (!text.empty() && !net::DnsOverHttpsConfig::FromString(text)) {
+    return false;
+  }
+  engine::Others() = text;
+  return true;
+}
