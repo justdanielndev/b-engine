@@ -2,6 +2,7 @@
 #define ENGINE_TAB_H_
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -233,6 +234,8 @@ class Tab : public content::WebContentsDelegate,
   bool stuck_ = false;
   std::unique_ptr<Media> media_;
   std::unique_ptr<Picking> picking_;
+  int keeping_ = 0;
+  std::optional<base::Time> kept_;
   content::WeakDocumentPtr menu_frame_;
   gfx::Point menu_at_;
   GURL menu_image_;
