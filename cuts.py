@@ -103,7 +103,7 @@ ExtensionsBrowserClient::CreateUpdateClientConfigurator(
          '  virtual ~PermissionsData();\n\n'
          '  const ExtensionId& extension_id() const { return extension_id_; }\n'),
     ],
-    'third_party/blink/public/platform/web_font_rendering_client.h': [
+    'third_party/blink/public/platform/web_font_description.h': [
         ('namespace blink {\n', 'namespace blink {\n\nvoid ShowOwnFonts(bool on);\n'),
     ],
     'third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm': [
@@ -148,7 +148,7 @@ ExtensionsBrowserClient::CreateUpdateClientConfigurator(
         ('#include <memory>\n', '#include <unistd.h>\n\n#include <atomic>\n#include <memory>\n'),
         ('#include "third_party/blink/public/platform/platform.h"\n',
          '#include "third_party/blink/public/platform/platform.h"\n'
-         '#include "third_party/blink/public/platform/web_font_rendering_client.h"\n'),
+         '#include "third_party/blink/public/platform/web_font_description.h"\n'),
     ],
     'third_party/leveldatabase/env_chromium.h': [
         ('class LEVELDB_EXPORT ChromiumEnv : public leveldb::Env {\n',
