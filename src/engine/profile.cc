@@ -38,6 +38,7 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/zoom_level_delegate.h"
 #include "engine/addons.h"
+#include "engine/addons_inside.h"
 #include "engine/client.h"
 #include "engine/host.h"
 #include "engine/tab.h"
@@ -630,7 +631,8 @@ void EngineNoticed(EngineText id,
       static_cast<engine::Profile*>(engine::Client::Get()->profile(false));
   const GURL origin(engine::View(site));
   const std::string name(engine::View(id));
-  if (!profile || !origin.is_valid()) {
+  if (!profile || !origin.is_valid() ||
+      engine::AddonNoticed(profile, name, clicked)) {
     return;
   }
   auto* events = content::NotificationEventDispatcher::GetInstance();

@@ -37,6 +37,7 @@ copy("addons_functions") {
   sources = [
     "//chrome/common/extensions/api/action.json",
     "//chrome/common/extensions/api/browser_action.json",
+    "//chrome/common/extensions/api/commands.json",
     "//chrome/common/extensions/api/context_menus.json",
     "//chrome/common/extensions/api/extension.json",
     "//chrome/common/extensions/api/page_action.json",
@@ -44,6 +45,7 @@ copy("addons_functions") {
     "//chrome/common/extensions/api/tabs.json",
     "//chrome/common/extensions/api/web_navigation.json",
     "//chrome/common/extensions/api/windows.json",
+    "notifications.json",
   ]
   outputs = [ "$target_gen_dir/{{source_file_part}}" ]
 }
@@ -112,7 +114,9 @@ source_set("library") {
     "addons_common.h",
     "addons_consent.cc",
     "addons_inside.h",
+    "addons_keys.cc",
     "addons_menu.cc",
+    "addons_notices.cc",
     "addons_old.cc",
     "addons_page.cc",
     "addons_page.h",

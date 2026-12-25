@@ -669,6 +669,8 @@ class Installs : public extensions::ExtensionRegistrar::Delegate {
       Tab::CloseAndTell(tab);
     }
     DropMenus(addon->id());
+    DropKeys(addon->id());
+    DropNotices(addon->id());
     DropHolds(addon->id());
     Host().addon(Text(addon->id()), 0);
   }

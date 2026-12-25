@@ -129,6 +129,8 @@ void Calls::RegisterExtensionFunctions(ExtensionFunctionRegistry* registry) {
   AddOldCalls(registry);
   AddWebCalls(registry);
   AddMenuCalls(registry);
+  AddKeyCalls(registry);
+  AddNoticeCalls(registry);
   AddPrivacyCalls(registry);
 }
 

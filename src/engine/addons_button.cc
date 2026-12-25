@@ -604,6 +604,7 @@ size_t EngineAddons(char* out, size_t room) {
               .Set("version", addon->VersionString())
               .Set("button", engine::ButtonOf(context, *addon) != nullptr)
               .Set("holds", engine::HeldBy(addon->id()))
+              .Set("keys", engine::KeysOf(*addon))
               .Set("options",
                    extensions::OptionsPageInfo::HasOptionsPage(addon.get())));
     }

@@ -17,6 +17,12 @@
       "extension"
     ]
   },
+  "notifications": {
+    "channel": "stable",
+    "extension_types": [
+      "extension"
+    ]
+  },
   "privacy": {
     "channel": "stable",
     "extension_types": [

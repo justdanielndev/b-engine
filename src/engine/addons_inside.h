@@ -165,6 +165,16 @@ void ReadMenus(content::BrowserContext* context,
 void DropMenus(const extensions::ExtensionId& id);
 void AddMenuCalls(ExtensionFunctionRegistry* registry);
 
+base::ListValue KeysOf(const extensions::Extension& addon);
+void DropKeys(const extensions::ExtensionId& id);
+void AddKeyCalls(ExtensionFunctionRegistry* registry);
+
+bool AddonNoticed(content::BrowserContext* context,
+                  std::string_view id,
+                  bool clicked);
+void DropNotices(const extensions::ExtensionId& id);
+void AddNoticeCalls(ExtensionFunctionRegistry* registry);
+
 base::DictValue HeldBy(const extensions::ExtensionId& id);
 void ReadHolds(content::BrowserContext* context,
                const extensions::Extension& addon);

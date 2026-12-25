@@ -24,6 +24,14 @@
       "privileged_extension"
     ]
   },
+  "commands": {
+    "dependencies": [
+      "manifest:commands"
+    ],
+    "contexts": [
+      "privileged_extension"
+    ]
+  },
   "contextMenus": {
     "dependencies": [
       "permission:contextMenus"
@@ -100,6 +108,14 @@
   },
   "extension.setUpdateUrlData": {
     "channel": "trunk"
+  },
+  "notifications": {
+    "dependencies": [
+      "permission:notifications"
+    ],
+    "contexts": [
+      "privileged_extension"
+    ]
   },
   "pageAction": {
     "dependencies": [
