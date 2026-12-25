@@ -40,6 +40,7 @@ class Routes {
   void Learn(const std::string& host,
              std::vector<net::IPAddress> addresses,
              base::OnceClosure done);
+  void Forget(std::string_view host);
 
  private:
   struct Stay {
@@ -54,6 +55,7 @@ class Routes {
   network::mojom::CustomProxyConfigPtr Config();
   void Send(base::OnceClosure done);
   void Look();
+  void Fade();
 
   net::ProxyServer server_;
   std::string login_;
@@ -63,6 +65,7 @@ class Routes {
   std::map<std::string, Answer> answers_;
   mojo::RemoteSet<network::mojom::CustomProxyConfigClient> clients_;
   base::RepeatingTimer timer_;
+  base::RepeatingTimer fading_;
 };
 
 void WatchNames(content::NavigationThrottleRegistry& registry);

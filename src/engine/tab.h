@@ -71,7 +71,7 @@ class Tab : public content::WebContentsDelegate,
   bool TakeShot(base::OnceClosure resume);
   void Image(const GURL& url, int size, void* context, EngineImageDone done);
   bool SavePage(const base::FilePath& file);
-  bool Hidden() const { return shield_.find("capture") != std::string::npos; }
+  bool Hidden() const;
   void Changed(uint32_t changes);
   bool locked() const { return locked_; }
 

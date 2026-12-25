@@ -15,12 +15,14 @@
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/time/time.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_throttle.h"
 #include "content/public/browser/navigation_throttle_registry.h"
 #include "content/public/browser/page_navigator.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_user_data.h"
 #include "engine/engine.h"
 #include "engine/host.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
@@ -29,6 +31,9 @@
 
 namespace engine {
 namespace {
+
+constexpr base::TimeDelta kSoon = base::Seconds(10);
+constexpr int kMostSoon = 3;
 
 constexpr auto kPersonal = base::MakeFixedFlatSet<std::string_view>({
     "__hsfp", "__hssc", "__hstc", "__s", "_bhlid", "_hsenc", "_openstat",
@@ -48,6 +53,32 @@ bool Matches(std::string_view name, bool labels) {
                      lower == "ref_url" || lower == "si" ||
                      lower == "mc_cid"));
 }
+
+class Swept : public content::WebContentsUserData<Swept> {
+ public:
+  static bool Again(content::WebContents* contents) {
+    Swept* swept = GetOrCreateForWebContents(contents);
+    const base::TimeTicks now = base::TimeTicks::Now();
+    if (now - swept->since_ > kSoon) {
+      swept->since_ = now;
+      swept->times_ = 0;
+    }
+    return ++swept->times_ <= kMostSoon;
+  }
+
+ private:
+  friend class content::WebContentsUserData<Swept>;
+
+  explicit Swept(content::WebContents* contents)
+      : content::WebContentsUserData<Swept>(*contents) {}
+
+  base::TimeTicks since_;
+  int times_ = 0;
+
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+};
+
+WEB_CONTENTS_USER_DATA_KEY_IMPL(Swept);
 
 class Tidy : public content::NavigationThrottle {
  public:
@@ -75,7 +106,9 @@ class Tidy : public content::NavigationThrottle {
       return PROCEED;
     }
     GURL clean = Tidied(url, false);
-    if (clean == url) {
+    if (clean == url ||
+        std::ranges::contains(handle->GetRedirectChain(), clean) ||
+        !Swept::Again(handle->GetWebContents())) {
       return PROCEED;
     }
     content::OpenURLParams params =

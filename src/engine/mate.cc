@@ -28,6 +28,7 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/isolated_world_ids.h"
 #include "engine/host.h"
+#include "engine/shield.h"
 #include "engine/tab.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
@@ -217,9 +218,12 @@ std::string Written(const base::DictValue& value) {
   return base::WriteJson(value).value_or("{}");
 }
 
+bool Shut(content::RenderFrameHost* frame) {
+  return Shield::Has(frame, "agents");
+}
+
 bool Closed(content::WebContents* contents) {
-  Tab* tab = Tab::Find(Tab::IdOf(contents));
-  return tab && tab->Read(EngineShield).contains("agents");
+  return Shut(contents->GetPrimaryMainFrame());
 }
 
 struct Part {
@@ -415,7 +419,7 @@ void Mate::See(Seen seen) {
           },
           std::move(seen), std::move(places), std::move(sites)));
   for (size_t i = 0; i < frames.size(); ++i) {
-    if (!frames[i]->IsRenderFrameLive()) {
+    if (!frames[i]->IsRenderFrameLive() || Shut(frames[i])) {
       all.Run(Part{.index = i});
       continue;
     }
@@ -452,7 +456,7 @@ void Mate::Look(Done done) {
   }
   See(base::BindOnce(
       [](base::WeakPtr<Mate> self, Done done, std::vector<std::string> lines) {
-        if (!self) {
+        if (!self || Closed(self->web_contents())) {
           std::move(done).Run(std::string());
           return;
         }
@@ -516,6 +520,11 @@ void Mate::Begin() {
     Refuse("closed");
     return;
   }
+  if (Closed(web_contents())) {
+    before_.clear();
+    Refuse("private");
+    return;
+  }
   if (now - touched_ < kQuiet) {
     if (now - asked_ > kPatience) {
       Finish(base::DictValue().Set("needs", "turn"));
@@ -541,6 +550,11 @@ void Mate::Begin() {
     }
     verb == "back" ? history.GoBack() : history.GoForward();
   } else if (verb == "key") {
+    content::RenderFrameHost* focused = web_contents()->GetFocusedFrame();
+    if (focused && Shut(focused)) {
+      Refuse("private");
+      return;
+    }
     Key(Text("key"));
   } else if (verb == "scroll" && Text("on").empty()) {
     const gfx::Size size =
@@ -571,7 +585,7 @@ void Mate::Begin() {
 
 void Mate::Find(bool again) {
   content::RenderFrameHost* frame = Frame(Text("on"));
-  if (!frame || !frame->IsRenderFrameLive()) {
+  if (!frame || !frame->IsRenderFrameLive() || Shut(frame)) {
     Refuse("gone");
     return;
   }
@@ -607,7 +621,7 @@ void Mate::Reach(base::DictValue at) {
     return;
   }
   content::RenderFrameHost* frame = Frame(on);
-  if (!frame || !frame->GetView()) {
+  if (!frame || !frame->GetView() || Shut(frame)) {
     Refuse("gone");
     return;
   }
@@ -815,6 +829,11 @@ void Mate::Settle(int last, base::TimeTicks since) {
 }
 
 void Mate::Settled(std::vector<std::string> lines) {
+  if (Closed(web_contents())) {
+    before_.clear();
+    Refuse("private");
+    return;
+  }
   std::multiset<std::string> old(before_.begin(), before_.end());
   base::ListValue fresh;
   size_t size = 0;

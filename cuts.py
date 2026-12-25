@@ -143,6 +143,31 @@ CUTS = {
     'components/download/internal/common/BUILD.gn': [
         ('  if (safe_browsing_mode > 0 && !is_fuchsia) {', '\n  }\n', ''),
     ],
+    'third_party/blink/renderer/modules/mediasource/media_source.cc': [
+        ('#include "base/feature_list.h"\n',
+         '#include "base/command_line.h"\n#include "base/feature_list.h"\n'),
+        ('  String codecs = content_type.Parameter("codecs");\n'
+         '  ContentType filtered_content_type = content_type;\n',
+         '  String codecs = content_type.Parameter("codecs");\n'
+         '  ContentType filtered_content_type = content_type;\n\n'
+         '  if (enforce_codec_specificity && codecs.contains("av01") &&\n'
+         '      base::CommandLine::ForCurrentProcess()->HasSwitch('
+         '"light-video")) {\n'
+         '    return false;\n'
+         '  }\n'),
+    ],
+    'third_party/blink/renderer/modules/media_capabilities/'
+    'media_capabilities.cc': [
+        ('#include "base/feature_list.h"\n',
+         '#include "base/command_line.h"\n#include "base/feature_list.h"\n'),
+        ('  const std::string codec_ascii = codec.Ascii();\n',
+         '  const std::string codec_ascii = codec.Ascii();\n'
+         '  if (codec_ascii.starts_with("av01") &&\n'
+         '      base::CommandLine::ForCurrentProcess()->HasSwitch('
+         '"light-video")) {\n'
+         '    return false;\n'
+         '  }\n'),
+    ],
     'third_party/blink/renderer/core/canvas_interventions/noise_helper.h': [
         ('                             const int height);\n',
          '                             const int height);\n\n'
@@ -246,6 +271,34 @@ CUTS = {
          '#include "third_party/blink/public/common/fingerprinting_protection/'
          'noise_token.h"\n'),
     ],
+    'net/socket/socks5_client_socket.h': [
+        ('#include <string>\n', '#include <string>\n#include <utility>\n'),
+        ('  ~SOCKS5ClientSocket() override;\n',
+         '  ~SOCKS5ClientSocket() override;\n\n'
+         '  void UseLogin(std::string login) { login_ = std::move(login); }\n'),
+        ('  std::unique_ptr<StreamSocket> transport_socket_;\n',
+         '  std::unique_ptr<StreamSocket> transport_socket_;\n\n'
+         '  std::string login_;\n'),
+    ],
+    'net/socket/socks_connect_job.cc': [
+        ('namespace net {\n',
+         'namespace net {\n\n'
+         'std::pair<std::string, std::string>& Socks5Login();\n'),
+        ('    socket_ = std::make_unique<SOCKS5ClientSocket>(\n'
+         '        transport_connect_job_->PassSocket(), '
+         'socks_params_->destination(),\n'
+         '        socks_params_->traffic_annotation());\n',
+         '    auto socket = std::make_unique<SOCKS5ClientSocket>(\n'
+         '        transport_connect_job_->PassSocket(), '
+         'socks_params_->destination(),\n'
+         '        socks_params_->traffic_annotation());\n'
+         '    const auto* server = std::get_if<HostPortPair>(\n'
+         '        &socks_params_->transport_params()->destination());\n'
+         '    if (server && server->ToString() == Socks5Login().second) {\n'
+         '      socket->UseLogin(Socks5Login().first);\n'
+         '    }\n'
+         '    socket_ = std::move(socket);\n'),
+    ],
     'net/socket/socks5_client_socket.cc': [
         ('#include "net/socket/socks5_client_socket.h"\n',
          '#include "net/socket/socks5_client_socket.h"\n\n'
@@ -255,26 +308,20 @@ CUTS = {
          '#include "base/numerics/byte_conversions.h"\n'),
         ('namespace net {\n',
          'namespace net {\n\n'
-         'std::pair<std::string, uint16_t>& Socks5Login();\n'
-         'std::pair<std::string, uint16_t>& Socks5Login() {\n'
-         '  static base::NoDestructor<std::pair<std::string, uint16_t>> '
+         'std::pair<std::string, std::string>& Socks5Login();\n'
+         'std::pair<std::string, std::string>& Socks5Login() {\n'
+         '  static base::NoDestructor<std::pair<std::string, std::string>> '
          'login;\n'
          '  return *login;\n'
          '}\n\n'
          'namespace {\n\n'
          'constexpr std::array<uint8_t, 4> kSOCKS5GreetLoginData{\n'
          '    0x05, 0x02, 0x00, 0x02};\n\n'
-         'bool HasLogin(const StreamSocket& socket) {\n'
-         '  IPEndPoint peer;\n'
-         '  return !Socks5Login().first.empty() &&\n'
-         '         socket.GetPeerAddress(&peer) == OK &&\n'
-         '         peer.port() == Socks5Login().second;\n'
-         '}\n\n'
          '}\n'),
         ('        base::MakeRefCounted<WrappedIOBuffer>'
          '(kSOCKS5GreetWriteData);\n',
          '        base::MakeRefCounted<WrappedIOBuffer>(\n'
-         '            HasLogin(*transport_socket_)\n'
+         '            !login_.empty()\n'
          '                ? base::span<const uint8_t>(kSOCKS5GreetLoginData)\n'
          '                : base::span<const uint8_t>'
          '(kSOCKS5GreetWriteData));\n'),
@@ -285,9 +332,8 @@ CUTS = {
          '    return ERR_SOCKS_CONNECTION_FAILED;\n  }\n'
          '  if (read_data[1] != 0x00) {\n',
          '  if (read_data[0] == kSOCKS5Version && read_data[1] == 0x02 &&\n'
-         '      HasLogin(*transport_socket_)) {\n'
-         '    auto login = base::MakeRefCounted<StringIOBuffer>'
-         '(Socks5Login().first);\n'
+         '      !login_.empty()) {\n'
+         '    auto login = base::MakeRefCounted<StringIOBuffer>(login_);\n'
          '    const size_t size = login->size();\n'
          '    write_buf_ = base::MakeRefCounted<DrainableIOBuffer>'
          '(std::move(login), size);\n'
@@ -295,7 +341,7 @@ CUTS = {
          '    next_state_ = STATE_GREET_WRITE;\n'
          '    return OK;\n'
          '  }\n'
-         '  if (read_data[0] == 0x01 && !Socks5Login().first.empty()) {\n'
+         '  if (read_data[0] == 0x01 && !login_.empty()) {\n'
          '    if (read_data[1] != 0x00) {\n'
          '      return ERR_PROXY_AUTH_UNSUPPORTED;\n'
          '    }\n'
@@ -315,11 +361,10 @@ CUTS = {
          '#include "base/base64.h"\n#include "base/feature_list.h"\n'),
         ('#include "base/strings/strcat.h"\n',
          '#include "base/strings/strcat.h"\n'
-         '#include "base/strings/string_number_conversions.h"\n'
          '#include "base/strings/string_split.h"\n'),
         ('namespace network {\nnamespace {\n',
          'namespace net {\n'
-         'std::pair<std::string, uint16_t>& Socks5Login();\n'
+         'std::pair<std::string, std::string>& Socks5Login();\n'
          'std::map<std::string, std::vector<IPAddress>>& KeptNames();\n'
          '}\n\n'
          'namespace network {\nnamespace {\n\n'
@@ -335,12 +380,10 @@ CUTS = {
          '  net::Socks5Login() = {};\n'
          '  if (const auto login = headers.GetHeader("Kept-Login")) {\n'
          '    const auto parts = base::SplitStringOnce(*login, \':\');\n'
-         '    int port = 0;\n'
          '    std::string message;\n'
-         '    if (parts && base::Base64Decode(parts->first, &message) &&\n'
-         '        base::StringToInt(parts->second, &port)) {\n'
+         '    if (parts && base::Base64Decode(parts->first, &message)) {\n'
          '      net::Socks5Login() = {std::move(message), '
-         'static_cast<uint16_t>(port)};\n'
+         'std::string(parts->second)};\n'
          '    }\n'
          '    headers.RemoveHeader("Kept-Login");\n'
          '  }\n'
@@ -431,7 +474,7 @@ CUTS = {
          '  for (std::string_view end :\n'
          '       {".local", ".lan", ".home", ".home.arpa", ".internal", '
          '".intranet",\n'
-         '        ".localdomain", ".private", ".ts.net"}) {\n'
+         '        ".localdomain", ".private", ".ts.net", ".fritz.box"}) {\n'
          '    if (hostname.ends_with(end)) {\n'
          '      return true;\n'
          '    }\n'
@@ -744,8 +787,8 @@ namespace blink {
          'UpdateViewTransitionStateForDestinationOrigin(\n',
          'extern bool (*g_related_pages)(NavigationHandle&, '
          'const url::Origin&, const url::Origin&);\n'
-         'extern int64_t g_moving_page;\n'
-         'int64_t g_moving_page = 0;\n\n'
+         'extern void (*g_moving_page)(int64_t);\n'
+         'void (*g_moving_page)(int64_t) = nullptr;\n\n'
          'void NavigationRequest::'
          'UpdateViewTransitionStateForDestinationOrigin(\n'),
         ('  if (!view_transition_source_origin_.IsSameOriginWith(origin)) {\n',
@@ -755,7 +798,7 @@ namespace blink {
          'origin))) {\n'),
         ('    blink::ViewTransitionState view_transition_state) {\n',
          '    blink::ViewTransitionState view_transition_state) {\n'
-         '  g_moving_page = GetNavigationId();\n'),
+         '  if (g_moving_page) {\n    g_moving_page(GetNavigationId());\n  }\n'),
         ('  if (!is_same_origin) {\n    return nullptr;\n  }\n\n'
          '  auto page_swap_event_params =',
          '  if (!is_same_origin &&\n'

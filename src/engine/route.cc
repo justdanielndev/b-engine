@@ -49,7 +49,9 @@ namespace {
 constexpr base::TimeDelta kLook = base::Seconds(15);
 constexpr base::TimeDelta kLongestAnswer = base::Seconds(3);
 constexpr base::TimeDelta kKept = base::Minutes(10);
+constexpr base::TimeDelta kFade = base::Minutes(1);
 constexpr size_t kMostAnswers = 200;
+constexpr size_t kMostAddresses = 8;
 
 std::string& Others() {
   static base::NoDestructor<std::string> others;
@@ -65,12 +67,12 @@ std::string SiteOf(const GURL& url) {
 bool IsHome(const GURL& url) {
   std::string host(base::TrimString(url.GetHost(), ".", base::TRIM_TRAILING));
   return url.HostIsIPAddress() || net::IsLocalhost(url) ||
-         host.find('.') == std::string::npos ||
-         std::ranges::any_of(
-             std::vector<std::string_view>{
-                 ".local", ".lan", ".home", ".home.arpa", ".internal",
-                 ".intranet", ".localdomain", ".private", ".ts.net"},
-             [&](std::string_view end) { return host.ends_with(end); });
+         !net::registry_controlled_domains::HostHasRegistryControlledDomain(
+             host,
+             net::registry_controlled_domains::EXCLUDE_UNKNOWN_REGISTRIES,
+             net::registry_controlled_domains::EXCLUDE_PRIVATE_REGISTRIES) ||
+         host == "fritz.box" || host.ends_with(".fritz.box") ||
+         host.ends_with(".home.arpa") || host.ends_with(".ts.net");
 }
 
 bool IsCut(int error) {
@@ -99,6 +101,9 @@ class Names : public content::NavigationThrottle,
     const GURL& url = handle->GetURL();
     const int error = handle->GetNetErrorCode();
     cut_ = IsCut(error);
+    if (!cut_ && !IsMissing(error)) {
+      Routes::Get().Forget(url.GetHost());
+    }
     if (asked_ || !handle->IsInPrimaryMainFrame() || handle->IsPost() ||
         IsHome(url) || Routes::Get().Has(url) ||
         (!cut_ && (!IsMissing(error) || Others().empty() ||
@@ -139,7 +144,8 @@ class Names : public content::NavigationThrottle,
     std::vector<net::IPAddress> found;
     if (result == net::OK) {
       for (const net::IPEndPoint& one : addresses) {
-        if (one.address().IsPubliclyRoutable() &&
+        if (found.size() < kMostAddresses &&
+            one.address().IsPubliclyRoutable() &&
             std::ranges::find(found, one.address()) == found.end()) {
           found.push_back(one.address());
         }
@@ -152,6 +158,7 @@ class Names : public content::NavigationThrottle,
       }
     }
     if (found.empty()) {
+      Routes::Get().Forget(navigation_handle()->GetURL().GetHost());
       GiveUp();
       return;
     }
@@ -231,7 +238,7 @@ bool Routes::Server(std::string_view server,
           {std::string(1, '\x01'), std::string(1, static_cast<char>(user.size())),
            user, std::string(1, static_cast<char>(password.size())), password});
       login_ = base::StrCat({base::Base64Encode(message), ":",
-                             base::NumberToString(server_.GetPort())});
+                             server_.host_port_pair().ToString()});
     } else {
       token_ = base::StrCat(
           {"Basic ", base::Base64Encode(base::StrCat({user, ":", password}))});
@@ -286,7 +293,27 @@ void Routes::Learn(const std::string& host,
     answers_.clear();
   }
   answers_[host] = {std::move(addresses), base::TimeTicks::Now() + kKept};
+  if (!fading_.IsRunning()) {
+    fading_.Start(FROM_HERE, kFade, this, &Routes::Fade);
+  }
   Send(std::move(done));
+}
+
+void Routes::Forget(std::string_view host) {
+  if (answers_.erase(std::string(host))) {
+    Send(base::DoNothing());
+  }
+}
+
+void Routes::Fade() {
+  if (std::erase_if(answers_, [](const auto& one) {
+        return one.second.until <= base::TimeTicks::Now();
+      })) {
+    Send(base::DoNothing());
+  }
+  if (answers_.empty()) {
+    fading_.Stop();
+  }
 }
 
 network::mojom::CustomProxyConfigPtr Routes::Config() {
@@ -335,11 +362,17 @@ void Routes::Send(base::OnceClosure done) {
     client->OnCustomProxyConfigUpdated(
         Config(), base::ScopedClosureRunner(all).Release());
   }
-  Tab::ForEach(base::BindRepeating([](content::WebContents* contents) {
-    if (Tab* tab = Tab::Find(Tab::IdOf(contents))) {
+  std::vector<EngineTab> tabs;
+  Tab::ForEach(base::BindRepeating(
+      [](std::vector<EngineTab>* tabs, content::WebContents* contents) {
+        tabs->push_back(Tab::IdOf(contents));
+      },
+      &tabs));
+  for (const EngineTab id : tabs) {
+    if (Tab* tab = Tab::Find(id)) {
       tab->Changed(EngineAddress);
     }
-  }));
+  }
 }
 
 void Routes::Look() {

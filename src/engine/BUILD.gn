@@ -107,6 +107,8 @@ source_set("library") {
     "swipe.mm",
     "tab.cc",
     "tab.h",
+    "shield.cc",
+    "shield.h",
     "tidy.cc",
     "tidy.h",
     "tools.cc",
@@ -196,7 +198,9 @@ source_set("library") {
   ]
   frameworks = [
     "Cocoa.framework",
+    "CoreMedia.framework",
     "QuartzCore.framework",
+    "VideoToolbox.framework",
   ]
 }
 

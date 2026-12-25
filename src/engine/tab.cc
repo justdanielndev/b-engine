@@ -72,6 +72,7 @@
 #include "engine/media.h"
 #include "engine/print.h"
 #include "engine/profile.h"
+#include "engine/shield.h"
 #include "engine/tools.h"
 #include "net/base/net_errors.h"
 #include "net/cert/cert_status_flags.h"
@@ -815,6 +816,10 @@ void Tab::Shot(void* context, EngineShotDone done) {
   GiveShot(context, done, std::exchange(shot_, SkBitmap()));
 }
 
+bool Tab::Hidden() const {
+  return Shield::HasInside(contents_->GetPrimaryMainFrame(), "capture");
+}
+
 bool Tab::KeepShot(base::OnceClosure resume) {
   if (!shot_.drawsNothing() && shot_of_ == contents_->GetLastCommittedURL() &&
       base::TimeTicks::Now() - shot_at_ < kFreshShot) {
@@ -846,7 +851,7 @@ bool Tab::TakeShot(base::OnceClosure resume) {
             if (std::exchange(once->data, true)) {
               return;
             }
-            if (tab && copied.has_value() &&
+            if (tab && copied.has_value() && !tab->Hidden() &&
                 tab->contents_->GetLastCommittedURL() == of) {
               tab->shot_ = copied->bitmap;
               tab->shot_of_ = of;
@@ -1130,6 +1135,7 @@ void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
   if (handle->IsInPrimaryMainFrame() && !handle->IsSameDocument()) {
     Forget(std::exchange(waiting_, 0));
   }
+  const std::vector<std::string> shield = Shield::Mark(handle);
   if (!handle->IsInPrimaryMainFrame() || !handle->HasCommitted() ||
       handle->IsSameDocument()) {
     return;
@@ -1144,22 +1150,11 @@ void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
              handle->GetResponseHeaders() &&
              handle->GetResponseHeaders()->response_code() == 200 &&
              !contents_->GetBrowserContext()->IsOffTheRecord();
-  shield_.clear();
+  shield_ = base::JoinString(shield, ",");
   if (!handle->IsSameOrigin()) {
     ShowBadge(std::string());
   }
   const net::HttpResponseHeaders* headers = handle->GetResponseHeaders();
-  if (headers && handle->GetURL().SchemeIs(url::kHttpsScheme)) {
-    const std::string wanted =
-        headers->GetNormalizedHeader("Page-Shield").value_or(std::string());
-    for (std::string_view one :
-         base::SplitStringPiece(wanted, ",", base::TRIM_WHITESPACE,
-                                base::SPLIT_WANT_NONEMPTY)) {
-      if (one == "capture" || one == "tools" || one == "agents") {
-        shield_ += (shield_.empty() ? "" : ",") + std::string(one);
-      }
-    }
-  }
   KeepGiven(handle);
   motion_ = headers ? Moving(headers->GetNormalizedHeader("Page-Motion")
                                  .value_or(std::string()))

@@ -1,4 +1,6 @@
 #import <Cocoa/Cocoa.h>
+#import <CoreMedia/CoreMedia.h>
+#import <VideoToolbox/VideoToolbox.h>
 
 #include <array>
 #include <cmath>
@@ -342,6 +344,12 @@ class Dropper : public content::EyeDropper {
   base::WeakPtrFactory<Dropper> weak_{this};
 };
 
+}
+
+bool ChipPlaysAv1() {
+  static const bool plays =
+      VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1);
+  return plays;
 }
 
 void GiveShot(void* context, EngineShotDone done, const SkBitmap& bitmap) {

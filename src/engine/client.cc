@@ -754,6 +754,9 @@ void Client::AppendExtraCommandLineSwitches(base::CommandLine* line,
   }
   content::RenderProcessHost* host =
       content::RenderProcessHost::FromID(process);
+  if (!ChipPlaysAv1()) {
+    line->AppendSwitch("light-video");
+  }
   if (disguise_ || (host && host->GetBrowserContext()->IsOffTheRecord())) {
     static const base::NoDestructor<std::string> seed(
         base::NumberToString(base::RandUint64()));

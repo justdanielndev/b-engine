@@ -32,7 +32,6 @@
 namespace engine {
 namespace {
 
-constexpr int kMostUnescapes = 1024;
 constexpr size_t kMostHosts = 5;
 constexpr size_t kMostFolders = 4;
 
@@ -41,30 +40,22 @@ std::vector<uint32_t>& Marks() {
   return *marks;
 }
 
-std::string Unescaped(std::string_view text) {
+std::string Bare(std::string_view text) {
   std::string out;
-  for (size_t i = 0; i < text.size(); ++i) {
-    if (text[i] == '%' && i + 2 < text.size() &&
-        base::IsHexDigit(text[i + 1]) && base::IsHexDigit(text[i + 2])) {
-      out += static_cast<char>(base::HexDigitToInt(text[i + 1]) * 16 +
-                               base::HexDigitToInt(text[i + 2]));
-      i += 2;
-    } else {
-      out += text[i];
+  for (size_t i = text.size(); i-- > 0;) {
+    out += text[i];
+    while (out.size() > 2 && out.back() == '%' &&
+           base::IsHexDigit(out[out.size() - 2]) &&
+           base::IsHexDigit(out[out.size() - 3])) {
+      const char letter =
+          static_cast<char>(base::HexDigitToInt(out[out.size() - 2]) * 16 +
+                            base::HexDigitToInt(out[out.size() - 3]));
+      out.resize(out.size() - 3);
+      out += letter;
     }
   }
+  std::ranges::reverse(out);
   return out;
-}
-
-std::string Bare(std::string text) {
-  for (int i = 0; i < kMostUnescapes; ++i) {
-    std::string next = Unescaped(text);
-    if (next == text) {
-      break;
-    }
-    text = std::move(next);
-  }
-  return text;
 }
 
 std::string Escaped(std::string_view text) {
@@ -159,15 +150,19 @@ class Danger : public content::NavigationThrottle {
     if (!url.SchemeIsHTTPOrHTTPS()) {
       return PROCEED;
     }
-    std::string found;
+    bool fresh = false;
     for (const std::string& form : Forms(url)) {
       const std::string hash = crypto::SHA256HashString(form);
-      if (Marked(hash) && asked_.insert(hash).second) {
-        found += std::string(1, '\0') + base::HexEncodeLower(hash);
+      if (Marked(hash) && !cleared_.contains(hash)) {
+        fresh |= open_.insert(hash).second;
       }
     }
-    if (found.empty()) {
+    if (!fresh) {
       return PROCEED;
+    }
+    std::string found;
+    for (const std::string& hash : open_) {
+      found += std::string(1, '\0') + base::HexEncodeLower(hash);
     }
     Forget(std::exchange(request_, 0));
     request_ = Ask(Tab::IdOf(navigation_handle()->GetWebContents()),
@@ -180,6 +175,10 @@ class Danger : public content::NavigationThrottle {
   void Answered(bool yes, const std::string&) {
     request_ = 0;
     stopped_ = !yes;
+    if (yes) {
+      cleared_.merge(open_);
+      open_.clear();
+    }
     if (!std::exchange(held_, false)) {
       return;
     }
@@ -190,7 +189,8 @@ class Danger : public content::NavigationThrottle {
     }
   }
 
-  std::set<std::string> asked_;
+  std::set<std::string> open_;
+  std::set<std::string> cleared_;
   EngineRequest request_ = 0;
   bool held_ = false;
   bool stopped_ = false;
