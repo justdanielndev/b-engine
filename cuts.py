@@ -556,33 +556,38 @@ namespace blink {
     'view_transition_commit_deferring_condition.cc': [
         ('namespace content {\n',
          'namespace content {\n\n'
-         'extern bool (*g_related_pages)(const url::Origin&, '
-         'const url::Origin&);\n'
-         'bool (*g_related_pages)(const url::Origin&, const url::Origin&) = '
-         'nullptr;\n'),
+         'extern bool (*g_related_pages)(NavigationHandle&, '
+         'const url::Origin&, const url::Origin&);\n'
+         'bool (*g_related_pages)(NavigationHandle&, const url::Origin&, '
+         'const url::Origin&) = nullptr;\n'),
         ('  if (current_request_origin != new_request_origin) {\n',
          '  if (current_request_origin != new_request_origin &&\n'
          '      !(g_related_pages &&\n'
-         '        g_related_pages(current_request_origin, '
+         '        g_related_pages(navigation_request, current_request_origin, '
          'new_request_origin))) {\n'),
     ],
     'content/browser/renderer_host/navigation_request.cc': [
         ('void NavigationRequest::'
          'UpdateViewTransitionStateForDestinationOrigin(\n',
-         'extern bool (*g_related_pages)(const url::Origin&, '
-         'const url::Origin&);\n\n'
+         'extern bool (*g_related_pages)(NavigationHandle&, '
+         'const url::Origin&, const url::Origin&);\n'
+         'extern int64_t g_moving_page;\n'
+         'int64_t g_moving_page = 0;\n\n'
          'void NavigationRequest::'
          'UpdateViewTransitionStateForDestinationOrigin(\n'),
         ('  if (!view_transition_source_origin_.IsSameOriginWith(origin)) {\n',
          '  if (!view_transition_source_origin_.IsSameOriginWith(origin) &&\n'
          '      !(g_related_pages &&\n'
-         '        g_related_pages(view_transition_source_origin_, '
+         '        g_related_pages(*this, view_transition_source_origin_, '
          'origin))) {\n'),
+        ('    blink::ViewTransitionState view_transition_state) {\n',
+         '    blink::ViewTransitionState view_transition_state) {\n'
+         '  g_moving_page = GetNavigationId();\n'),
         ('  if (!is_same_origin) {\n    return nullptr;\n  }\n\n'
          '  auto page_swap_event_params =',
          '  if (!is_same_origin &&\n'
          '      !(g_related_pages &&\n'
-         '        g_related_pages(frame_tree_node_->current_origin(),\n'
+         '        g_related_pages(*this, frame_tree_node_->current_origin(),\n'
          '                        is_running_potential_prerender_activation_'
          'checks_\n'
          '                            ? GetTentativeOriginAtRequestTime()\n'

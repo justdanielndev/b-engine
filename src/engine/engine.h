@@ -194,6 +194,7 @@ typedef enum : uint32_t {
   EngineAskProvider,
   EngineAskProviderLogin,
   EngineAskPush,
+  EngineAskDanger,
 } EngineQuestion;
 
 typedef enum : uint32_t {
@@ -451,6 +452,7 @@ ENGINE_EXPORT void EnginePush(EngineText site,
 ENGINE_EXPORT void EngineSay(EngineRequest page, EngineText code);
 ENGINE_EXPORT void EngineSet(EngineSetting setting, bool on);
 ENGINE_EXPORT bool EngineOwn(EngineText site, bool on);
+ENGINE_EXPORT bool EngineDanger(EngineText marks);
 ENGINE_EXPORT bool EngineResolver(EngineText address);
 ENGINE_EXPORT void EngineRevoked(EngineText list);
 ENGINE_EXPORT bool EngineServe(EngineText site, bool on);

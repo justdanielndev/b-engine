@@ -44,6 +44,7 @@
 #include "engine/ahead.h"
 #include "engine/badge.h"
 #include "engine/chip.h"
+#include "engine/danger.h"
 #include "engine/devices.h"
 #include "engine/fields.h"
 #include "engine/fonts.h"
@@ -507,6 +508,7 @@ void Client::CreateThrottlesForNavigation(
   if (tidy_links_) {
     KeepTidy(registry);
   }
+  WatchDanger(registry);
   if (secure_first_) {
     WatchNavigation(registry);
   }

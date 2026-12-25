@@ -51,6 +51,8 @@ source_set("library") {
     "chip.h",
     "client.cc",
     "client.h",
+    "danger.cc",
+    "danger.h",
     "devices.cc",
     "devices.h",
     "engine.h",

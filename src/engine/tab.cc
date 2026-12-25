@@ -64,6 +64,7 @@
 #include "engine/client.h"
 #include "engine/host.h"
 #include "engine/mate.h"
+#include "engine/own.h"
 #include "engine/media.h"
 #include "engine/print.h"
 #include "engine/profile.h"
@@ -1026,9 +1027,14 @@ void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
       }
     }
   }
+  KeepGiven(handle);
   motion_ = headers ? Moving(headers->GetNormalizedHeader("Page-Motion")
                                  .value_or(std::string()))
                     : std::string();
+  if (motion_.empty() && (MovesItself(handle->GetNavigationId()) ||
+                          handle->GetReloadType() != content::ReloadType::NONE)) {
+    motion_ = "none";
+  }
   Changed(EngineProblem | EngineShield | EngineMotion);
 }
 
