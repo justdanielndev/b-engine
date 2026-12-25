@@ -143,6 +143,128 @@ CUTS = {
     'components/download/internal/common/BUILD.gn': [
         ('  if (safe_browsing_mode > 0 && !is_fuchsia) {', '\n  }\n', ''),
     ],
+    'third_party/blink/renderer/core/canvas_interventions/noise_helper.h': [
+        ('                             const int height);\n',
+         '                             const int height);\n\n'
+         'class ExecutionContext;\n'
+         'class StaticBitmapImage;\n\n'
+         'CORE_EXPORT scoped_refptr<StaticBitmapImage> Disguised(\n'
+         '    scoped_refptr<StaticBitmapImage> image,\n'
+         '    const ExecutionContext* context);\n'),
+        ('#include "base/containers/span.h"\n',
+         '#include "base/containers/span.h"\n'
+         '#include "base/memory/scoped_refptr.h"\n'),
+    ],
+    'third_party/blink/renderer/core/canvas_interventions/noise_helper.cc': [
+        ('#include "third_party/blink/renderer/core/canvas_interventions/'
+         'noise_hash.h"\n',
+         '#include "third_party/blink/renderer/core/canvas_interventions/'
+         'noise_hash.h"\n'
+         '#include "third_party/blink/renderer/core/execution_context/'
+         'execution_context.h"\n'
+         '#include "third_party/blink/renderer/platform/graphics/'
+         'unaccelerated_static_bitmap_image.h"\n'
+         '#include "third_party/skia/include/core/SkBitmap.h"\n'
+         '#include "third_party/skia/include/core/SkColorSpace.h"\n'
+         '#include "third_party/skia/include/core/SkImage.h"\n'),
+        ('void NoisePixels(const NoiseHash& token_hash,\n',
+         'scoped_refptr<StaticBitmapImage> Disguised(\n'
+         '    scoped_refptr<StaticBitmapImage> image,\n'
+         '    const ExecutionContext* context) {\n'
+         '  constexpr uint64_t kMost = 500 * 250;\n'
+         '  if (!image || !context || !context->CanvasNoiseToken() ||\n'
+         '      image->Size().Area64() > kMost || image->Size().IsEmpty()) {\n'
+         '    return image;\n'
+         '  }\n'
+         '  const SkImageInfo info = SkImageInfo::Make(\n'
+         '      image->Size().width(), image->Size().height(),\n'
+         '      kRGBA_8888_SkColorType, kUnpremul_SkAlphaType,\n'
+         '      image->PaintImageForCurrentFrame()'
+         '.GetSkImageInfo().refColorSpace());\n'
+         '  SkBitmap bitmap;\n'
+         '  if (!bitmap.tryAllocPixels(info, info.minRowBytes()) ||\n'
+         '      !image->PaintImageForCurrentFrame().readPixels('
+         'bitmap.pixmap(), 0, 0)) {\n'
+         '    return image;\n'
+         '  }\n'
+         '  NoisePixels(NoiseHash(*context->CanvasNoiseToken()),\n'
+         '              UNSAFE_BUFFERS(base::span('
+         'static_cast<uint8_t*>(bitmap.getPixels()),\n'
+         '                                        '
+         'bitmap.computeByteSize())),\n'
+         '              info.width(), info.height());\n'
+         '  bitmap.setImmutable();\n'
+         '  return UnacceleratedStaticBitmapImage::Create(bitmap.asImage());\n'
+         '}\n\n'
+         'void NoisePixels(const NoiseHash& token_hash,\n'),
+    ],
+    'third_party/blink/renderer/core/html/canvas/html_canvas_element.cc': [
+        ('    image_bitmap = CreateTransparentImage();\n  }\n\n'
+         '  return image_bitmap;\n',
+         '    image_bitmap = CreateTransparentImage();\n  }\n\n'
+         '  return Disguised(std::move(image_bitmap), GetExecutionContext());\n'),
+        ('#include "third_party/blink/renderer/core/dom/document.h"\n',
+         '#include "third_party/blink/renderer/core/canvas_interventions/'
+         'noise_helper.h"\n'
+         '#include "third_party/blink/renderer/core/dom/document.h"\n'),
+    ],
+    'third_party/blink/renderer/modules/canvas/canvas2d/'
+    'base_rendering_context_2d.cc': [
+        ('  validate_and_create_params.zero_initialize = false;\n',
+         '  snapshot = Disguised(std::move(snapshot), '
+         'GetTopExecutionContext());\n'
+         '  validate_and_create_params.zero_initialize = false;\n'),
+        ('#include "base/trace_event/process_memory_dump.h"\n',
+         '#include "base/trace_event/process_memory_dump.h"\n'
+         '#include "third_party/blink/renderer/core/canvas_interventions/'
+         'noise_helper.h"\n'),
+    ],
+    'third_party/blink/renderer/core/loader/document_loader.cc': [
+        ('  frame_->DomWindow()->SetCanvasNoiseToken(std::nullopt);\n',
+         '  std::optional<NoiseToken> noise;\n'
+         '  if (const std::string seed =\n'
+         '          base::CommandLine::ForCurrentProcess()->'
+         'GetSwitchValueASCII("noise");\n'
+         '      !seed.empty()) {\n'
+         '    const std::string site = seed + frame_->Tree()\n'
+         '                                        .Top()\n'
+         '                                        .GetSecurityContext()\n'
+         '                                        ->GetSecurityOrigin()\n'
+         '                                        ->RegistrableDomain()\n'
+         '                                        .Utf8();\n'
+         '    noise.emplace((static_cast<uint64_t>('
+         'base::PersistentHash(site)) << 32) |\n'
+         '                  base::PersistentHash(site + seed));\n'
+         '  }\n'
+         '  frame_->DomWindow()->SetCanvasNoiseToken(noise);\n'),
+        ('#include "base/auto_reset.h"\n',
+         '#include "base/auto_reset.h"\n#include "base/command_line.h"\n'),
+        ('#include "base/feature_list.h"\n',
+         '#include "base/feature_list.h"\n#include "base/hash/hash.h"\n'),
+        ('#include "third_party/blink/public/common/features.h"\n',
+         '#include "third_party/blink/public/common/features.h"\n'
+         '#include "third_party/blink/public/common/fingerprinting_protection/'
+         'noise_token.h"\n'),
+    ],
+    'net/dns/host_resolver_manager.cc': [
+        ('  return hostname.ends_with(".local") || '
+         'hostname.ends_with(".local.");\n',
+         '  if (hostname.ends_with(".")) {\n'
+         '    hostname.remove_suffix(1);\n'
+         '  }\n'
+         '  if (hostname.find(".") == std::string_view::npos) {\n'
+         '    return true;\n'
+         '  }\n'
+         '  for (std::string_view end :\n'
+         '       {".local", ".lan", ".home", ".home.arpa", ".internal", '
+         '".intranet",\n'
+         '        ".localdomain", ".private", ".ts.net"}) {\n'
+         '    if (hostname.ends_with(end)) {\n'
+         '      return true;\n'
+         '    }\n'
+         '  }\n'
+         '  return false;\n'),
+    ],
     'services/network/BUILD.gn': [
         ('    deps += [ "//components/enterprise/platform_auth:'
          'enterprise_platform_auth" ]\n', ''),
@@ -271,9 +393,10 @@ CUTS = {
         ('  if (!speech_recognition_engine) {',
          'std::move(google_remote_engine);\n  }\n',
          '  if (!speech_recognition_engine) {\n    return 0;\n  }\n'),
-        ('  // Throw the error and do not create the session if error is found.\n',
+        ('  if (error != media::mojom::SpeechRecognitionErrorCode::kNone) {\n',
          '  error = media::mojom::SpeechRecognitionErrorCode::'
-         'kServiceNotAllowed;\n'),
+         'kServiceNotAllowed;\n'
+         '  if (error != media::mojom::SpeechRecognitionErrorCode::kNone) {\n'),
     ],
     'content/public/browser/BUILD.gn': [
         ('    "//components/language_detection/content/browser",\n', ''),
@@ -417,6 +540,13 @@ namespace blink {
          '                    GetBrowserContext(),\n'
          '                    GURL("https://space.invalid/"), '
          'partition_config);\n'),
+    ],
+    'content/browser/media/session/media_session_impl.cc': [
+        ('  ducking_volume_multiplier_ = std::clamp(multiplier, 0.0, 1.0);\n',
+         '  ducking_volume_multiplier_ = std::clamp(multiplier, 0.0, 1.0);\n'
+         '  if (is_ducking_) {\n'
+         '    UpdateVolumeMultiplier();\n'
+         '  }\n'),
     ],
     'content/browser/browser_main_loop.cc': [
         ('    RegisterContentWebUIConfigs();\n', ''),

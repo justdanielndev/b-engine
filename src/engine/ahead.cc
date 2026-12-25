@@ -15,6 +15,7 @@
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/web_contents.h"
+#include "engine/saver.h"
 #include "net/base/network_anonymization_key.h"
 #include "net/base/schemeful_site.h"
 #include "net/http/http_request_headers.h"
@@ -120,7 +121,7 @@ void AllowAhead(bool on) {
 }
 
 bool AheadAllowed() {
-  return Allowed();
+  return Allowed() && !Saving();
 }
 
 void BindHints(

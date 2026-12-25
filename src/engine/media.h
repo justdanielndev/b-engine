@@ -27,6 +27,7 @@ class Media : public media_session::mojom::MediaSessionObserver {
   std::string Read() const;
   static bool Do(content::WebContents* contents, EngineAction action);
   static void Seek(content::WebContents* contents, double seconds);
+  static void Volume(content::WebContents* contents, double volume);
 
  private:
   void MediaSessionInfoChanged(

@@ -203,6 +203,11 @@ typedef enum : uint32_t {
   EngineSecureFirst,
   EngineAhead,
   EngineKeepSession,
+  EngineTidyLinks,
+  EngineSaver,
+  EngineNoAutoplay,
+  EngineStill,
+  EngineDisguise,
 } EngineSetting;
 
 typedef enum : uint32_t {
@@ -332,6 +337,9 @@ ENGINE_EXPORT EngineTab EngineOpenSpace(EngineText name);
 ENGINE_EXPORT void EngineClose(EngineTab tab);
 ENGINE_EXPORT void* _Nullable EngineView(EngineTab tab);
 ENGINE_EXPORT bool EngineLoad(EngineTab tab, EngineText address);
+ENGINE_EXPORT size_t EngineTidy(EngineText address,
+                                char* _Nullable out,
+                                size_t room);
 ENGINE_EXPORT void EngineExpect(EngineTab tab, EngineText address, bool load);
 ENGINE_EXPORT void EngineDo(EngineTab tab, EngineAction action);
 ENGINE_EXPORT void EngineGo(EngineTab tab, int32_t steps);
@@ -399,6 +407,7 @@ ENGINE_EXPORT EngineRequest EngineAddScript(EngineText code,
 ENGINE_EXPORT void EngineRemoveScript(EngineRequest script);
 ENGINE_EXPORT void EngineMenuDo(EngineTab tab, EngineMenuAction action);
 ENGINE_EXPORT void EngineSeek(EngineTab tab, double seconds);
+ENGINE_EXPORT void EngineVolume(EngineTab tab, double volume);
 ENGINE_EXPORT void EnginePicture(EngineTab tab,
                                  int32_t width,
                                  void* _Nullable context,

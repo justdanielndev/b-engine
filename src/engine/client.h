@@ -177,6 +177,9 @@ class Client : public content::ContentBrowserClient,
       content::WebContents* contents) override;
   std::unique_ptr<content::PrefetchServiceDelegate>
   CreatePrefetchServiceDelegate(content::BrowserContext* context) override;
+  void RenderProcessWillLaunch(content::RenderProcessHost* process) override;
+  void AppendExtraCommandLineSwitches(base::CommandLine* line,
+                                      int process) override;
   bool ShouldSandboxNetworkService() override;
   std::unique_ptr<content::AnchorElementPreconnectDelegate>
   CreateAnchorElementPreconnectDelegate(
@@ -213,6 +216,10 @@ class Client : public content::ContentBrowserClient,
   bool dark_pages_ = false;
   bool block_cookies_ = false;
   bool keep_session_ = true;
+  bool tidy_links_ = true;
+  bool no_autoplay_ = false;
+  bool still_ = false;
+  bool disguise_ = false;
   std::set<GURL> cookie_sites_;
   std::set<url::Origin> popup_sites_;
   std::set<std::pair<url::Origin, url::Origin>> storage_;

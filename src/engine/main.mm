@@ -100,7 +100,10 @@ constexpr char kOff[] =
     "AIProofreadingAPI,WebOTP,WebPayments,NetworkErrorLogging,Reporting";
 
 constexpr char kOn[] =
-    "WebContentsDiscard,HideDelegatedFrameHostMac,AdjustGpuProcessPriority";
+    "WebContentsDiscard,HideDelegatedFrameHostMac,AdjustGpuProcessPriority,"
+    "KeepHostResolverJobAliveForCache,DnsTaskAllowPartialAddressResults,"
+    "EarlyCookieLoadOnPreconnect,PrioritizeMainFrameNavigationNetworkResponse,"
+    "ParallelDownloading,BatterySaverModeAlignWakeUps";
 
 constexpr char kWeb[] =
     "AOMAriaRelationshipPropertiesAriaOwns,AccessKeyLabel,"

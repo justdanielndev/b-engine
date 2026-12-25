@@ -107,6 +107,16 @@ void Media::Seek(content::WebContents* contents, double seconds) {
   }
 }
 
+void Media::Volume(content::WebContents* contents, double volume) {
+  content::MediaSession* session = content::MediaSession::Get(contents);
+  if (volume < 1) {
+    session->SetDuckingVolumeMultiplier(std::max(volume, 0.0));
+    session->StartDucking();
+  } else {
+    session->StopDucking();
+  }
+}
+
 void Media::MediaSessionInfoChanged(
     media_session::mojom::MediaSessionInfoPtr info) {
   info_ = std::move(info);

@@ -2,12 +2,15 @@
 
 #include <utility>
 
+#include "base/command_line.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/functional/function_ref.h"
 #include "base/no_destructor.h"
+#include "base/rand_util.h"
 #include "base/run_loop.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
@@ -23,6 +26,7 @@
 #include "content/public/browser/generated_code_cache_settings.h"
 #include "content/public/browser/page_navigator.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/render_process_host.h"
 #include "content/public/browser/service_worker_version_base_info.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/storage_partition_config.h"
@@ -31,6 +35,7 @@
 #include "content/public/browser/web_contents_view_delegate.h"
 #include "content/public/browser/webid/identity_request_dialog_controller.h"
 #include "content/public/browser/overlay_window.h"
+#include "content/public/common/content_switches.h"
 #include "content/public/common/result_codes.h"
 #include "engine/accounts.h"
 #include "engine/ahead.h"
@@ -38,6 +43,7 @@
 #include "engine/chip.h"
 #include "engine/devices.h"
 #include "engine/fields.h"
+#include "engine/fonts.h"
 #include "engine/floating.h"
 #include "engine/host.h"
 #include "engine/keys.h"
@@ -46,11 +52,13 @@
 #include "engine/print.h"
 #include "engine/profile.h"
 #include "engine/safety.h"
+#include "engine/saver.h"
 #include "engine/secure.h"
 #include "engine/serve.h"
 #include "engine/share.h"
 #include "engine/speller.h"
 #include "engine/tab.h"
+#include "engine/tidy.h"
 #include "engine/tools.h"
 #include "engine/trust.h"
 #include "mojo/public/cpp/bindings/binder_map.h"
@@ -491,6 +499,9 @@ std::unique_ptr<net::ClientCertStore> Client::CreateClientCertStore(
 
 void Client::CreateThrottlesForNavigation(
     content::NavigationThrottleRegistry& registry) {
+  if (tidy_links_) {
+    KeepTidy(registry);
+  }
   if (secure_first_) {
     WatchNavigation(registry);
   }
@@ -555,6 +566,12 @@ void Client::OverrideWebPreferences(content::WebContents* contents,
   prefs->force_dark_mode_enabled =
       dark_pages_ && prefs->preferred_color_scheme ==
                          blink::mojom::PreferredColorScheme::kDark;
+  if (no_autoplay_) {
+    prefs->autoplay_policy =
+        blink::mojom::AutoplayPolicy::kUserGestureRequired;
+  }
+  prefs->prefers_reduced_motion |= still_;
+  SetFonts(prefs);
 }
 
 void Client::WillCreateURLLoaderFactory(
@@ -637,6 +654,25 @@ Client::CreatePrefetchServiceDelegate(content::BrowserContext* context) {
   return MakePrefetches(GetAcceptLangs(context));
 }
 
+void Client::AppendExtraCommandLineSwitches(base::CommandLine* line,
+                                            int process) {
+  if (line->GetSwitchValueASCII(switches::kProcessType) !=
+      switches::kRendererProcess) {
+    return;
+  }
+  content::RenderProcessHost* host =
+      content::RenderProcessHost::FromID(process);
+  if (disguise_ || (host && host->GetBrowserContext()->IsOffTheRecord())) {
+    static const base::NoDestructor<std::string> seed(
+        base::NumberToString(base::RandUint64()));
+    line->AppendSwitchASCII("noise", *seed);
+  }
+}
+
+void Client::RenderProcessWillLaunch(content::RenderProcessHost* process) {
+  SaveEnergyIn(process);
+}
+
 bool Client::ShouldSandboxNetworkService() {
   return true;
 }
@@ -674,6 +710,21 @@ void Client::Set(EngineSetting setting, bool on) {
     case EngineAhead:
       AllowAhead(on);
       return;
+    case EngineTidyLinks:
+      tidy_links_ = on;
+      return;
+    case EngineSaver:
+      SaveEnergy(on);
+      return;
+    case EngineNoAutoplay:
+      no_autoplay_ = on;
+      break;
+    case EngineDisguise:
+      disguise_ = on;
+      return;
+    case EngineStill:
+      still_ = on;
+      break;
     case EngineKeepSession:
       keep_session_ = on;
       return;

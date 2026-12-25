@@ -1459,6 +1459,12 @@ void EngineMenuDo(EngineTab tab, EngineMenuAction action) {
   }
 }
 
+void EngineVolume(EngineTab tab, double volume) {
+  if (engine::Tab* found = engine::Tab::Find(tab)) {
+    engine::Media::Volume(found->web_contents(), volume);
+  }
+}
+
 void EngineSeek(EngineTab tab, double seconds) {
   engine::Tab* found = engine::Tab::Find(tab);
   if (found && std::isfinite(seconds) && seconds >= 0) {

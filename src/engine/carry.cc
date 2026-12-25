@@ -14,6 +14,7 @@
 #include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/strings/strcat.h"
 #include "base/time/time.h"
 #include "base/values.h"
 #include "components/services/storage/public/mojom/local_storage_control.mojom.h"
@@ -227,8 +228,9 @@ void Unpack(content::WebContents* contents,
       net::CookieInclusionStatus status;
       std::unique_ptr<net::CanonicalCookie> cookie =
           net::CanonicalCookie::CreateSanitizedCookie(
-              GURL(address.scheme() + "://" +
-                   net::cookie_util::CookieDomainAsHost(*domain) + *path),
+              GURL(base::StrCat(
+                  {address.scheme(), "://",
+                   net::cookie_util::CookieDomainAsHost(*domain), *path})),
               *name, *held, domain->starts_with(".") ? *domain : std::string(),
               *path, now,
               expires > 0 ? base::Time::FromSecondsSinceUnixEpoch(expires)
@@ -286,7 +288,9 @@ void Unpack(content::WebContents* contents,
     place->GetCookieManagerForBrowserProcess()->SetCanonicalCookie(
         *cookie, address, net::CookieOptions::MakeAllInclusive(),
         mojo::WrapCallbackWithDefaultInvokeIfNotRun(
-            base::IgnoreArgs<net::CookieAccessResult>(all),
+            base::BindOnce([](base::RepeatingClosure all,
+                              net::CookieAccessResult) { all.Run(); },
+                           all),
             net::CookieAccessResult()));
   }
   for (Stored& part : stored) {
@@ -302,7 +306,14 @@ void Unpack(content::WebContents* contents,
     for (auto& [key, value] : part.pairs) {
       open->Put(key, value, std::nullopt, nullptr,
                 mojo::WrapCallbackWithDefaultInvokeIfNotRun(
-                    base::IgnoreArgs<bool>(all.Then(kept)), false));
+                    base::BindOnce(
+                        [](base::RepeatingClosure all,
+                           base::RepeatingClosure kept, bool) {
+                          kept.Run();
+                          all.Run();
+                        },
+                        all, kept),
+                    false));
     }
   }
   all.Run();
