@@ -55,6 +55,7 @@ std::string StyleFor(const GURL& url) {
   }
   std::string whole;
   const std::string host = url.GetHost();
+  const auto everywhere = Styles().find("*");
   std::string_view rest = host;
   while (!rest.empty()) {
     if (const auto found = Styles().find(rest); found != Styles().end()) {
@@ -65,6 +66,9 @@ std::string StyleFor(const GURL& url) {
       break;
     }
     rest.remove_prefix(dot + 1);
+  }
+  if (everywhere != Styles().end() && url.SchemeIsHTTPOrHTTPS()) {
+    whole = everywhere->second + "\n" + whole;
   }
   return whole;
 }
@@ -205,20 +209,21 @@ void Picking::Found(content::GlobalRenderFrameHostId id,
 
 bool EngineStyle(EngineText site, EngineText style) {
   CHECK_CURRENTLY_ON(content::BrowserThread::UI);
-  const GURL url("https://" + std::string(engine::View(site)) + "/");
+  const std::string name(engine::View(site));
+  const GURL url("https://" + name + "/");
   const std::string text(engine::View(style));
   auto& all = engine::Styles();
-  if (!url.is_valid() || url.GetHost() != engine::View(site) ||
+  if ((name != "*" && (!url.is_valid() || url.GetHost() != name)) ||
       text.size() > engine::kLongestStyle || !base::IsStringUTF8(text) ||
-      (all.size() >= engine::kMostSites && !all.contains(url.GetHost()) &&
+      (all.size() >= engine::kMostSites && !all.contains(name) &&
        !text.empty())) {
     return false;
   }
   engine::Used() = true;
   if (text.empty()) {
-    all.erase(url.GetHost());
+    all.erase(name);
   } else {
-    all.insert_or_assign(url.GetHost(), text);
+    all.insert_or_assign(name, text);
   }
   engine::Tab::ForEach(base::BindRepeating([](content::WebContents* contents) {
     if (contents->GetBrowserContext()->IsOffTheRecord()) {
