@@ -575,6 +575,7 @@ ENGINE_EXPORT void EngineDropWindow(int32_t id);
 ENGINE_EXPORT bool EngineOwn(EngineText site, bool on);
 ENGINE_EXPORT bool EngineDanger(EngineText marks);
 ENGINE_EXPORT bool EngineStyle(EngineText site, EngineText style);
+ENGINE_EXPORT bool EngineFree(EngineText sites);
 ENGINE_EXPORT bool EnginePick(EngineTab tab, bool on);
 ENGINE_EXPORT bool EngineAway(EngineText sites);
 ENGINE_EXPORT bool EngineKin(EngineText ranges);

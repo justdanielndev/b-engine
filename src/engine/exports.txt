@@ -32,6 +32,7 @@ _EngineFind
 _EngineFindStop
 _EngineForgetPasskey
 _EngineForgetVisits
+_EngineFree
 _EngineGet
 _EngineGo
 _EngineHear

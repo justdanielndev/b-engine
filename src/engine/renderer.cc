@@ -35,6 +35,7 @@
 #include "content/public/utility/content_utility_client.h"
 #include "content/public/utility/utility_thread.h"
 #include "content/public/renderer/render_frame_observer.h"
+#include "content/public/renderer/render_frame_observer_tracker.h"
 #include "engine/addons_page.h"
 #include "engine/copies.h"
 #include "engine/peek.h"
@@ -68,6 +69,7 @@
 #include "third_party/blink/public/web/web_hit_test_result.h"
 #include "third_party/blink/public/web/web_input_element.h"
 #include "third_party/blink/public/web/web_local_frame.h"
+#include "third_party/blink/public/web/web_script_source.h"
 #include "third_party/blink/public/web/web_node.h"
 #include "third_party/blink/public/web/web_option_element.h"
 #include "v8/include/v8-context.h"
@@ -409,15 +411,55 @@ std::string Escaped(std::string_view name) {
   return out;
 }
 
-class Edits : public content::RenderFrameObserver, public mojom::Edits {
+constexpr int kFreeWorld = content::ISOLATED_WORLD_ID_CONTENT_END + 4;
+
+constexpr char kFreeStyle[] =
+    ":not(input,textarea,button,[role=button],[contenteditable])"
+    "{user-select:text!important;-webkit-user-select:text!important}";
+
+constexpr char kFree[] = R"js((() => {
+const editor = e => {
+  const t = e.composedPath()[0];
+  return t && (t.isContentEditable || t.localName == 'input' ||
+               t.localName == 'textarea');
+};
+const hush = e => {
+  if (e.isTrusted && (e.type == 'paste' || !editor(e))) {
+    e.stopImmediatePropagation();
+  }
+};
+for (const type of ['contextmenu', 'selectstart', 'copy', 'cut', 'paste',
+                    'beforecopy', 'beforecut', 'beforepaste', 'dragstart']) {
+  addEventListener(type, hush, true);
+}
+addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && /^[acvxpsu]$/i.test(e.key)) hush(e);
+}, true);
+addEventListener('mousedown', e => {
+  if (e.button == 2) hush(e);
+}, true);
+})())js";
+
+class Edits : public content::RenderFrameObserver,
+              public content::RenderFrameObserverTracker<Edits>,
+              public mojom::Edits {
  public:
   explicit Edits(content::RenderFrame* frame)
-      : content::RenderFrameObserver(frame) {
+      : content::RenderFrameObserver(frame),
+        content::RenderFrameObserverTracker<Edits>(frame) {
     frame->GetAssociatedInterfaceRegistry()->AddInterface<mojom::Edits>(
         base::BindRepeating(&Edits::Bind, base::Unretained(this)));
   }
 
   ~Edits() override { Leave(); }
+
+  void Start() {
+    if (free_) {
+      render_frame()->GetWebFrame()->ExecuteScriptInIsolatedWorld(
+          kFreeWorld, blink::WebScriptSource(blink::WebString::FromUtf8(kFree)),
+          blink::BackForwardCacheAware::kAllow);
+    }
+  }
 
  private:
   void Bind(mojo::PendingAssociatedReceiver<mojom::Edits> receiver) {
@@ -434,6 +476,7 @@ class Edits : public content::RenderFrameObserver, public mojom::Edits {
 
   void DidCreateNewDocument() override {
     style_ = std::exchange(next_, std::string());
+    free_ = std::exchange(next_free_, false);
     key_.reset();
     Leave();
     blink::WebDocument page = render_frame()->GetWebFrame()->GetDocument();
@@ -449,7 +492,15 @@ class Edits : public content::RenderFrameObserver, public mojom::Edits {
     if (!style_.empty()) {
       Put();
     }
+    if (free_) {
+      blink::WebLocalFrame* web = render_frame()->GetWebFrame();
+      web->GetDocument().InsertStyleSheet(
+          blink::WebString::FromUtf8(kFreeStyle), nullptr,
+          blink::WebCssOrigin::kUser);
+    }
   }
+
+  void Free() override { next_free_ = true; }
 
   void Put() {
     blink::WebDocument page = render_frame()->GetWebFrame()->GetDocument();
@@ -566,6 +617,8 @@ class Edits : public content::RenderFrameObserver, public mojom::Edits {
 
   std::string style_;
   std::string next_;
+  bool free_ = false;
+  bool next_free_ = false;
   std::optional<blink::WebStyleSheetKey> key_;
   bool early_ = false;
   mojo::AssociatedReceiverSet<mojom::Edits> receivers_;
@@ -579,6 +632,13 @@ class Renderer : public AddonRenderer,
     spelling_ = std::make_unique<SpellCheck>(this);
     StartAddons();
     blink::g_wanted_keys = &Wants;
+  }
+
+  void RunScriptsAtDocumentStart(content::RenderFrame* frame) override {
+    if (Edits* edits = Edits::Get(frame)) {
+      edits->Start();
+    }
+    AddonRenderer::RunScriptsAtDocumentStart(frame);
   }
 
   void RunScriptsAtDocumentEnd(content::RenderFrame* frame) override {

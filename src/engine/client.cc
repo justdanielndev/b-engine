@@ -631,8 +631,8 @@ void Client::CreateThrottlesForNavigation(
   Guard(registry);
   if (tidy_links_) {
     KeepTidy(registry);
-    KeepPane(registry);
   }
+  KeepPane(registry);
   WatchDanger(registry);
   WatchAway(registry);
   WatchNames(registry);

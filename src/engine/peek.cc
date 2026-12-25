@@ -72,6 +72,13 @@ bool TakesText(const blink::WebFormControlElement& field) {
   }
 }
 
+bool HasText(const blink::WebElement& one) {
+  return !one.IsNull() && one.IsConnected() &&
+         !base::TrimWhitespaceASCII(one.TextContentAbridged(kMostWords).Utf8(),
+                                    base::TRIM_ALL)
+              .empty();
+}
+
 class Peek : public content::RenderFrameObserver,
              public content::RenderFrameObserverTracker<Peek>,
              public mojom::Peek {
@@ -99,10 +106,15 @@ class Peek : public content::RenderFrameObserver,
   }
 
   void Edit(const blink::WebElement& element) {
-    if (!std::ranges::contains(edits_, element) &&
-        edits_.size() < kMostEdits) {
-      edits_.push_back(element);
+    if (std::ranges::contains(edits_, element)) {
+      return;
     }
+    if (edits_.size() >= kMostEdits) {
+      std::erase_if(edits_, [](const blink::WebElement& one) {
+        return !HasText(one);
+      });
+    }
+    edits_.push_back(element);
   }
 
  private:
@@ -152,12 +164,14 @@ class Peek : public content::RenderFrameObserver,
           (TakesText(one) || IsSecret(one))) {
         seen->typed = true;
       }
+      const bool empty = one.Value().IsEmpty();
+      const bool secret = IsSecret(one);
       if (one.VisibleBoundsInWidget().IsEmpty()) {
+        seen->secret |= secret && !empty;
         continue;
       }
-      seen->secret |= IsSecret(one);
-      if (TakesText(one) &&
-          (one.UserHasEditedTheField() || one == focused)) {
+      seen->secret |= secret;
+      if (TakesText(one) && (!empty || one == focused)) {
         cover(one);
       }
     }
@@ -166,11 +180,9 @@ class Peek : public content::RenderFrameObserver,
       cover(focused);
     }
     for (const blink::WebElement& one : edits_) {
-      if (!one.IsNull() && one.GetDocument() == page && one.IsConnected() &&
-          !base::TrimWhitespaceASCII(one.TextContentAbridged(kMostWords).Utf8(),
-                                     base::TRIM_ALL)
-               .empty()) {
+      if (HasText(one)) {
         seen->typed = true;
+        cover(one);
       }
     }
     std::vector<blink::WebNode> roots = {page};

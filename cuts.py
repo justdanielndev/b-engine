@@ -1109,8 +1109,8 @@ void WebRequestEventRouter::ResolvePendingTarget(
          '    return;\n'
          '  }\n'
          '  if (!outcome.open_status.ok()) {\n'),
-        ('  if (commit_error_count_ > kCommitErrorThreshold) {\n',
-         '  if (commit_error_count_ > kCommitErrorThreshold && !status.IsFull()) {\n'),
+        ('  commit_error_count_++;\n',
+         '  if (status.IsFull()) {\n    return;\n  }\n  commit_error_count_++;\n'),
     ],
     'components/services/storage/dom_storage/session_storage_impl.cc': [
         ('  if (!outcome.open_status.ok()) {\n',
@@ -1120,8 +1120,8 @@ void WebRequestEventRouter::ResolvePendingTarget(
          '    return;\n'
          '  }\n'
          '  if (!outcome.open_status.ok()) {\n'),
-        ('  if (commit_error_count_ > kCommitErrorThreshold) {\n',
-         '  if (commit_error_count_ > kCommitErrorThreshold && !status.IsFull()) {\n'),
+        ('  commit_error_count_++;\n',
+         '  if (status.IsFull()) {\n    return;\n  }\n  commit_error_count_++;\n'),
     ],
     'components/services/storage/service_worker/service_worker_database.cc': [
         ('ServiceWorkerDatabase::Status LevelDBStatusToServiceWorkerDBStatus(\n'

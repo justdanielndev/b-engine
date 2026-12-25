@@ -47,6 +47,7 @@
 #include "engine/client.h"
 #include "engine/engine.h"
 #include "engine/host.h"
+#include "engine/sealed.h"
 #include "engine/renderer.h"
 #include "engine/tab.h"
 #include "engine/trust.h"
@@ -408,6 +409,9 @@ int EngineRun(const EngineHost* host) {
   static bool used = false;
   if (used || !NSThread.isMainThread || !engine::SetHost(host)) {
     return 1;
+  }
+  if (!engine::KeyFits()) {
+    return 2;
   }
   used = true;
   [EngineApplication sharedApplication];
