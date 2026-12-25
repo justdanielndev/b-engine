@@ -15,6 +15,8 @@
 #include "base/process/kill.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/sequenced_task_runner.h"
+#include "base/time/time.h"
 #include "build/build_config.h"
 #include "components/keyed_service/content/browser_context_dependency_manager.h"
 #include "components/pref_registry/pref_registry_syncable.h"
@@ -29,6 +31,8 @@
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/child_process_security_policy.h"
 #include "content/public/browser/document_user_data.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_throttle_registry.h"
 #include "content/public/browser/render_frame_host.h"
@@ -248,6 +252,8 @@ void Cover(content::RenderFrameHost* frame,
   }
 }
 
+constexpr base::TimeDelta kSettled = base::Milliseconds(1100);
+
 class Shown : public content::WebContentsObserver,
               public content::WebContentsUserData<Shown> {
  public:
@@ -274,7 +280,8 @@ class Shown : public content::WebContentsObserver,
 
   bool Relocks(content::NavigationHandle* handle) {
     return relocks_ && handle->IsInPrimaryMainFrame() &&
-           handle->GetReloadType() != content::ReloadType::NONE;
+           handle->GetNavigationEntry() &&
+           handle->GetNavigationEntry()->GetUniqueID() == relocks_;
   }
 
  private:
@@ -289,10 +296,27 @@ class Shown : public content::WebContentsObserver,
   }
 
   void Clean(content::WeakDocumentPtr page, bool touched) {
-    if (touched && !relocks_ && page.AsRenderFrameHostIfValid() &&
-        page.AsRenderFrameHostIfValid()->IsInPrimaryMainFrame()) {
-      relocks_ = true;
-      web_contents()->GetController().Reload(content::ReloadType::NORMAL, true);
+    if (touched) {
+      base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+          FROM_HERE,
+          base::BindOnce(&Shown::Afresh, weak_.GetWeakPtr(), std::move(page)),
+          kSettled);
+    }
+  }
+
+  void Afresh(content::WeakDocumentPtr page) {
+    content::RenderFrameHost* frame = page.AsRenderFrameHostIfValid();
+    if (relocks_ || !frame || !frame->IsInPrimaryMainFrame()) {
+      return;
+    }
+    content::NavigationController& history = web_contents()->GetController();
+    content::NavigationEntry* entry = history.GetLastCommittedEntry();
+    relocks_ = entry->GetUniqueID();
+    if (entry->GetHasPostData()) {
+      history.Reload(content::ReloadType::NORMAL, true);
+    } else {
+      history.SetNeedsReload();
+      history.LoadIfNecessary();
     }
   }
 
@@ -328,7 +352,7 @@ class Shown : public content::WebContentsObserver,
       if (WantsCover(handle) || Relocks(handle)) {
         Covered::CreateForCurrentDocument(handle->GetRenderFrameHost());
       }
-      relocks_ = false;
+      relocks_ = 0;
     }
   }
 
@@ -345,7 +369,7 @@ class Shown : public content::WebContentsObserver,
 
   extensions::ScriptExecutor scripts_;
   extensions::declarative_net_request::WebContentsHelper rules_;
-  bool relocks_ = false;
+  int relocks_ = 0;
   base::WeakPtrFactory<Shown> weak_{this};
 
   WEB_CONTENTS_USER_DATA_KEY_DECL();
