@@ -57,6 +57,7 @@ class Permissions : public content::PermissionControllerDelegate {
   void ResetPermission(blink::PermissionType permission,
                        const GURL& requester,
                        const GURL& embedder) override;
+  void AskAgain(std::string_view host);
 
  private:
   using Key = std::tuple<std::string, url::Origin, blink::PermissionType>;

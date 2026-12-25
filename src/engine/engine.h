@@ -469,6 +469,7 @@ ENGINE_EXPORT void EngineVisited(EngineText link,
                                  EngineText site,
                                  EngineText frame);
 ENGINE_EXPORT void EngineForgetVisits(void);
+ENGINE_EXPORT void EngineAskAgain(EngineText host);
 ENGINE_EXPORT void EngineClear(EngineText site,
                                bool data,
                                bool cache,

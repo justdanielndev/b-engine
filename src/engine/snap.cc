@@ -41,6 +41,7 @@
 #include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
 #include "third_party/skia/include/core/SkBitmap.h"
+#include "third_party/skia/include/core/SkColorSpace.h"
 #include "third_party/skia/include/core/SkCanvas.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "third_party/skia/include/core/SkImage.h"
@@ -413,7 +414,8 @@ class Taking : public base::RefCounted<Taking> {
     }
     SkBitmap clean;
     if (!clean.tryAllocPixels(SkImageInfo::MakeN32(
-            picture_.width(), picture_.height(), kOpaque_SkAlphaType))) {
+            picture_.width(), picture_.height(), kOpaque_SkAlphaType,
+            SkColorSpace::MakeSRGB()))) {
       End("late");
       return;
     }

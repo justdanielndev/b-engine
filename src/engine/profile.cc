@@ -247,6 +247,14 @@ void Permissions::ResetPermission(PermissionType permission,
   std::erase_if(denied_, same);
 }
 
+void Permissions::AskAgain(std::string_view host) {
+  const auto same = [&](const Key& key) {
+    return std::get<1>(key).host() == host;
+  };
+  std::erase_if(granted_, same);
+  std::erase_if(denied_, same);
+}
+
 Downloads::Downloads() = default;
 
 Downloads::~Downloads() {
@@ -719,6 +727,18 @@ void EngineCookies(EngineText address,
                 done(context, engine::Text(text));
               },
               base::Unretained(context), base::Unretained(done)));
+}
+
+void EngineAskAgain(EngineText host) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  for (bool secret : {false, true}) {
+    if (content::BrowserContext* profile =
+            engine::Client::Get()->profile(secret)) {
+      static_cast<engine::Permissions*>(
+          profile->GetPermissionControllerDelegate())
+          ->AskAgain(engine::View(host));
+    }
+  }
 }
 
 void EngineClear(EngineText site, bool data, bool cache, double seconds) {
