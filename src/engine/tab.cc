@@ -15,7 +15,9 @@
 #include "base/json/json_writer.h"
 #include "base/no_destructor.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_split.h"
+#include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool.h"
@@ -110,6 +112,22 @@ constexpr int kWorld = content::ISOLATED_WORLD_ID_CONTENT_END + 1;
 constexpr size_t kMostPlaces = 512;
 constexpr size_t kMostPages = 50;
 constexpr int32_t kTimes = 3;
+
+std::string Moving(std::string_view wanted) {
+  const std::vector<std::string_view> parts = base::SplitStringPiece(
+      wanted, " ", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
+  if (parts.empty() || parts[0].size() > 24 ||
+      !std::ranges::all_of(parts[0], [](char c) {
+        return base::IsAsciiLower(c) || c == '-';
+      })) {
+    return std::string();
+  }
+  int time = 0;
+  return parts.size() > 1 && base::StringToInt(parts[1], &time) && time > 0
+             ? base::StrCat({parts[0], " ",
+                             base::NumberToString(std::min(time, 1000))})
+             : std::string(parts[0]);
+}
 
 bool Drops(const content::CookieAccessDetails& details) {
   return details.type == content::CookieAccessDetails::Type::kChange &&
@@ -625,6 +643,8 @@ std::string Tab::Read(EngineChange what) {
              base::NumberToString(matches_);
     case EngineProblem:
       return problem_ ? net::ErrorToShortString(problem_) : std::string();
+    case EngineMotion:
+      return motion_;
     case EngineShield:
       return shield_;
     case EngineBadge:
@@ -722,6 +742,23 @@ void Tab::MenuDo(EngineMenuAction action) {
       play(Type::kPictureInPicture, true);
       return;
   }
+}
+
+void Tab::Shot(void* context, EngineShotDone done) {
+  content::RenderWidgetHostView* view = contents_->GetRenderWidgetHostView();
+  if (!view || view->GetVisibleViewportSize().IsEmpty() || Hidden()) {
+    done(context, nullptr);
+    return;
+  }
+  view->CopyFromSurface(
+      gfx::Rect(), gfx::Size(), base::Seconds(1),
+      base::BindOnce(
+          [](void* context, EngineShotDone done,
+             const content::CopyFromSurfaceResult& copied) {
+            GiveShot(context, done,
+                     copied.has_value() ? copied->bitmap : SkBitmap());
+          },
+          base::Unretained(context), base::Unretained(done)));
 }
 
 void Tab::Picture(int width, void* context, EngineImageDone done) {
@@ -989,7 +1026,10 @@ void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
       }
     }
   }
-  Changed(EngineProblem | EngineShield);
+  motion_ = headers ? Moving(headers->GetNormalizedHeader("Page-Motion")
+                                 .value_or(std::string()))
+                    : std::string();
+  Changed(EngineProblem | EngineShield | EngineMotion);
 }
 
 void Tab::DOMContentLoaded(content::RenderFrameHost* frame) {
@@ -1509,6 +1549,14 @@ void EngineSeek(EngineTab tab, double seconds) {
   engine::Tab* found = engine::Tab::Find(tab);
   if (found && std::isfinite(seconds) && seconds >= 0) {
     engine::Media::Seek(found->web_contents(), seconds);
+  }
+}
+
+void EngineShot(EngineTab tab, void* context, EngineShotDone done) {
+  if (engine::Tab* found = engine::Tab::Find(tab)) {
+    found->Shot(context, done);
+  } else {
+    done(context, nullptr);
   }
 }
 

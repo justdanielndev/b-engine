@@ -10,6 +10,8 @@
 #include "base/functional/callback.h"
 #include "engine/engine.h"
 
+class SkBitmap;
+
 namespace content {
 class EyeDropper;
 class EyeDropperListener;
@@ -66,6 +68,7 @@ Paper GetPaper();
 bool PassKey(const input::NativeWebKeyboardEvent& event);
 void ShowView(content::WebContents* contents);
 void DropView(content::WebContents* contents);
+void GiveShot(void* context, EngineShotDone done, const SkBitmap& bitmap);
 std::unique_ptr<content::EyeDropper> MakeDropper(
     content::EyeDropperListener* listener);
 std::unique_ptr<content::WebContentsViewDelegate> MakeViewDelegate(

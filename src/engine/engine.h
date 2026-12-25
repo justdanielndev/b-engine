@@ -46,6 +46,7 @@ typedef enum : uint32_t {
   EngineProcess = 1 << 22,
   EngineTaken = 1 << 23,
   EnginePainted = 1 << 24,
+  EngineMotion = 1 << 25,
 } EngineChange;
 
 typedef enum : uint32_t {
@@ -412,6 +413,10 @@ ENGINE_EXPORT void EngineRemoveScript(EngineRequest script);
 ENGINE_EXPORT void EngineMenuDo(EngineTab tab, EngineMenuAction action);
 ENGINE_EXPORT void EngineSeek(EngineTab tab, double seconds);
 ENGINE_EXPORT void EngineVolume(EngineTab tab, double volume);
+typedef void (*EngineShotDone)(void* _Nullable context, void* _Nullable image);
+ENGINE_EXPORT void EngineShot(EngineTab tab,
+                              void* _Nullable context,
+                              EngineShotDone _Nonnull done);
 ENGINE_EXPORT void EnginePicture(EngineTab tab,
                                  int32_t width,
                                  void* _Nullable context,

@@ -53,6 +53,7 @@ _EngineServeBytes
 _EngineServeEnd
 _EngineServeStart
 _EngineSet
+_EngineShot
 _EngineTidy
 _EngineUnpack
 _EngineView

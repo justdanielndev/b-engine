@@ -58,6 +58,7 @@ class Tab : public content::WebContentsDelegate,
   bool Restore(std::string_view text);
   void MenuDo(EngineMenuAction action);
   void Picture(int width, void* context, EngineImageDone done);
+  void Shot(void* context, EngineShotDone done);
   void Image(const GURL& url, int size, void* context, EngineImageDone done);
   bool SavePage(const base::FilePath& file);
   bool Hidden() const { return shield_.find("capture") != std::string::npos; }
@@ -200,6 +201,7 @@ class Tab : public content::WebContentsDelegate,
   int64_t dropped_ = 0;
   int problem_ = 0;
   std::string shield_;
+  std::string motion_;
   std::string badge_;
   EngineRequest waiting_ = 0;
   bool stuck_ = false;

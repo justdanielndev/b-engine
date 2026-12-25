@@ -9,6 +9,7 @@
 
 #include "base/apple/bundle_locations.h"
 #include "base/apple/foundation_util.h"
+#include "base/apple/scoped_cftyperef.h"
 #include "base/apple/scoped_nsautorelease_pool.h"
 #include "base/auto_reset.h"
 #include "base/base_switches.h"
@@ -49,6 +50,8 @@
 #include "net/ssl/client_cert_store_mac.h"
 #include "services/device/public/cpp/geolocation/geolocation_system_permission_manager.h"
 #include "services/device/public/cpp/geolocation/system_geolocation_source_apple.h"
+#include "third_party/skia/include/core/SkBitmap.h"
+#include "third_party/skia/include/utils/mac/SkCGUtils.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/resource/resource_bundle.h"
 #include "ui/display/screen.h"
@@ -279,6 +282,12 @@ class Dropper : public content::EyeDropper {
   base::WeakPtrFactory<Dropper> weak_{this};
 };
 
+}
+
+void GiveShot(void* context, EngineShotDone done, const SkBitmap& bitmap) {
+  base::apple::ScopedCFTypeRef<CGImageRef> image(
+      bitmap.drawsNothing() ? nullptr : SkCreateCGImageRef(bitmap));
+  done(context, image.get());
 }
 
 std::unique_ptr<content::EyeDropper> MakeDropper(
