@@ -17,6 +17,7 @@ class Origin;
 namespace engine {
 
 bool MayReach(const url::Origin& addon, const GURL& url);
+std::string BoundsOf(const std::string& id);
 void FenceIn(const url::Origin& addon,
              network::URLLoaderFactoryBuilder& builder);
 

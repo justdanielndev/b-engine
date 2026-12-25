@@ -5,6 +5,7 @@ _EngineAddonIcon
 _EngineAddonKey
 _EngineAddonKeyDo
 _EngineAddonMenuDo
+_EngineAddonNeeds
 _EngineAddonOff
 _EngineAddonReach
 _EngineAddonWaits

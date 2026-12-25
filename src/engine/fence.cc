@@ -118,6 +118,21 @@ bool MayReach(const url::Origin& addon, const GURL& url) {
   return false;
 }
 
+std::string BoundsOf(const std::string& id) {
+  std::string hosts;
+  if (const auto found = Limits().find(id); found != Limits().end()) {
+    for (const std::string& one : found->second) {
+      if (!one.starts_with("-")) {
+        hosts += base::StrCat({" https://", one, " https://", "*.", one});
+      }
+    }
+  }
+  return base::StrCat(
+      {"default-src 'self' data: blob:", hosts,
+       "; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' data: "
+       "'unsafe-inline'; object-src 'none'"});
+}
+
 void FenceIn(const url::Origin& addon,
              network::URLLoaderFactoryBuilder& builder) {
   auto [receiver, target] = builder.Append();
