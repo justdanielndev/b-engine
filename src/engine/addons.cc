@@ -45,6 +45,7 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
+#include "content/public/common/result_codes.h"
 #include "engine/addons.mojom.h"
 #include "engine/addons_calls.h"
 #include "engine/addons_common.h"
@@ -128,6 +129,7 @@
 #include "extensions/common/switches.h"
 #include "extensions/common/url_pattern_set.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
+#include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include "net/http/http_response_headers.h"
 #include "services/network/public/mojom/ip_address_space.mojom.h"
 #include "services/network/public/mojom/url_loader.mojom.h"
@@ -1231,6 +1233,42 @@ void Addons::Add(BrowserContext* context,
                 context->GetWeakPtr(), std::move(done)));
 }
 
+bool Addons::MaySign(BrowserContext* context,
+                     const std::string& id,
+                     const std::string& site) {
+  const Extension* addon = Serves(context) ? AddonNamed(context, id) : nullptr;
+  if (!addon || site == id) {
+    return addon;
+  }
+  const GURL url("https://" + site + "/");
+  return url.is_valid() && url.GetHost() == site && !url.HostIsIPAddress() &&
+         net::registry_controlled_domains::HostHasRegistryControlledDomain(
+             site,
+             net::registry_controlled_domains::EXCLUDE_UNKNOWN_REGISTRIES,
+             net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES) &&
+         addon->permissions_data()->HasHostPermission(url);
+}
+
+bool Addons::Rest(BrowserContext* context, const std::string& id) {
+  if (!Serves(context) || !AddonNamed(context, id)) {
+    return false;
+  }
+  std::vector<content::RenderProcessHost*> own;
+  for (auto all = content::RenderProcessHost::AllHostsIterator();
+       !all.IsAtEnd(); all.Advance()) {
+    content::RenderProcessHost* host = all.GetCurrentValue();
+    if (host->GetBrowserContext() == context &&
+        extensions::ProcessMap::Get(context)->Contains(id,
+                                                       host->GetID())) {
+      own.push_back(host);
+    }
+  }
+  for (content::RenderProcessHost* host : own) {
+    host->Shutdown(content::RESULT_CODE_KILLED);
+  }
+  return true;
+}
+
 bool Addons::Drop(BrowserContext* context, const std::string& id) {
   return Serves(context) &&
          ExtensionRegistry::Get(context)->GetInstalledExtension(id) &&
@@ -1565,5 +1603,11 @@ void EngineAddAddon(EngineText folder, void* context, EngineAddonDone done) {
 bool EngineDropAddon(EngineText id) {
   CHECK_CURRENTLY_ON(content::BrowserThread::UI);
   return engine::Addons::Drop(engine::Client::Get()->profile(false),
+                              std::string(engine::View(id)));
+}
+
+bool EngineRestAddon(EngineText id) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  return engine::Addons::Rest(engine::Client::Get()->profile(false),
                               std::string(engine::View(id)));
 }

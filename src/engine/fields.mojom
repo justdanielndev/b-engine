@@ -11,3 +11,8 @@ interface Fields {
   Offer(gfx.mojom.Rect box, array<Choice> choices) => (string? value);
   Withdraw();
 };
+
+interface Edits {
+  Wear(string style, bool now);
+  At(gfx.mojom.PointF point) => (string found);
+};

@@ -48,6 +48,7 @@ typedef enum : uint32_t {
   EnginePainted = 1 << 24,
   EngineMotion = 1 << 25,
   EngineSize = 1 << 26,
+  EnginePicked = 1 << 27,
 } EngineChange;
 
 typedef enum : uint32_t {
@@ -201,6 +202,7 @@ typedef enum : uint32_t {
   EngineAskPush,
   EngineAskDanger,
   EngineAskAddon,
+  EngineAskAway,
 } EngineQuestion;
 
 typedef enum : uint32_t {
@@ -523,6 +525,7 @@ ENGINE_EXPORT void EngineAddAddon(EngineText folder,
                                   void* _Nullable context,
                                   EngineAddonDone _Nonnull done);
 ENGINE_EXPORT bool EngineDropAddon(EngineText id);
+ENGINE_EXPORT bool EngineRestAddon(EngineText id);
 ENGINE_EXPORT size_t EngineAddons(char* _Nullable out, size_t room);
 ENGINE_EXPORT size_t EngineReadAddon(EngineText id,
                                      EngineTab tab,
@@ -551,6 +554,10 @@ ENGINE_EXPORT void EngineArrange(const EngineWindow* _Nonnull window);
 ENGINE_EXPORT void EngineDropWindow(int32_t id);
 ENGINE_EXPORT bool EngineOwn(EngineText site, bool on);
 ENGINE_EXPORT bool EngineDanger(EngineText marks);
+ENGINE_EXPORT bool EngineStyle(EngineText site, EngineText style);
+ENGINE_EXPORT bool EnginePick(EngineTab tab, bool on);
+ENGINE_EXPORT bool EngineAway(EngineText sites);
+ENGINE_EXPORT bool EngineKin(EngineText ranges);
 ENGINE_EXPORT bool EngineRoute(EngineText server,
                                EngineText user,
                                EngineText password);

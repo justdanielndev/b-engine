@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <memory>
 #include <optional>
+#include <set>
+#include <string>
 #include <utility>
+#include <vector>
 
 #include "base/barrier_closure.h"
 #include "base/base64.h"
@@ -13,6 +16,7 @@
 #include "base/no_destructor.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
@@ -20,6 +24,7 @@
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_throttle.h"
 #include "content/public/browser/navigation_throttle_registry.h"
@@ -33,7 +38,10 @@
 #include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "mojo/public/cpp/bindings/receiver.h"
 #include "mojo/public/cpp/bindings/remote.h"
+#include "net/base/address_list.h"
 #include "net/base/host_port_pair.h"
+#include "net/base/ip_address.h"
+#include "net/base/ip_endpoint.h"
 #include "net/base/net_errors.h"
 #include "net/base/network_anonymization_key.h"
 #include "net/base/proxy_string_util.h"
@@ -44,8 +52,13 @@
 #include "net/dns/public/dns_over_https_config.h"
 #include "net/dns/public/host_resolver_results.h"
 #include "net/dns/public/resolve_error_info.h"
+#include "net/http/http_response_headers.h"
+#include "net/http/http_status_code.h"
+#include "net/traffic_annotation/network_traffic_annotation.h"
 #include "services/network/public/cpp/resolve_host_client_base.h"
 #include "services/network/public/mojom/host_resolver.mojom.h"
+#include "services/network/public/mojom/network_context.mojom.h"
+#include "services/network/public/mojom/tcp_socket.mojom.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
@@ -58,6 +71,11 @@ constexpr base::TimeDelta kKept = base::Minutes(10);
 constexpr base::TimeDelta kFade = base::Minutes(1);
 constexpr size_t kMostAnswers = 200;
 constexpr size_t kMostAddresses = 8;
+constexpr size_t kMostKin = 3;
+constexpr size_t kMostWorked = 24;
+constexpr size_t kMostRanges = 1000;
+constexpr base::TimeDelta kSlow = base::Seconds(4);
+constexpr base::TimeDelta kLongestProbe = base::Seconds(3);
 constexpr uint16_t kNowhere = 9;
 
 std::string& Others() {
@@ -94,7 +112,7 @@ bool IsCut(int error) {
          error == net::ERR_CONNECTION_CLOSED ||
          error == net::ERR_CONNECTION_TIMED_OUT ||
          error == net::ERR_TIMED_OUT || error == net::ERR_EMPTY_RESPONSE ||
-         error == net::ERR_SSL_PROTOCOL_ERROR;
+         error == net::ERR_SSL_PROTOCOL_ERROR || net::IsCertificateError(error);
 }
 
 bool IsMissing(int error) {
@@ -110,10 +128,56 @@ class Names : public content::NavigationThrottle,
   explicit Names(content::NavigationThrottleRegistry& registry)
       : content::NavigationThrottle(registry) {}
 
+  ThrottleCheckResult WillStartRequest() override {
+    Watch();
+    return PROCEED;
+  }
+
+  ThrottleCheckResult WillRedirectRequest() override {
+    Watch();
+    return PROCEED;
+  }
+
+  ThrottleCheckResult WillProcessResponse() override {
+    content::NavigationHandle* handle = navigation_handle();
+    slow_.Stop();
+    probes_.reset();
+    const net::HttpResponseHeaders* headers = handle->GetResponseHeaders();
+    const net::IPAddress address = handle->GetSocketAddress().address();
+    const std::string host = handle->GetURL().GetHost();
+    if (!headers || !May()) {
+      return PROCEED;
+    }
+    if (Routes::Get().Lent(host)) {
+      if (headers->response_code() != net::HTTP_FORBIDDEN) {
+        return PROCEED;
+      }
+      std::vector<net::IPAddress> left = Routes::Get().Left(host, address);
+      if (left.empty()) {
+        Routes::Get().Forget(host);
+        return PROCEED;
+      }
+      Routes::Get().Learn(host, std::move(left), true,
+                          base::BindOnce(&Names::Leave, weak_.GetWeakPtr()));
+      return DEFER;
+    }
+    if (headers->response_code() < 400 &&
+        !handle->GetWebContents()->GetBrowserContext()->IsOffTheRecord()) {
+      Routes::Get().Worked(address);
+    }
+    return PROCEED;
+  }
+
   ThrottleCheckResult WillFailRequest() override {
     content::NavigationHandle* handle = navigation_handle();
     const GURL& url = handle->GetURL();
     const int error = handle->GetNetErrorCode();
+    slow_.Stop();
+    probes_.reset();
+    faked_ = net::IsCertificateError(error);
+    if (faked_ && Routes::Get().IsHonest(url.GetHost())) {
+      return PROCEED;
+    }
     cut_ = IsCut(error);
     if (!cut_ && !IsMissing(error)) {
       Routes::Get().Forget(url.GetHost());
@@ -131,6 +195,113 @@ class Names : public content::NavigationThrottle,
       return PROCEED;
     }
     asked_ = true;
+    Resolve();
+    return DEFER;
+  }
+
+  const char* GetNameForLogging() override { return "Names"; }
+
+ private:
+  class Probes {
+   public:
+    Probes(network::mojom::NetworkContext* network,
+           const std::vector<net::IPAddress>& addresses,
+           uint16_t port,
+           base::OnceCallback<void(std::set<net::IPAddress>)> done)
+        : left_(addresses.size()), done_(std::move(done)) {
+      late_.Start(FROM_HERE, kLongestProbe,
+                  base::BindOnce(&Probes::Finish, base::Unretained(this)));
+      for (const net::IPAddress& one : addresses) {
+        network->CreateTCPConnectedSocket(
+            std::nullopt, net::AddressList(net::IPEndPoint(one, port)),
+            nullptr, net::MutableNetworkTrafficAnnotationTag(),
+            sockets_.emplace_back().BindNewPipeAndPassReceiver(),
+            mojo::NullRemote(),
+            base::BindOnce(
+                [](base::WeakPtr<Probes> probes, net::IPAddress address,
+                   int result, const std::optional<net::IPEndPoint>& here,
+                   const std::optional<net::IPEndPoint>& there,
+                   mojo::ScopedDataPipeConsumerHandle in,
+                   mojo::ScopedDataPipeProducerHandle out) {
+                  if (probes) {
+                    probes->Heard(address, result == net::OK);
+                  }
+                },
+                weak_.GetWeakPtr(), one));
+      }
+    }
+
+   private:
+    void Heard(const net::IPAddress& address, bool good) {
+      if (good) {
+        good_.insert(address);
+      }
+      if (!--left_) {
+        Finish();
+      }
+    }
+
+    void Finish() {
+      late_.Stop();
+      weak_.InvalidateWeakPtrs();
+      if (done_) {
+        base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+            FROM_HERE, base::BindOnce(std::move(done_), std::move(good_)));
+      }
+    }
+
+    size_t left_;
+    base::OnceCallback<void(std::set<net::IPAddress>)> done_;
+    std::set<net::IPAddress> good_;
+    std::vector<mojo::Remote<network::mojom::TCPConnectedSocket>> sockets_;
+    base::OneShotTimer late_;
+    base::WeakPtrFactory<Probes> weak_{this};
+  };
+
+  void Leave() {
+    Network()->CloseIdleConnections(
+        mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+            base::BindOnce(&Names::Again, weak_.GetWeakPtr())));
+  }
+
+  bool May() {
+    content::NavigationHandle* handle = navigation_handle();
+    const GURL& url = handle->GetURL();
+    return handle->IsInPrimaryMainFrame() && !handle->IsPost() &&
+           url.SchemeIsHTTPOrHTTPS() && !IsHome(url) &&
+           !Routes::Get().Has(
+               url,
+               handle->GetWebContents()->GetBrowserContext()->IsOffTheRecord());
+  }
+
+  void Watch() {
+    slow_.Stop();
+    probes_.reset();
+    if (May() &&
+        !Routes::Get().Knows(navigation_handle()->GetURL().GetHost())) {
+      slow_.Start(FROM_HERE, kSlow,
+                  base::BindOnce(&Names::Slow, base::Unretained(this)));
+    }
+  }
+
+  void Slow() {
+    cut_ = true;
+    silent_ = true;
+    Resolve();
+  }
+
+  network::mojom::NetworkContext* Network() {
+    return navigation_handle()
+        ->GetWebContents()
+        ->GetPrimaryMainFrame()
+        ->GetStoragePartition()
+        ->GetNetworkContext();
+  }
+
+  void Resolve() {
+    const GURL& url = navigation_handle()->GetURL();
+    client_.reset();
+    resolver_.reset();
     std::optional<net::DnsConfigOverrides> overrides;
     if (!cut_) {
       overrides.emplace();
@@ -138,11 +309,8 @@ class Names : public content::NavigationThrottle,
           net::DnsOverHttpsConfig::FromString(Others());
       overrides->secure_dns_mode = net::SecureDnsMode::kSecure;
     }
-    handle->GetWebContents()
-        ->GetPrimaryMainFrame()
-        ->GetStoragePartition()
-        ->GetNetworkContext()
-        ->CreateHostResolver(overrides, resolver_.BindNewPipeAndPassReceiver());
+    Network()->CreateHostResolver(overrides,
+                                  resolver_.BindNewPipeAndPassReceiver());
     resolver_->ResolveHost(
         network::mojom::HostResolverHost::NewHostPortPair(
             net::HostPortPair::FromURL(url)),
@@ -151,17 +319,14 @@ class Names : public content::NavigationThrottle,
         client_.BindNewPipeAndPassRemote());
     late_.Start(FROM_HERE, kLongestAnswer,
                 base::BindOnce(&Names::GiveUp, base::Unretained(this)));
-    return DEFER;
   }
 
-  const char* GetNameForLogging() override { return "Names"; }
-
- private:
   void OnComplete(int result,
                   const net::ResolveErrorInfo& info,
                   const net::AddressList& addresses,
                   const net::HostResolverEndpointResults& more) override {
     std::vector<net::IPAddress> found;
+    std::vector<net::IPAddress> known;
     if (result == net::OK) {
       for (const net::IPEndPoint& one : addresses) {
         if (found.size() < kMostAddresses &&
@@ -170,23 +335,82 @@ class Names : public content::NavigationThrottle,
           found.push_back(one.address());
         }
       }
+      if (silent_) {
+        late_.Stop();
+        client_.reset();
+        Probe(std::move(found));
+        return;
+      }
       if (cut_ && !found.empty()) {
+        known = found;
         const net::IPAddress bad =
             navigation_handle()->GetSocketAddress().address();
         const auto at = std::ranges::find(found, bad);
         found.erase(at == found.end() ? found.begin() : at);
       }
     }
+    const std::string host = navigation_handle()->GetURL().GetHost();
+    bool lent = Routes::Get().Lent(host);
+    if (cut_ && found.empty() && !lent) {
+      found = Routes::Get().KinOf(known);
+      lent = true;
+    }
     if (found.empty()) {
-      Routes::Get().Forget(navigation_handle()->GetURL().GetHost());
+      Routes::Get().Forget(host);
       GiveUp();
       return;
     }
     late_.Stop();
     client_.reset();
-    Routes::Get().Learn(
-        std::string(navigation_handle()->GetURL().GetHost()), std::move(found),
-        base::BindOnce(&Names::Again, weak_.GetWeakPtr()));
+    Routes::Get().Learn(host, std::move(found), lent,
+                        base::BindOnce(&Names::Again, weak_.GetWeakPtr()));
+  }
+
+  void Probe(std::vector<net::IPAddress> own) {
+    if (own.empty()) {
+      return;
+    }
+    std::vector<net::IPAddress> all = own;
+    for (const net::IPAddress& one : Routes::Get().KinOf(own)) {
+      all.push_back(one);
+    }
+    probes_ = std::make_unique<Probes>(
+        Network(), all, navigation_handle()->GetURL().EffectiveIntPort(),
+        base::BindOnce(&Names::Probed, weak_.GetWeakPtr(), all, own.size()));
+  }
+
+  void Probed(std::vector<net::IPAddress> all,
+              size_t own,
+              std::set<net::IPAddress> good) {
+    if (!probes_) {
+      return;
+    }
+    probes_.reset();
+    const auto first = [&](bool six) {
+      const auto end = all.begin() + own;
+      const auto at = std::ranges::find_if(
+          all.begin(), end,
+          [&](const net::IPAddress& one) { return one.IsIPv6() == six; });
+      return at != end && good.contains(*at);
+    };
+    if (first(true) || first(false)) {
+      return;
+    }
+    std::vector<net::IPAddress> found;
+    bool lent = false;
+    for (size_t at = 0; at < all.size(); ++at) {
+      if (at == own && found.empty()) {
+        lent = true;
+      }
+      if (good.contains(all[at]) && (at < own || lent)) {
+        found.push_back(all[at]);
+      }
+    }
+    if (!found.empty()) {
+      Routes::Get().Learn(navigation_handle()->GetURL().GetHost(),
+                          std::move(found), lent,
+                          base::BindOnce(&Names::Again, weak_.GetWeakPtr()));
+    }
   }
 
   void Again() {
@@ -204,18 +428,32 @@ class Names : public content::NavigationThrottle,
               }
             },
             handle->GetWebContents()->GetWeakPtr(), std::move(params)));
-    CancelDeferredNavigation(CANCEL_AND_IGNORE);
+    if (!silent_) {
+      CancelDeferredNavigation(CANCEL_AND_IGNORE);
+    }
   }
 
   void GiveUp() {
     late_.Stop();
     client_.reset();
     resolver_.reset();
+    if (silent_) {
+      return;
+    }
+    if (faked_) {
+      Routes::Get().Honest(navigation_handle()->GetURL().GetHost());
+      Again();
+      return;
+    }
     Resume();
   }
 
   bool asked_ = false;
   bool cut_ = false;
+  bool faked_ = false;
+  bool silent_ = false;
+  base::OneShotTimer slow_;
+  std::unique_ptr<Probes> probes_;
   base::OneShotTimer late_;
   mojo::Remote<network::mojom::HostResolver> resolver_;
   mojo::Receiver<network::mojom::ResolveHostClient> client_{this};
@@ -350,6 +588,7 @@ bool Routes::Knows(const std::string& host) const {
 
 void Routes::Learn(const std::string& host,
                    std::vector<net::IPAddress> addresses,
+                   bool lent,
                    base::OnceClosure done) {
   std::erase_if(answers_, [](const auto& one) {
     return one.second.until <= base::TimeTicks::Now();
@@ -357,7 +596,8 @@ void Routes::Learn(const std::string& host,
   if (answers_.size() >= kMostAnswers) {
     answers_.clear();
   }
-  answers_[host] = {std::move(addresses), base::TimeTicks::Now() + kKept};
+  answers_[host] = {std::move(addresses), base::TimeTicks::Now() + kKept,
+                    lent};
   if (!fading_.IsRunning()) {
     fading_.Start(FROM_HERE, kFade, this, &Routes::Fade);
   }
@@ -368,6 +608,100 @@ void Routes::Forget(std::string_view host) {
   if (answers_.erase(std::string(host))) {
     Send(base::DoNothing());
   }
+}
+
+bool Routes::Lent(const std::string& host) const {
+  const auto found = answers_.find(host);
+  return found != answers_.end() && found->second.lent;
+}
+
+std::vector<net::IPAddress> Routes::Left(const std::string& host,
+                                         const net::IPAddress& bad) const {
+  std::vector<net::IPAddress> left;
+  if (const auto found = answers_.find(host); found != answers_.end()) {
+    left = found->second.addresses;
+    const auto at = std::ranges::find(left, bad);
+    left.erase(at == left.end() ? left.begin() : at);
+  }
+  return left;
+}
+
+bool Routes::Kin(std::string_view ranges) {
+  std::vector<std::vector<std::pair<net::IPAddress, size_t>>> next;
+  size_t count = 0;
+  for (std::string_view line :
+       base::SplitStringPiece(ranges, "\n", base::TRIM_WHITESPACE,
+                              base::SPLIT_WANT_NONEMPTY)) {
+    auto& group = next.emplace_back();
+    for (std::string_view one :
+         base::SplitStringPiece(line, " ", base::TRIM_WHITESPACE,
+                                base::SPLIT_WANT_NONEMPTY)) {
+      net::IPAddress address;
+      size_t length = 0;
+      if (++count > kMostRanges ||
+          !net::ParseCIDRBlock(one, &address, &length)) {
+        return false;
+      }
+      group.emplace_back(std::move(address), length);
+    }
+  }
+  kin_ = std::move(next);
+  worked_.clear();
+  return true;
+}
+
+std::vector<net::IPAddress> Routes::KinOf(
+    const std::vector<net::IPAddress>& bad) const {
+  const auto in = [](const auto& group, const net::IPAddress& one) {
+    return std::ranges::any_of(group, [&](const auto& range) {
+      return net::IPAddressMatchesPrefix(one, range.first, range.second);
+    });
+  };
+  std::vector<net::IPAddress> found;
+  for (const auto& group : kin_) {
+    if (std::ranges::none_of(
+            bad, [&](const net::IPAddress& one) { return in(group, one); })) {
+      continue;
+    }
+    for (const net::IPAddress& one : worked_) {
+      if (found.size() < kMostKin && in(group, one) &&
+          !std::ranges::contains(bad, one)) {
+        found.push_back(one);
+      }
+    }
+  }
+  return found;
+}
+
+void Routes::Worked(const net::IPAddress& address) {
+  if (kin_.empty() || !address.IsPubliclyRoutable()) {
+    return;
+  }
+  std::erase(worked_, address);
+  worked_.insert(worked_.begin(), address);
+  if (worked_.size() > kMostWorked) {
+    worked_.pop_back();
+  }
+}
+
+bool Routes::IsHonest(const std::string& host) const {
+  const auto found = honest_.find(host);
+  return found != honest_.end() && found->second > base::TimeTicks::Now();
+}
+
+void Routes::Honest(const std::string& host) {
+  std::erase_if(honest_, [](const auto& one) {
+    return one.second <= base::TimeTicks::Now();
+  });
+  honest_[host] = base::TimeTicks::Now() + kKept;
+}
+
+bool Routes::Doubts(content::WebContents* contents, const GURL& url) const {
+  content::NavigationEntry* entry =
+      contents->GetController().GetPendingEntry();
+  return !IsHome(url) && !IsHonest(url.GetHost()) &&
+         !Has(url, contents->GetBrowserContext()->IsOffTheRecord()) &&
+         !(entry && entry->GetHasPostData());
 }
 
 void Routes::Fade() {
@@ -515,4 +849,9 @@ bool EngineAskOthers(EngineText servers) {
   }
   engine::Others() = text;
   return true;
+}
+
+bool EngineKin(EngineText ranges) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  return engine::Routes::Get().Kin(engine::View(ranges));
 }

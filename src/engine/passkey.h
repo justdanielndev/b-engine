@@ -23,6 +23,13 @@ class ChipAuthenticator;
 
 class Passkeys : public content::WebAuthenticationDelegate {
  public:
+  bool OverrideCallerOriginAndRelyingPartyIdValidation(
+      content::BrowserContext* context,
+      const url::Origin& caller,
+      const std::string& site) override;
+  std::optional<std::string> MaybeGetRelyingPartyIdOverride(
+      const std::string& site,
+      const url::Origin& caller) override;
   bool SupportsResidentKeys(content::RenderFrameHost* frame) override;
   void IsUserVerifyingPlatformAuthenticatorAvailableOverride(
       content::RenderFrameHost* frame,
@@ -110,6 +117,7 @@ class Passkey : public content::AuthenticatorRequestClientDelegate {
   const base::RepeatingCallback<EngineTab()> tab_;
   const device::NetworkContextFactory network_;
   std::string site_;
+  std::string from_;
   std::string code_;
   std::string name_;
   const bool secret_;
