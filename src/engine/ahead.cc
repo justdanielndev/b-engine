@@ -1,5 +1,7 @@
 #include "engine/ahead.h"
 
+#include "engine/addons.h"
+
 #include <algorithm>
 #include <map>
 #include <optional>
@@ -121,7 +123,7 @@ void AllowAhead(bool on) {
 }
 
 bool AheadAllowed() {
-  return Allowed() && !Saving();
+  return Allowed() && !Saving() && AddonsAllow(kLooksAhead);
 }
 
 void BindHints(

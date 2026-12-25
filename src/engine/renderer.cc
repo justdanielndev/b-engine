@@ -18,6 +18,7 @@
 #include "content/public/utility/content_utility_client.h"
 #include "content/public/utility/utility_thread.h"
 #include "content/public/renderer/render_frame_observer.h"
+#include "engine/addons_page.h"
 #include "engine/fields.mojom.h"
 #include "engine/hidden.h"
 #include "gin/converter.h"
@@ -237,14 +238,16 @@ class Suggestions : public content::RenderFrameObserver,
   base::WeakPtrFactory<Suggestions> weak_{this};
 };
 
-class Renderer : public content::ContentRendererClient,
+class Renderer : public AddonRenderer,
                  public service_manager::LocalInterfaceProvider {
  public:
   void RenderThreadStarted() override {
     spelling_ = std::make_unique<SpellCheck>(this);
+    StartAddons();
   }
 
   void RenderFrameCreated(content::RenderFrame* frame) override {
+    AddFrame(frame);
     new SpellCheckProvider(frame, spelling_.get());
     new Suggestions(frame);
     new Known(frame);

@@ -19,6 +19,7 @@
 #include "components/keyed_service/core/simple_dependency_manager.h"
 #include "components/keyed_service/core/simple_key_map.h"
 #include "components/services/quarantine/quarantine_impl.h"
+#include "components/prefs/pref_service.h"
 #include "content/public/browser/background_sync_parameters.h"
 #include "content/public/browser/background_sync_registration.h"
 #include "content/public/browser/browser_thread.h"
@@ -34,6 +35,7 @@
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/zoom_level_delegate.h"
+#include "engine/addons.h"
 #include "engine/client.h"
 #include "engine/host.h"
 #include "engine/tab.h"
@@ -506,8 +508,12 @@ Profile::Profile(bool secret)
               base::BindRepeating([](const GURL&) { return true; }),
               Client::Get()->GetUserAgentMetadata())) {
   SimpleKeyMap::GetInstance()->Associate(this, &key_);
+  if (!secret) {
+    prefs_ = Addons::Prepare(this);
+  }
   BrowserContextDependencyManager::GetInstance()->CreateBrowserContextServices(
       this);
+  Addons::Start(this);
   if (!secret) {
     visited_ = std::make_unique<Visited>(this);
   }
@@ -516,9 +522,11 @@ Profile::Profile(bool secret)
 Profile::~Profile() {
   visited_.reset();
   NotifyWillBeDestroyed();
+  Addons::Leave(this);
   DependencyManager::PerformInterlockedTwoPhaseShutdown(
       BrowserContextDependencyManager::GetInstance(), this,
       SimpleDependencyManager::GetInstance(), &key_);
+  Addons::Stop(this);
   SimpleKeyMap::GetInstance()->Dissociate(this);
   ShutdownStoragePartitions();
 }

@@ -47,6 +47,7 @@ typedef enum : uint32_t {
   EngineTaken = 1 << 23,
   EnginePainted = 1 << 24,
   EngineMotion = 1 << 25,
+  EngineSize = 1 << 26,
 } EngineChange;
 
 typedef enum : uint32_t {
@@ -69,6 +70,7 @@ typedef enum : uint32_t {
   EngineIsJoined = 1 << 16,
   EngineCanReopen = 1 << 17,
   EngineIsRouted = 1 << 18,
+  EngineIsAddon = 1 << 19,
 } EngineState;
 
 typedef enum : uint32_t {
@@ -147,6 +149,7 @@ typedef enum : uint32_t {
   EngineInWindow,
   EngineInPopup,
   EngineInFloat,
+  EngineInAddon,
 } EnginePlace;
 
 typedef struct {
@@ -196,6 +199,7 @@ typedef enum : uint32_t {
   EngineAskProviderLogin,
   EngineAskPush,
   EngineAskDanger,
+  EngineAskAddon,
 } EngineQuestion;
 
 typedef enum : uint32_t {
@@ -284,7 +288,61 @@ typedef struct {
   EngineMenuKind kind;
   uint32_t can;
   bool editable;
+  EngineText addons;
 } EngineMenu;
+
+typedef enum : uint32_t {
+  EngineWindowNormal,
+  EngineWindowSmall,
+  EngineWindowLarge,
+  EngineWindowFull,
+} EngineWindowState;
+
+typedef struct {
+  int32_t id;
+  bool popup;
+  bool focused;
+  EngineWindowState state;
+  int32_t x;
+  int32_t y;
+  int32_t width;
+  int32_t height;
+  const EngineTab* _Nullable tabs;
+  size_t count;
+  size_t pinned;
+  EngineTab front;
+} EngineWindow;
+
+typedef enum : uint32_t {
+  EngineWantFront,
+  EngineWantMove,
+  EngineWantPin,
+  EngineWantUnpin,
+  EngineWantWindow,
+  EngineWantClose,
+} EngineWanted;
+
+typedef enum : uint32_t {
+  EngineSetsFocus = 1 << 0,
+  EngineSetsState = 1 << 1,
+  EngineSetsPlace = 1 << 2,
+  EngineSetsSize = 1 << 3,
+} EngineSets;
+
+typedef struct {
+  EngineWanted what;
+  EngineText addon;
+  EngineTab tab;
+  int32_t window;
+  int32_t index;
+  uint32_t set;
+  bool focused;
+  EngineWindowState state;
+  int32_t x;
+  int32_t y;
+  int32_t width;
+  int32_t height;
+} EngineWant;
 
 typedef struct {
   uint32_t version;
@@ -331,6 +389,8 @@ typedef struct {
                            int32_t width,
                            int32_t height);
   bool (*_Nonnull swiped)(EngineTab tab, EngineSwipe swipe, double x);
+  bool (*_Nonnull want)(const EngineWant* _Nonnull want);
+  void (*_Nonnull addon)(EngineText id, EngineTab tab);
 } EngineHost;
 
 typedef void (*EngineImageDone)(void* _Nullable context, EngineText png);
@@ -454,6 +514,33 @@ ENGINE_EXPORT void EnginePush(EngineText site,
                               EngineText payload);
 ENGINE_EXPORT void EngineSay(EngineRequest page, EngineText code);
 ENGINE_EXPORT void EngineSet(EngineSetting setting, bool on);
+typedef void (*EngineAddonDone)(void* _Nullable context,
+                                EngineText id,
+                                EngineText problem);
+ENGINE_EXPORT void EngineAddAddon(EngineText folder,
+                                  void* _Nullable context,
+                                  EngineAddonDone _Nonnull done);
+ENGINE_EXPORT bool EngineDropAddon(EngineText id);
+ENGINE_EXPORT size_t EngineAddons(char* _Nullable out, size_t room);
+ENGINE_EXPORT size_t EngineReadAddon(EngineText id,
+                                     EngineTab tab,
+                                     char* _Nullable out,
+                                     size_t room);
+ENGINE_EXPORT void EngineAddonIcon(EngineText id,
+                                   EngineTab tab,
+                                   int32_t size,
+                                   void* _Nullable context,
+                                   EngineImageDone _Nonnull done);
+ENGINE_EXPORT bool EnginePressAddon(EngineText id, EngineTab tab);
+ENGINE_EXPORT EngineTab EngineOpenAddonOptions(EngineText id);
+ENGINE_EXPORT size_t EngineReadAddonMenu(EngineText id,
+                                         char* _Nullable out,
+                                         size_t room);
+ENGINE_EXPORT bool EngineAddonMenuDo(EngineTab tab,
+                                     EngineText id,
+                                     EngineText item);
+ENGINE_EXPORT void EngineArrange(const EngineWindow* _Nonnull window);
+ENGINE_EXPORT void EngineDropWindow(int32_t id);
 ENGINE_EXPORT bool EngineOwn(EngineText site, bool on);
 ENGINE_EXPORT bool EngineDanger(EngineText marks);
 ENGINE_EXPORT bool EngineRoute(EngineText server,

@@ -22,6 +22,7 @@
 #include "engine/media.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/gfx/geometry/point.h"
+#include "ui/gfx/geometry/size.h"
 
 namespace engine {
 
@@ -97,6 +98,8 @@ class Tab : public content::WebContentsDelegate,
       const blink::mojom::WindowFeatures& features,
       bool clicked,
       bool* blocked) override;
+  void ResizeDueToAutoResize(content::WebContents* source,
+                             const gfx::Size& size) override;
   void NavigationStateChanged(content::WebContents* source,
                               content::InvalidateTypes changes) override;
   void VisibleSecurityStateChanged(content::WebContents* source) override;
@@ -112,6 +115,8 @@ class Tab : public content::WebContentsDelegate,
   void RendererResponsive(content::WebContents* source,
                           content::RenderWidgetHost* widget) override;
   bool ShowRepostFormWarningDialog(content::WebContents* source) override;
+  bool ShouldAllowRendererInitiatedCrossProcessNavigation(
+      bool outermost) override;
   void RegisterProtocolHandler(content::RenderFrameHost* frame,
                                const std::string& protocol,
                                const GURL& url,
@@ -225,6 +230,7 @@ class Tab : public content::WebContentsDelegate,
   content::WeakDocumentPtr menu_frame_;
   gfx::Point menu_at_;
   GURL menu_image_;
+  gfx::Size size_;
   int search_ = 0;
   int matches_ = 0;
   int match_ = 0;

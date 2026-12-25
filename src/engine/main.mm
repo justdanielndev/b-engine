@@ -39,6 +39,7 @@
 #include "content/public/common/content_switches.h"
 #include "content/public/renderer/content_renderer_client.h"
 #include "content/public/utility/content_utility_client.h"
+#include "engine/addons.h"
 #include "engine/client.h"
 #include "engine/engine.h"
 #include "engine/host.h"
@@ -123,6 +124,8 @@ constexpr char kWeb[] =
 
 class Resources : public content::ContentClient {
  public:
+  void AddAdditionalSchemes(Schemes* schemes) override { AddSchemes(schemes); }
+
   std::u16string GetLocalizedString(int id) override {
     return l10n_util::GetStringUTF16(id);
   }

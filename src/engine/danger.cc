@@ -223,6 +223,10 @@ std::vector<std::string> Forms(const GURL& url) {
   return forms;
 }
 
+bool KnowsDanger() {
+  return !Marks().empty();
+}
+
 void WatchDanger(content::NavigationThrottleRegistry& registry) {
   if (!Marks().empty()) {
     registry.AddThrottle(std::make_unique<Danger>(registry));

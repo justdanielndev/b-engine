@@ -3,6 +3,9 @@ import("//build/config/mac/rules.gni")
 import("//content/public/app/mac_helpers.gni")
 import("//mojo/public/tools/bindings/mojom.gni")
 import("//third_party/icu/config.gni")
+import("//tools/json_schema_compiler/json_features.gni")
+import("//tools/json_schema_compiler/json_schema_api.gni")
+import("//tools/grit/grit_rule.gni")
 import("//tools/grit/repack.gni")
 import("//tools/v8_context_snapshot/v8_context_snapshot.gni")
 import("//v8/gni/v8.gni")
@@ -11,10 +14,71 @@ assert(is_mac && !is_component_build)
 
 mojom("mojom") {
   sources = [
+    "addons.mojom",
     "fields.mojom",
     "hidden.mojom",
   ]
   public_deps = [ "//ui/gfx/geometry/mojom" ]
+}
+
+json_features("addons_features") {
+  feature_type = "APIFeature"
+  method_name = "GetAddonFeatures"
+  sources = [ "addons_features.json" ]
+}
+
+json_features("addons_permissions") {
+  feature_type = "PermissionFeature"
+  method_name = "GetAddonPermissions"
+  sources = [ "addons_permissions.json" ]
+}
+
+copy("addons_functions") {
+  sources = [
+    "//chrome/common/extensions/api/action.json",
+    "//chrome/common/extensions/api/browser_action.json",
+    "//chrome/common/extensions/api/context_menus.json",
+    "//chrome/common/extensions/api/extension.json",
+    "//chrome/common/extensions/api/page_action.json",
+    "//chrome/common/extensions/api/privacy.json",
+    "//chrome/common/extensions/api/tabs.json",
+    "//chrome/common/extensions/api/web_navigation.json",
+    "//chrome/common/extensions/api/windows.json",
+  ]
+  outputs = [ "$target_gen_dir/{{source_file_part}}" ]
+}
+
+action("addons_schema_code") {
+  script = compiler_script
+  sources = get_target_outputs(":addons_functions")
+  inputs = compiler_sources
+  outputs = [
+    "$target_gen_dir/generated_schemas.cc",
+    "$target_gen_dir/generated_schemas.h",
+  ]
+  args = [
+           "--root=" + rebase_path(root_gen_dir, root_build_dir),
+           "--destdir=" + rebase_path(root_gen_dir, root_build_dir),
+           "--namespace=extensions::api::%(namespace)s",
+           "--bundle-name=Addon",
+           "--generator=cpp-bundle-schema",
+         ] + rebase_path(sources, root_build_dir)
+  deps = [ ":addons_functions" ]
+}
+
+source_set("addons_schemas") {
+  sources = get_target_outputs(":addons_schema_code")
+  deps = [ "//base" ]
+  public_deps = [ ":addons_schema_code" ]
+}
+
+grit("addons_resources") {
+  source = "addons_resources.grd"
+  resource_ids = ""
+  outputs = [
+    "grit/addons_resources.h",
+    "addons_resources.pak",
+  ]
 }
 
 source_set("hidden") {
@@ -39,6 +103,27 @@ source_set("library") {
     "//chrome/renderer/loadtimes_bindings.h",
     "accounts.cc",
     "accounts.h",
+    "addons.cc",
+    "addons.h",
+    "addons_button.cc",
+    "addons_calls.cc",
+    "addons_calls.h",
+    "addons_common.cc",
+    "addons_common.h",
+    "addons_consent.cc",
+    "addons_inside.h",
+    "addons_menu.cc",
+    "addons_old.cc",
+    "addons_page.cc",
+    "addons_page.h",
+    "addons_privacy.cc",
+    "addons_requests.cc",
+    "addons_tabs.cc",
+    "addons_web.cc",
+    "//chrome/renderer/extensions/api/extension_hooks_delegate.cc",
+    "//chrome/renderer/extensions/api/extension_hooks_delegate.h",
+    "//chrome/renderer/extensions/api/tabs_hooks_delegate.cc",
+    "//chrome/renderer/extensions/api/tabs_hooks_delegate.h",
     "ahead.cc",
     "ahead.h",
     "badge.cc",
@@ -119,8 +204,35 @@ source_set("library") {
   deps = [
     ":hidden",
     ":mojom",
+    ":addons_features",
+    ":addons_permissions",
+    ":addons_resources",
+    ":addons_schemas",
     "//base",
     "//cc",
+    "//components/pref_registry",
+    "//components/prefs",
+    "//components/sessions",
+    "//components/sync/model",
+    "//components/user_prefs",
+    "//components/value_store",
+    "//extensions/browser:browser_sources",
+    "//extensions/browser/api/alarms",
+    "//extensions/browser/api/cookies",
+    "//extensions/browser/api/declarative_net_request",
+    "//extensions/browser/api/i18n",
+    "//extensions/browser/api/idle",
+    "//extensions/browser/api/management",
+    "//extensions/browser/api/messaging",
+    "//extensions/browser/api/offscreen",
+    "//extensions/browser/api/permissions",
+    "//extensions/browser/api/runtime",
+    "//extensions/browser/api/scripting",
+    "//extensions/browser/api/storage",
+    "//extensions/common",
+    "//extensions/common:core_api_provider",
+    "//extensions/common:mojom",
+    "//extensions/renderer",
     "//components/certificate_transparency",
     "//components/client_hints/browser:in_memory",
     "//components/content_settings/core/common",
@@ -204,6 +316,12 @@ repack("pak") {
   sources = [
     "$root_gen_dir/content/browser/devtools/devtools_resources.pak",
     "$root_gen_dir/content/content_resources.pak",
+    "$root_gen_dir/engine/addons_resources.pak",
+    "$root_gen_dir/extensions/extensions_browser_resources_100_percent.pak",
+    "$root_gen_dir/extensions/extensions_renderer_generated_resources.pak",
+    "$root_gen_dir/extensions/extensions_renderer_resources.pak",
+    "$root_gen_dir/extensions/extensions_resources.pak",
+    "$root_gen_dir/extensions/strings/extensions_strings_en-US.pak",
     "$root_gen_dir/mojo/public/js/mojo_bindings_resources.pak",
     "$root_gen_dir/net/net_resources.pak",
     "$root_gen_dir/third_party/blink/public/resources/blink_resources.pak",
@@ -220,6 +338,9 @@ repack("pak") {
   deps = [
     "//content:content_resources",
     "//content/browser/devtools:devtools_resources",
+    ":addons_resources",
+    "//extensions:extensions_resources",
+    "//extensions/strings",
     "//mojo/public/js:resources",
     "//net:net_resources",
     "//third_party/blink/public:devtools_inspector_resources",

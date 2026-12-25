@@ -13,6 +13,7 @@ class NavigationThrottleRegistry;
 namespace engine {
 
 std::vector<std::string> Forms(const GURL& url);
+bool KnowsDanger();
 void WatchDanger(content::NavigationThrottleRegistry& registry);
 
 }

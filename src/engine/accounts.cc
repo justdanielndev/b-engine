@@ -1,5 +1,7 @@
 #include "engine/accounts.h"
 
+#include "engine/addons.h"
+
 #include <optional>
 #include <string>
 #include <utility>
@@ -234,7 +236,8 @@ class Passwords final
 
   void Store(const CredentialInfo& credential,
              StoreCallback callback) override {
-    if (tab() && credential.type == CredentialType::CREDENTIAL_TYPE_PASSWORD &&
+    if (tab() && AddonsAllow(kSavesPasswords) &&
+        credential.type == CredentialType::CREDENTIAL_TYPE_PASSWORD &&
         credential.id && credential.password) {
       Ask(tab(), EngineAskSavePassword, origin().Serialize(),
           Joined({base::UTF16ToUTF8(*credential.id),

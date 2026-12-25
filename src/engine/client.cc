@@ -42,6 +42,7 @@
 #include "content/public/common/content_switches.h"
 #include "content/public/common/result_codes.h"
 #include "engine/accounts.h"
+#include "engine/addons.h"
 #include "engine/ahead.h"
 #include "engine/badge.h"
 #include "engine/chip.h"
@@ -84,6 +85,7 @@
 #include "services/network/public/mojom/cookie_manager.mojom.h"
 #include "services/network/public/mojom/network_context.mojom.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_registry.h"
+#include "third_party/blink/public/common/peerconnection/webrtc_ip_handling_policy.h"
 #include "third_party/blink/public/common/renderer_preferences/renderer_preferences.h"
 #include "third_party/blink/public/common/user_agent/user_agent_metadata.h"
 #include "third_party/blink/public/common/web_preferences/web_preferences.h"
@@ -111,16 +113,33 @@ class SignIn : public content::LoginDelegate {
  public:
   SignIn(EngineTab tab,
          const net::AuthChallengeInfo& challenge,
-         LoginAuthRequiredCallback callback)
-      : callback_(std::move(callback)) {
+         LoginAuthRequiredCallback callback,
+         base::OnceCallback<bool(Addons::Offer)> addons)
+      : tab_(tab), challenge_(challenge), callback_(std::move(callback)) {
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE,
-        base::BindOnce(base::IgnoreResult(&Ask), tab, EngineAskSignIn,
-                       challenge.challenger.Serialize(), challenge.realm,
-                       base::BindOnce(&SignIn::Done, weak_.GetWeakPtr())));
+        FROM_HERE, base::BindOnce(&SignIn::Start, weak_.GetWeakPtr(),
+                                  std::move(addons)));
   }
 
  private:
+  void Start(base::OnceCallback<bool(Addons::Offer)> addons) {
+    if (!std::move(addons).Run(
+            base::BindOnce(&SignIn::Offered, weak_.GetWeakPtr()))) {
+      Ask(tab_, EngineAskSignIn, challenge_.challenger.Serialize(),
+          challenge_.realm,
+          base::BindOnce(&SignIn::Done, weak_.GetWeakPtr()));
+    }
+  }
+
+  void Offered(const std::optional<net::AuthCredentials>& credentials,
+               bool cancel) {
+    if (credentials || cancel) {
+      std::move(callback_).Run(credentials);
+    } else {
+      Start(base::BindOnce([](Addons::Offer) { return false; }));
+    }
+  }
+
   void Done(bool yes, const std::string& text) {
     const size_t end = text.find('\0');
     std::optional<net::AuthCredentials> answer;
@@ -131,6 +150,8 @@ class SignIn : public content::LoginDelegate {
     std::move(callback_).Run(answer);
   }
 
+  const EngineTab tab_;
+  const net::AuthChallengeInfo challenge_;
   LoginAuthRequiredCallback callback_;
   base::WeakPtrFactory<SignIn> weak_{this};
 };
@@ -279,6 +300,7 @@ void Client::Start() {
   location_ = MakeLocation();
   proxy_ = std::make_unique<Proxy>();
   SetUpCertificates();
+  Addons::SetUp();
   SetUpOwn();
   base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
       FROM_HERE, base::BindOnce(&Client::Sweep, base::Unretained(this)),
@@ -297,6 +319,7 @@ void Client::Sweep() {
 
 void Client::Stop() {
   Chip::Get().Stop();
+  Addons::TearDown();
   private_.reset();
   normal_.reset();
   encryptors_.Clear();
@@ -349,7 +372,8 @@ std::string Client::GetDefaultDownloadName() {
 bool Client::IsHandledURL(const GURL& url) {
   return url.is_valid() &&
          (url.SchemeIsHTTPOrHTTPS() || url.SchemeIsWSOrWSS() ||
-          url.SchemeIsBlob() || url.SchemeIs(url::kDataScheme));
+          url.SchemeIsBlob() || url.SchemeIs(url::kDataScheme) ||
+          url.SchemeIs(kAddonScheme));
 }
 
 bool Client::ShouldEnableStrictSiteIsolation() {
@@ -379,7 +403,8 @@ void Client::ConfigureNetworkContextParams(
   params->enforce_chrome_ct_policy = true;
   params->cookie_manager_params = network::mojom::CookieManagerParams::New();
   params->cookie_manager_params->block_third_party_cookies =
-      block_cookies_ || context->IsOffTheRecord();
+      block_cookies_ || context->IsOffTheRecord() ||
+      !AddonsAllow(kOthersCookies);
   params->cookie_manager_params
       ->content_settings[ContentSettingsType::COOKIES] =
       Allowed(cookie_sites_);
@@ -526,6 +551,7 @@ std::unique_ptr<net::ClientCertStore> Client::CreateClientCertStore(
 
 void Client::CreateThrottlesForNavigation(
     content::NavigationThrottleRegistry& registry) {
+  Guard(registry);
   if (tidy_links_) {
     KeepTidy(registry);
   }
@@ -571,7 +597,10 @@ std::unique_ptr<content::LoginDelegate> Client::CreateLoginDelegate(
             .IsSameOriginWith(url))) {
     return nullptr;
   }
-  return std::make_unique<SignIn>(tab, challenge, std::move(callback));
+  return std::make_unique<SignIn>(
+      tab, challenge, std::move(callback),
+      base::BindOnce(&Addons::Answer, base::Unretained(context), challenge,
+                     headers, request, is_navigation));
 }
 
 std::unique_ptr<content::AuthenticatorRequestClientDelegate>
@@ -600,6 +629,9 @@ void Client::OverrideWebPreferences(content::WebContents* contents,
         blink::mojom::AutoplayPolicy::kUserGestureRequired;
   }
   prefs->prefers_reduced_motion |= still_;
+  if (Addons::Serves(contents->GetBrowserContext())) {
+    prefs->hyperlink_auditing_enabled = AddonsAllow(kTellsClicks);
+  }
   SetFonts(prefs);
 }
 
@@ -624,6 +656,8 @@ void Client::WillCreateURLLoaderFactory(
     ServeTools(builder);
     return;
   }
+  PassOn(context, frame, process, type, initiator, navigation, source, builder,
+         headers, bypass_redirect_checks, runner);
   if (context->IsOffTheRecord() ||
       (type != URLLoaderFactoryType::kDocumentSubResource &&
        type != URLLoaderFactoryType::kWorkerSubResource &&
@@ -706,11 +740,11 @@ bool Client::ShouldUseSpareRenderProcessHost(
     refused = SpareProcessRefusedByEmbedderReason::DefaultDisabled;
     return false;
   }
-  return content::ContentBrowserClient::ShouldUseSpareRenderProcessHost(
-      context, site, refused);
+  return AddonClient::ShouldUseSpareRenderProcessHost(context, site, refused);
 }
 
 void Client::SiteInstanceGotProcessAndSite(content::SiteInstance* site) {
+  AddonClient::SiteInstanceGotProcessAndSite(site);
   content::RenderProcessHost* host = site->GetProcess();
   if (IsOwn(site->GetSecurityPrincipal().GetDeprecatedSiteURL()) &&
       !host->IsInitializedAndNotDead()) {
@@ -725,7 +759,7 @@ bool Client::IsSuitableHost(content::RenderProcessHost* host,
           IsOwn(site.GetDeprecatedSiteURL())) {
     return false;
   }
-  return content::ContentBrowserClient::IsSuitableHost(host, site);
+  return AddonClient::IsSuitableHost(host, site);
 }
 
 void Client::AppendExtraCommandLineSwitches(base::CommandLine* line,
@@ -736,6 +770,7 @@ void Client::AppendExtraCommandLineSwitches(base::CommandLine* line,
   }
   content::RenderProcessHost* host =
       content::RenderProcessHost::FromID(process);
+  Mark(host, line);
   if (disguise_ || (host && host->GetBrowserContext()->IsOffTheRecord())) {
     static const base::NoDestructor<std::string> seed(
         base::NumberToString(base::RandUint64()));
@@ -781,7 +816,8 @@ void Client::Set(EngineSetting setting, bool on) {
       if (normal_) {
         ForEachCookies(normal_.get(),
                        [&](network::mojom::CookieManager* cookies) {
-                         cookies->BlockThirdPartyCookies(on);
+                         cookies->BlockThirdPartyCookies(
+                             on || !AddonsAllow(kOthersCookies));
                        });
       }
       return;
@@ -881,6 +917,7 @@ void Client::CarefulWith(const std::string& site, bool on) {
 void Client::RegisterBrowserInterfaceBindersForFrame(
     content::RenderFrameHost* frame,
     mojo::BinderMapWithContext<content::RenderFrameHost*>* map) {
+  Bind(frame, map);
   map->Add<blink::mojom::BadgeService>(base::BindRepeating(&BindBadge));
   map->Add<blink::mojom::ShareService>(base::BindRepeating(&BindShare));
   map->Add<blink::mojom::CredentialManager>(
@@ -915,6 +952,7 @@ void Client::RegisterBrowserInterfaceBindersForServiceWorker(
 void Client::RegisterAssociatedInterfaceBindersForRenderFrameHost(
     content::RenderFrameHost& frame,
     blink::AssociatedInterfaceRegistry& registry) {
+  Bind(frame, registry);
   registry.AddInterface<printing::mojom::PrintManagerHost>(
       base::BindRepeating(&Printer::Bind, &frame));
 }
@@ -926,7 +964,25 @@ void Client::BindMediaServiceReceiver(content::RenderFrameHost* frame,
   }
 }
 
+bool Client::Chosen(std::string_view name) const {
+  return name == kOthersCookies ? !block_cookies_ : AheadAllowed();
+}
+
+void Client::Rein() {
+  if (normal_) {
+    ForEachCookies(normal_.get(), [&](network::mojom::CookieManager* cookies) {
+      cookies->BlockThirdPartyCookies(block_cookies_ ||
+                                      !AddonsAllow(kOthersCookies));
+    });
+  }
+  Tab::ForEach(base::BindRepeating(&Client::Apply, base::Unretained(this)));
+}
+
 void Client::Apply(content::WebContents* contents) {
+  if (Addons::Serves(contents->GetBrowserContext())) {
+    contents->GetMutableRendererPrefs()->webrtc_ip_handling_policy =
+        blink::ToWebRTCIPHandlingPolicy(CallPaths());
+  }
   contents->GetMutableRendererPrefs()
       ->is_global_privacy_control_setting_enabled = do_not_sell_;
   contents->SyncRendererPrefs();

@@ -12,6 +12,7 @@
 #include "content/public/browser/commit_deferring_condition.h"
 #include "content/public/browser/content_browser_client.h"
 #include "content/public/browser/login_delegate.h"
+#include "engine/addons.h"
 #include "engine/engine.h"
 #include "mojo/public/cpp/bindings/receiver_set.h"
 #include "services/network/public/mojom/cookie_encryption_provider.mojom.h"
@@ -25,7 +26,7 @@ class Proxy;
 
 std::unique_ptr<device::GeolocationSystemPermissionManager> MakeLocation();
 
-class Client : public content::ContentBrowserClient,
+class Client : public AddonClient,
                public network::mojom::CookieEncryptionProvider {
  public:
   static Client* Get();
@@ -42,6 +43,8 @@ class Client : public content::ContentBrowserClient,
               void(scoped_refptr<os_crypt_async::Encryptor>)> callback);
   void Set(EngineSetting setting, bool on);
   void Apply(content::WebContents* contents);
+  void Rein();
+  bool Chosen(std::string_view name) const;
   void AllowCookies(const GURL& site, bool allow);
   void AllowPopups(const url::Origin& site, bool allow);
   void CarefulWith(const std::string& site, bool on);

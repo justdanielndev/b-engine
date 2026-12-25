@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<grit latest_public_release="0" current_release="1">
+  <outputs>
+    <output filename="grit/addons_resources.h" type="rc_header">
+      <emit emit_type='prepend'></emit>
+    </output>
+    <output filename="addons_resources.pak" type="data_package" />
+  </outputs>
+  <release seq="1">
+    <includes first_id="65000">
+      <include name="IDR_ADDONS_ACTION_JS" file="../chrome/renderer/resources/extensions/action_custom_bindings.js" type="BINDATA" />
+      <include name="IDR_ADDONS_BROWSER_ACTION_JS" file="../chrome/renderer/resources/extensions/browser_action_custom_bindings.js" type="BINDATA" />
+      <include name="IDR_ADDONS_PAGE_ACTION_JS" file="../chrome/renderer/resources/extensions/page_action_custom_bindings.js" type="BINDATA" />
+    </includes>
+  </release>
+</grit>

@@ -18,6 +18,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_split.h"
+#include "base/strings/stringprintf.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
@@ -64,6 +65,7 @@
 #include "content/public/common/result_codes.h"
 #include "content/public/common/stop_find_action.h"
 #include "engine/capture.h"
+#include "engine/addons.h"
 #include "engine/client.h"
 #include "engine/host.h"
 #include "engine/mate.h"
@@ -446,6 +448,7 @@ void Tab::Close(EngineTab id) {
   ForgetQuestions(id);
   std::unique_ptr<Tab> tab = std::move(node.mapped());
   content::WebContents* contents = tab->contents_.get();
+  Addons::Closed(contents, id);
   if (tab->left_ || !contents->NeedToFireBeforeUnloadOrUnloadEvents()) {
     Delete(std::move(tab));
     return;
@@ -502,6 +505,7 @@ Tab::Tab(EngineTab id, std::unique_ptr<content::WebContents> contents)
       id_(id),
       contents_(std::move(contents)) {
   contents_->SetDelegate(this);
+  Addons::Attach(contents_.get());
   Printer::Attach(contents_.get());
   if (content::MediaSession* session =
           content::MediaSession::GetIfExists(contents_.get())) {
@@ -677,6 +681,7 @@ uint32_t Tab::State() {
   set(contents_->HasPictureInPictureVideo(), EngineIsFloating);
   set(Mate::Of(contents_.get()), EngineIsJoined);
   set(reopens_, EngineCanReopen);
+  set(contents_->GetLastCommittedURL().SchemeIs(kAddonScheme), EngineIsAddon);
   set(Routes::Get().Has(contents_->GetVisibleURL()), EngineIsRouted);
   state |= Capturing(id_);
   if (content::NavigationEntry* entry = history.GetVisibleEntry()) {
@@ -727,6 +732,10 @@ std::string Tab::Read(EngineChange what) {
       return media_ ? media_->Read() : std::string();
     case EngineCertificate:
       return Certificate();
+    case EngineSize:
+      return size_.IsEmpty() ? std::string()
+                             : base::StringPrintf("%d,%d", size_.width(),
+                                                  size_.height());
     case EngineProcess:
       return base::NumberToString(contents_->GetPrimaryMainFrame()
                                       ->GetProcess()
@@ -1088,6 +1097,7 @@ void Tab::Lock(bool on) {
   if (on) {
     Tools::Close(contents_.get());
     Mate::Join(contents_.get(), false);
+    Addons::Hide(contents_.get());
   }
 }
 
@@ -1136,7 +1146,7 @@ void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
   }
   ahead_.Arrived();
   LeaveQuestions(id_);
-  locked_ = false;
+  locked_ = Addons::Relocks(handle);
   problem_ = handle->IsErrorPage() ? handle->GetNetErrorCode() : 0;
   reopens_ = !handle->IsErrorPage() && !handle->IsPost() &&
              handle->GetRedirectChain().size() < 2 &&
@@ -1155,7 +1165,8 @@ void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
     for (std::string_view one :
          base::SplitStringPiece(wanted, ",", base::TRIM_WHITESPACE,
                                 base::SPLIT_WANT_NONEMPTY)) {
-      if (one == "capture" || one == "tools" || one == "agents") {
+      if (one == "capture" || one == "tools" || one == "agents" ||
+          one == "addons") {
         shield_ += (shield_.empty() ? "" : ",") + std::string(one);
       }
     }
@@ -1329,6 +1340,10 @@ void Tab::RendererResponsive(content::WebContents* source,
   }
 }
 
+bool Tab::ShouldAllowRendererInitiatedCrossProcessNavigation(bool outermost) {
+  return !outermost || Addons::MayLeave(contents_.get());
+}
+
 bool Tab::ShowRepostFormWarningDialog(content::WebContents* source) {
   Ask(id_, EngineAskRepost, SiteOf(contents_->GetPrimaryMainFrame()), "",
       base::BindOnce(
@@ -1371,6 +1386,12 @@ content::PictureInPictureResult Tab::EnterPictureInPicture(
     content::WebContents* contents) {
   return Hidden() ? content::PictureInPictureResult::kNotSupported
                   : content::PictureInPictureResult::kSuccess;
+}
+
+void Tab::ResizeDueToAutoResize(content::WebContents* source,
+                                const gfx::Size& size) {
+  size_ = size;
+  Changed(EngineSize);
 }
 
 void Tab::NavigationStateChanged(content::WebContents* source,
@@ -1434,6 +1455,7 @@ bool Tab::HandleContextMenu(content::RenderFrameHost& frame,
     words.push_back(base::UTF16ToUTF8(word));
   }
   const std::string suggestions = Joined(words);
+  const std::string addons = MenuFor(&frame, params);
   menu_frame_ = frame.GetWeakDocumentPtr();
   menu_at_ = gfx::Point(params.x, params.y);
   menu_image_ = params.src_url;
@@ -1448,7 +1470,8 @@ bool Tab::HandleContextMenu(content::RenderFrameHost& frame,
                      Text(address),
                      KindOf(params.media_type),
                      CanOf(params),
-                     params.is_editable};
+                     params.is_editable,
+                     Text(addons)};
   Host().menu(id_, &menu);
   return true;
 }

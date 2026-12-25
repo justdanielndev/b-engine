@@ -27,6 +27,7 @@
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/isolated_world_ids.h"
+#include "engine/addons.h"
 #include "engine/host.h"
 #include "engine/tab.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
@@ -193,6 +194,16 @@ std::u16string Code(std::string_view body,
   return base::UTF8ToUTF16(base::StrCat({"(()=>{const ", name, "=",
                                          Quoted(value), more, ";", kStart, body,
                                          "})()"}));
+}
+
+bool Open(content::RenderFrameHost* frame) {
+  for (; frame; frame = frame->GetParentOrOuterDocument()) {
+    if (frame->GetLastCommittedOrigin().scheme() == kAddonScheme ||
+        frame->GetLastCommittedURL().SchemeIs(kAddonScheme)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 std::string Plain(std::u16string_view text) {
@@ -378,6 +389,9 @@ content::RenderFrameHost* Mate::Frame(const std::string& on) {
   char letter = 'a';
   web_contents()->GetPrimaryMainFrame()->ForEachRenderFrameHost(
       [&](content::RenderFrameHost* frame) {
+        if (!Open(frame)) {
+          return;
+        }
         if (!on.empty() && letter == on[0]) {
           found = frame;
         }
@@ -399,7 +413,7 @@ void Mate::See(Seen seen) {
           place.parent = parent->second;
           place.order = places[parent->second].kids++;
         }
-        if (frames.size() < kMostFrames) {
+        if (frames.size() < kMostFrames && Open(frame)) {
           known[frame] = frames.size();
           frames.push_back(frame);
           places.push_back(place);

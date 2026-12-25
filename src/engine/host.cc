@@ -77,7 +77,8 @@ bool SetHost(const EngineHost* host) {
       !host->unnotice || !host->download || !host->printed ||
       !host->passkey || !host->sign ||
       !host->unlock || !host->visited ||
-      !host->said || !host->updated || !host->floated || !host->swiped) {
+      !host->said || !host->updated || !host->floated || !host->swiped ||
+      !host->want || !host->addon) {
     return false;
   }
   State& state = GetState();

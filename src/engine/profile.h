@@ -23,6 +23,8 @@
 #include "engine/trust.h"
 #include "engine/visited.h"
 
+class PrefService;
+
 namespace engine {
 
 class Permissions : public content::PermissionControllerDelegate {
@@ -189,6 +191,7 @@ class Profile : public content::BrowserContext {
  private:
   const bool secret_;
   const base::FilePath path_;
+  std::unique_ptr<PrefService> prefs_;
   SimpleFactoryKey key_;
   Downloads downloads_;
   Permissions permissions_;

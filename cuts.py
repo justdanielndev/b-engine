@@ -32,6 +32,342 @@ inline constexpr uint8_t kPervasivePatternsZstd[] = {%s};
 '''
 
 CUTS = {
+    'extensions/BUILD.gn': [
+        ('    "//build:chromeos_buildflags",\n    "//chrome/common:buildflags",\n',
+         '    "//build:chromeos_buildflags",\n'),
+    ],
+    'extensions/browser/guest_view/web_view/web_view_guest.cc': [
+        ('#include "components/page_load_metrics/browser/metrics_web_contents_observer.h"\n', ''),
+        ('#include "components/permissions/permission_util.h"\n', ''),
+        ('''  if (IsOwnedByControlledFrameEmbedder()) {
+    page_load_metrics::MetricsWebContentsObserver::RecordFeatureUsage(
+        owner_rfh, blink::mojom::WebFeature::kHTMLControlledFrameElement);
+  }
+''', ''),
+        ('''  CHECK(permissions::PermissionUtil::IsPermission(type));
+  const blink::PermissionType permission_type =
+      permissions::PermissionUtil::ContentSettingsTypeToPermissionType(type);
+''', '''  const blink::PermissionType permission_type =
+      blink::PermissionType::NUM;
+'''),
+        ('''  blink::PermissionType permission_type;
+  if (!permissions::PermissionUtil::GetPermissionType(type, &permission_type)) {
+    return std::nullopt;
+  }
+''', '''  blink::PermissionType permission_type = blink::PermissionType::NUM;
+'''),
+    ],
+    'extensions/browser/guest_view/web_view/web_view_permission_helper.cc': [
+        ('#include "components/permissions/permission_util.h"\n', ''),
+        ('''    blink::PermissionType permission_type;
+    if (!permissions::PermissionUtil::GetPermissionType(type,
+                                                        &permission_type)) {
+      return''', '''    blink::PermissionType permission_type = blink::PermissionType::NUM;
+    if (permission_type == blink::PermissionType::NUM) {
+      return'''),
+    ],
+    'extensions/browser/extensions_browser_client.cc': [
+        ('#include "components/update_client/configurator.h"\n#include "components/update_client/update_client.h"\n', ''),
+        ('''scoped_refptr<update_client::UpdateClient>
+ExtensionsBrowserClient::CreateUpdateClient(
+    scoped_refptr<update_client::Configurator> configurator) {
+  return scoped_refptr<update_client::UpdateClient>(nullptr);
+}
+''',''),
+        ('''scoped_refptr<update_client::Configurator>
+ExtensionsBrowserClient::CreateUpdateClientConfigurator(
+    content::BrowserContext* context) {
+  return scoped_refptr<update_client::Configurator>(nullptr);
+}
+''',''),
+    ],
+    'extensions/browser/extensions_browser_client.h': [
+        ('''  virtual scoped_refptr<update_client::UpdateClient> CreateUpdateClient(
+      scoped_refptr<update_client::Configurator> configurator);
+''',''),
+        ('''  virtual scoped_refptr<update_client::Configurator>
+  CreateUpdateClientConfigurator(content::BrowserContext* context);
+''',''),
+    ],
+    'extensions/browser/network_permissions_updater.cc': [
+        ('''  SetCorsOriginAccessListForExtensionHelper(
+      target_contexts, extension, CreateCorsOriginAccessAllowList(extension),
+      CreateCorsOriginAccessBlockList(extension),
+      std::move(completion_callback));
+''', '''  std::vector<network::mojom::CorsOriginPatternPtr> closed =
+      CreateCorsOriginAccessBlockList(extension);
+  ExtensionsAPIClient::Get()->AddClosedSites(&closed);
+  SetCorsOriginAccessListForExtensionHelper(
+      target_contexts, extension, CreateCorsOriginAccessAllowList(extension),
+      std::move(closed), std::move(completion_callback));
+'''),
+        ('#include "extensions/browser/extension_registry.h"\n',
+         '#include "extensions/browser/api/extensions_api_client.h"\n'
+         '#include "extensions/browser/extension_registry.h"\n'),
+    ],
+    'extensions/common/api/_permission_features.json': [
+        ('''    "location": "policy",
+    "min_manifest_version": 3
+  }],
+  "webRequestAuthProvider": {''', '''    "min_manifest_version": 3
+  }],
+  "webRequestAuthProvider": {'''),
+    ],
+    'extensions/common/api/_api_features.json': [
+        ('  "webstorePrivate": [{\n    "channel": "stable",\n',
+         '  "webstorePrivate": [{\n    "channel": "trunk",\n'),
+        ('''      "chrome://settings/*"
+    ]
+  }, {
+    "channel": "stable",
+    "contexts": ["web_page"],
+''', '''      "chrome://settings/*"
+    ]
+  }, {
+    "channel": "trunk",
+    "contexts": ["web_page"],
+'''),
+    ],
+    'extensions/browser/api/web_request/extension_web_request_event_router.h': [
+        ('''  void ResolvePendingTarget(BlockedRequest& blocked_request,
+                            const DispatchTargetKey& target_key,
+                            const std::string& event_name,
+                            uint64_t request_id);
+''', '''  void ResolvePendingTarget(BlockedRequest& blocked_request,
+                            const DispatchTargetKey& target_key,
+                            const std::string& event_name,
+                            uint64_t request_id);
+  void GiveUp(const std::string& event_name,
+              uint64_t request_id,
+              base::Time since);
+  bool IsStuck(const ExtensionId& extension_id);
+'''),
+        ('  BlockedRequestMap blocked_requests_;\n',
+         '  BlockedRequestMap blocked_requests_;\n'
+         '  std::map<ExtensionId, base::TimeTicks> stuck_;\n'),
+    ],
+    'extensions/browser/api/web_request/extension_web_request_event_router.cc': [
+        ('#include "base/strings/string_util.h"\n#include "base/trace_event',
+         '#include "base/strings/string_util.h"\n'
+         '#include "base/task/sequenced_task_runner.h"\n#include "base/trace_event'),
+        ('''    blocked_request.blocking_time = base::Time::Now();
+    return true;
+''', '''    blocked_request.blocking_time = base::Time::Now();
+    const std::string event_name =
+        EventRouter::GetBaseEventName(listeners[0]->id.sub_event_name);
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE,
+        base::BindOnce(&WebRequestEventRouter::GiveUp,
+                       weak_ptr_factory_.GetWeakPtr(), event_name, request->id,
+                       blocked_request.blocking_time),
+        event_name == keys::kOnAuthRequiredEvent
+            ? base::Seconds(30)
+            : base::Seconds(3));
+    return true;
+'''),
+        ('        await_response = true;\n', '        await_response = !IsStuck(key.extension_id);\n'),
+        ('''void WebRequestEventRouter::OnEventHandlingDone(
+    content::BrowserContext* browser_context,
+    const ExtensionId& extension_id,
+    const std::string& event_name,
+    uint64_t request_id,
+    content::ChildProcessId render_process_id,
+    int web_view_instance_id,
+    int worker_thread_id,
+    int64_t service_worker_version_id) {
+''', '''void WebRequestEventRouter::OnEventHandlingDone(
+    content::BrowserContext* browser_context,
+    const ExtensionId& extension_id,
+    const std::string& event_name,
+    uint64_t request_id,
+    content::ChildProcessId render_process_id,
+    int web_view_instance_id,
+    int worker_thread_id,
+    int64_t service_worker_version_id) {
+  stuck_.erase(extension_id);
+'''),
+        ('''  const BrowserContextID worker_context_id =
+      GetBrowserContextID(&browser_context);
+  ResolvePending''', '''  stuck_.erase(worker_id.extension_id);
+  const BrowserContextID worker_context_id =
+      GetBrowserContextID(&browser_context);
+  ResolvePending'''),
+        ('''  CHECK(should_collapse_initiator);
+
+  if (ShouldHideEvent(browser_context, *request)) {
+''', '''  CHECK(should_collapse_initiator);
+
+  if (original_response_headers &&
+      (request->web_request_type == WebRequestResourceType::MAIN_FRAME ||
+       request->web_request_type == WebRequestResourceType::SUB_FRAME)) {
+    ExtensionsAPIClient::Get()->SawMainResponse(browser_context, request->url,
+                                                *original_response_headers);
+  }
+  if (ShouldHideEvent(browser_context, *request)) {
+'''),
+        ('''    const content::ChildProcessTerminationInfo& info) {
+  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+''', '''    const content::ChildProcessTerminationInfo& info) {
+  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  stuck_.clear();
+'''),
+        ('void WebRequestEventRouter::ResolvePendingTarget(\n', '''bool WebRequestEventRouter::IsStuck(const ExtensionId& extension_id) {
+  auto found = stuck_.find(extension_id);
+  if (found == stuck_.end()) {
+    return false;
+  }
+  if (base::TimeTicks::Now() - found->second < base::Seconds(30)) {
+    return true;
+  }
+  stuck_.erase(found);
+  return false;
+}
+
+void WebRequestEventRouter::GiveUp(const std::string& event_name,
+                                   uint64_t request_id,
+                                   base::Time since) {
+  BlockedRequest* blocked_request =
+      GetBlockedRequestForEvent(request_id, event_name);
+  if (!blocked_request || blocked_request->blocking_time != since) {
+    return;
+  }
+  std::vector<DispatchTargetKey> keys;
+  for (const auto& [key, spec] : blocked_request->pending_targets) {
+    keys.push_back(key);
+  }
+  for (const DispatchTargetKey& key : keys) {
+    stuck_.insert_or_assign(key.extension_id, base::TimeTicks::Now());
+    blocked_request = GetBlockedRequestForEvent(request_id, event_name);
+    if (!blocked_request) {
+      return;
+    }
+    ResolvePendingTarget(*blocked_request, key, event_name, request_id);
+  }
+}
+
+void WebRequestEventRouter::ResolvePendingTarget(
+'''),
+    ],
+    'extensions/browser/api/extensions_api_client.h': [
+        ('#include "extensions/common/extension_id.h"\n',
+         '#include "extensions/common/extension_id.h"\n'
+         '#include "services/network/public/mojom/cors_origin_pattern.mojom-forward.h"\n'),
+        ('class GURL;\nclass KeyedServiceBaseFactory;\n', 'class GURL;\nclass KeyedServiceBaseFactory;\n\nnamespace net {\nclass HttpResponseHeaders;\n}\n'),
+        ('''  virtual bool ShouldHideBrowserNetworkRequest(
+      content::BrowserContext* context,
+      const WebRequestInfo& request) const;
+''', '''  virtual bool ShouldHideBrowserNetworkRequest(
+      content::BrowserContext* context,
+      const WebRequestInfo& request) const;
+  virtual void SawMainResponse(content::BrowserContext* context,
+                               const GURL& url,
+                               const net::HttpResponseHeaders& headers) {}
+  virtual void AddClosedSites(
+      std::vector<network::mojom::CorsOriginPatternPtr>* list) {}
+'''),
+    ],
+    'extensions/browser/api/permissions/permissions_api.cc': [
+        ('''  if (!native_window && g_dialog_action == DialogAction::kDefault) {
+    return RespondNow(Error("Could not find an active window."));
+  }
+
+''', ''),
+    ],
+    'extensions/browser/api/cookies/cookies_api.cc': [
+        ('''  if (extension->permissions_data()->GetPageAccess(
+          url, extension_misc::kUnknownTabId, /*error=*/nullptr) !=
+      PermissionsData::PageAccess::kAllowed) {
+''', '''  if (extension->permissions_data()->GetPageAccess(
+          url, extension_misc::kUnknownTabId, /*error=*/nullptr) !=
+          PermissionsData::PageAccess::kAllowed ||
+      ExtensionsAPIClient::Get()->ShouldHideResponseHeader(url,
+                                                           "Set-Cookie")) {
+'''),
+        ('''      !change.cookie.PartitionKey()->IsSerializeable()) {
+    return;
+  }
+''', '''      !change.cookie.PartitionKey()->IsSerializeable()) {
+    return;
+  }
+  if (ExtensionsAPIClient::Get()->ShouldHideResponseHeader(
+          cookies_helpers::GetURLFromCanonicalCookie(change.cookie),
+          "Set-Cookie")) {
+    return;
+  }
+'''),
+    ],
+    'extensions/browser/api/cookies/cookies_helpers.cc': [
+        ('#include "extensions/browser/extensions_browser_client.h"\n',
+         '#include "extensions/browser/api/extensions_api_client.h"\n'
+         '#include "extensions/browser/extensions_browser_client.h"\n'),
+        ('''          cookie_domain_url, extension_misc::kUnknownTabId, nullptr) !=
+      PermissionsData::PageAccess::kAllowed) {
+''', '''          cookie_domain_url, extension_misc::kUnknownTabId, nullptr) !=
+          PermissionsData::PageAccess::kAllowed ||
+      ExtensionsAPIClient::Get()->ShouldHideResponseHeader(cookie_domain_url,
+                                                           "Set-Cookie")) {
+'''),
+    ],
+    'extensions/browser/extension_host.cc': [
+        ('#include "components/javascript_dialogs/app_modal_dialog_manager.h"\n', ''),
+        ('  return javascript_dialogs::AppModalDialogManager::GetInstance();\n',
+         '  return nullptr;\n'),
+    ],
+    'extensions/browser/BUILD.gn': [
+        ('    "//components/javascript_dialogs",\n', ''),
+        ('    "//components/permissions",\n', ''),
+        ('    deps += [ "//components/resources:components_resources_grit" ]\n', ''),
+        ('      "//components/page_load_metrics/browser",\n', ''),
+        ('    "//components/update_client",\n    "//components/url_pattern_index",\n',
+         '    "//components/url_pattern_index",\n'),
+        ('if (enable_desktop_android_extensions) {\n  import("//build/config/android/rules.gni")',
+         'if (is_android) {\n  import("//build/config/android/rules.gni")'),
+        ('if (enable_desktop_android_extensions) {\n  java_cpp_enum',
+         'if (is_android) {\n  java_cpp_enum'),
+        ('source_set("browser_sources") {\n  visibility = [ "./*" ]\n',
+         'source_set("browser_sources") {\n  visibility = [\n    "./*",\n    "//engine/*",\n  ]\n'),
+    ],
+    'extensions/renderer/BUILD.gn': [
+        ('    "//chrome:resources",\n', ''),
+    ],
+    'extensions/renderer/extensions_renderer_client.h': [
+        ('  virtual bool IsIncognitoProcess() const = 0;\n',
+         '  virtual bool IsIncognitoProcess() const = 0;\n\n'
+         '  virtual bool MayRunIn(content::RenderFrame* frame) const { return true; }\n'
+         '  virtual void WillRunIn(content::RenderFrame* frame) {}\n'),
+    ],
+    'extensions/renderer/extension_frame_helper.cc': [
+        ('#include "extensions/renderer/dispatcher.h"\n',
+         '#include "extensions/renderer/dispatcher.h"\n'
+         '#include "extensions/renderer/extensions_renderer_client.h"\n'),
+        ('''    delayed_main_world_script_initialization_ = false;
+  }
+  extension_dispatcher_->DidCreateScriptContext(render_frame()->GetWebFrame(),
+''','''    delayed_main_world_script_initialization_ = false;
+  } else if (world_id <
+             ExtensionsRendererClient::Get()->GetLowestIsolatedWorldId()) {
+    return;
+  }
+  extension_dispatcher_->DidCreateScriptContext(render_frame()->GetWebFrame(),
+'''),
+    ],
+    'extensions/renderer/script_injection_manager.cc': [
+        ('  switch (injection->TryToInject(\n',
+         '  ExtensionsRendererClient::Get()->WillRunIn(injection->render_frame());\n'
+         '  switch (injection->TryToInject(\n'),
+        ('#include "extensions/renderer/extension_injection_host.h"\n',
+         '#include "extensions/renderer/extension_injection_host.h"\n'
+         '#include "extensions/renderer/extensions_renderer_client.h"\n'),
+        ('    mojom::RunLocation run_location) {\n  auto iter = frame_statuses_.find(frame);\n',
+         '    mojom::RunLocation run_location) {\n'
+         '  if (!ExtensionsRendererClient::Get()->MayRunIn(frame)) {\n    return;\n  }\n'
+         '  auto iter = frame_statuses_.find(frame);\n'),
+        ('    content::RenderFrame* render_frame) {\n  std::unique_ptr<const InjectionHost> injection_host;\n',
+         '    content::RenderFrame* render_frame) {\n'
+         '  if (!ExtensionsRendererClient::Get()->MayRunIn(render_frame)) {\n'
+         '    std::move(callback).Run(std::string(), GURL(), std::nullopt);\n    return;\n  }\n'
+         '  std::unique_ptr<const InjectionHost> injection_host;\n'),
+    ],
     '.gn': [
         ('buildconfig = "//build/config/BUILDCONFIG.gn"\n',
          'buildconfig = "//build/config/BUILDCONFIG.gn"\n'

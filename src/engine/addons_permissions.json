@@ -1,0 +1,45 @@
+{
+  "clipboardRead": {
+    "channel": "stable",
+    "extension_types": [
+      "extension"
+    ]
+  },
+  "clipboardWrite": {
+    "channel": "stable",
+    "extension_types": [
+      "extension"
+    ]
+  },
+  "contextMenus": {
+    "channel": "stable",
+    "extension_types": [
+      "extension"
+    ]
+  },
+  "privacy": {
+    "channel": "stable",
+    "extension_types": [
+      "extension"
+    ]
+  },
+  "scripting": {
+    "channel": "stable",
+    "extension_types": [
+      "extension"
+    ],
+    "min_manifest_version": 3
+  },
+  "tabs": {
+    "channel": "stable",
+    "extension_types": [
+      "extension"
+    ]
+  },
+  "webNavigation": {
+    "channel": "stable",
+    "extension_types": [
+      "extension"
+    ]
+  }
+}
