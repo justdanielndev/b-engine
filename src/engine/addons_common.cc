@@ -81,6 +81,7 @@ class Ours : public extensions::ExtensionsAPIProvider {
         {extensions::mojom::APIPermissionID::kScripting, "scripting"},
         {extensions::mojom::APIPermissionID::kTab, "tabs"},
         {extensions::mojom::APIPermissionID::kContextMenus, "contextMenus"},
+        {extensions::mojom::APIPermissionID::kNotifications, "notifications"},
         {extensions::mojom::APIPermissionID::kPrivacy, "privacy"},
         {extensions::mojom::APIPermissionID::kWebNavigation, "webNavigation"},
     };

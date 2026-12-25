@@ -1,0 +1,145 @@
+[
+  {
+    "namespace": "notifications",
+    "description": "",
+    "types": [
+      {
+        "id": "TemplateType",
+        "type": "string",
+        "enum": ["basic", "image", "list", "progress"]
+      },
+      {
+        "id": "Options",
+        "type": "object",
+        "properties": {
+          "type": {"$ref": "TemplateType", "optional": true},
+          "iconUrl": {"type": "string", "optional": true},
+          "appIconMaskUrl": {"type": "string", "optional": true},
+          "title": {"type": "string", "optional": true},
+          "message": {"type": "string", "optional": true},
+          "contextMessage": {"type": "string", "optional": true},
+          "priority": {"type": "integer", "optional": true},
+          "eventTime": {"type": "number", "optional": true},
+          "buttons": {
+            "type": "array",
+            "optional": true,
+            "items": {
+              "type": "object",
+              "properties": {
+                "title": {"type": "string"},
+                "iconUrl": {"type": "string", "optional": true}
+              }
+            }
+          },
+          "imageUrl": {"type": "string", "optional": true},
+          "items": {
+            "type": "array",
+            "optional": true,
+            "items": {
+              "type": "object",
+              "properties": {
+                "title": {"type": "string"},
+                "message": {"type": "string"}
+              }
+            }
+          },
+          "progress": {"type": "integer", "optional": true},
+          "isClickable": {"type": "boolean", "optional": true},
+          "requireInteraction": {"type": "boolean", "optional": true},
+          "silent": {"type": "boolean", "optional": true}
+        }
+      }
+    ],
+    "functions": [
+      {
+        "name": "create",
+        "type": "function",
+        "parameters": [
+          {"name": "notificationId", "type": "string", "optional": true},
+          {"name": "options", "$ref": "Options"}
+        ],
+        "returns_async": {
+          "name": "callback",
+          "optional": true,
+          "parameters": [{"name": "notificationId", "type": "string"}]
+        }
+      },
+      {
+        "name": "update",
+        "type": "function",
+        "parameters": [
+          {"name": "notificationId", "type": "string"},
+          {"name": "options", "$ref": "Options"}
+        ],
+        "returns_async": {
+          "name": "callback",
+          "optional": true,
+          "parameters": [{"name": "wasUpdated", "type": "boolean"}]
+        }
+      },
+      {
+        "name": "clear",
+        "type": "function",
+        "parameters": [{"name": "notificationId", "type": "string"}],
+        "returns_async": {
+          "name": "callback",
+          "optional": true,
+          "parameters": [{"name": "wasCleared", "type": "boolean"}]
+        }
+      },
+      {
+        "name": "getAll",
+        "type": "function",
+        "parameters": [],
+        "returns_async": {
+          "name": "callback",
+          "parameters": [
+            {
+              "name": "notifications",
+              "type": "object",
+              "additionalProperties": {"type": "any"}
+            }
+          ]
+        }
+      },
+      {
+        "name": "getPermissionLevel",
+        "type": "function",
+        "parameters": [],
+        "returns_async": {
+          "name": "callback",
+          "parameters": [{"name": "level", "type": "string"}]
+        }
+      }
+    ],
+    "events": [
+      {
+        "name": "onClosed",
+        "type": "function",
+        "parameters": [
+          {"name": "notificationId", "type": "string"},
+          {"name": "byUser", "type": "boolean"}
+        ]
+      },
+      {
+        "name": "onClicked",
+        "type": "function",
+        "parameters": [{"name": "notificationId", "type": "string"}]
+      },
+      {
+        "name": "onButtonClicked",
+        "type": "function",
+        "parameters": [
+          {"name": "notificationId", "type": "string"},
+          {"name": "buttonIndex", "type": "integer"}
+        ]
+      },
+      {
+        "name": "onPermissionLevelChanged",
+        "type": "function",
+        "parameters": [{"name": "level", "type": "string"}]
+      },
+      {"name": "onShowSettings", "type": "function", "parameters": []}
+    ]
+  }
+]

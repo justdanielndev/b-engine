@@ -541,6 +541,12 @@ ENGINE_EXPORT size_t EngineReadAddonMenu(EngineText id,
 ENGINE_EXPORT bool EngineAddonMenuDo(EngineTab tab,
                                      EngineText id,
                                      EngineText item);
+ENGINE_EXPORT bool EngineAddonKey(EngineText id,
+                                  EngineText name,
+                                  EngineText shown);
+ENGINE_EXPORT bool EngineAddonKeyDo(EngineTab tab,
+                                    EngineText id,
+                                    EngineText name);
 ENGINE_EXPORT void EngineArrange(const EngineWindow* _Nonnull window);
 ENGINE_EXPORT void EngineDropWindow(int32_t id);
 ENGINE_EXPORT bool EngineOwn(EngineText site, bool on);

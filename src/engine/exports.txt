@@ -2,6 +2,8 @@ _EngineAct
 _EngineAddAddon
 _EngineAddScript
 _EngineAddonIcon
+_EngineAddonKey
+_EngineAddonKeyDo
 _EngineAddonMenuDo
 _EngineAddons
 _EngineAllowCookies
