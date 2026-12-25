@@ -72,6 +72,7 @@ class MacPaneView : public PaneView {
       : view_([[EnginePaneView alloc] initWithFrame:page.bounds]) {
     pane.frame = view_.bounds;
     pane.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [pane unregisterDraggedTypes];
     [view_ addSubview:pane];
     [page addSubview:view_ positioned:NSWindowAbove relativeTo:nil];
   }

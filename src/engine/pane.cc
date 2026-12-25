@@ -6,7 +6,9 @@
 #include <utility>
 
 #include "base/containers/flat_map.h"
+#include "base/files/file_path.h"
 #include "base/functional/bind.h"
+#include "base/functional/function_ref.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/memory/raw_ptr.h"
@@ -21,6 +23,8 @@
 #include "content/public/browser/host_zoom_map.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/navigation_throttle.h"
+#include "content/public/browser/navigation_throttle_registry.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/render_widget_host_view.h"
@@ -36,6 +40,7 @@
 #include "engine/addons.h"
 #include "engine/addons_inside.h"
 #include "engine/fields.mojom.h"
+#include "engine/host.h"
 #include "mojo/public/cpp/bindings/associated_receiver.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
 #include "mojo/public/cpp/bindings/remote.h"
@@ -49,10 +54,12 @@
 #include "services/network/public/mojom/url_loader.mojom.h"
 #include "services/network/public/mojom/url_response_head.mojom.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
+#include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/blink/public/common/tokens/tokens.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/gfx/geometry/rect.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 
 namespace engine {
 namespace {
@@ -61,6 +68,8 @@ constexpr base::TimeDelta kIdle = base::Minutes(1);
 constexpr size_t kMostSheet = 2 << 20;
 constexpr size_t kMostValue = 10000;
 constexpr double kMostShare = 0.6;
+constexpr size_t kMostBoxes = 60;
+constexpr int kEdge = 24;
 constexpr char kEmpty[] =
     "<!doctype html><meta http-equiv=\"Content-Security-Policy\" "
     "content=\"default-src 'none'; frame-src http: https:\"><title></title>"
@@ -80,13 +89,15 @@ bool Saves() {
   return false;
 }
 
-mojo::AssociatedRemote<mojom::Copies> CopiesOf(
-    content::RenderFrameHost* frame) {
-  mojo::AssociatedRemote<mojom::Copies> copies;
+void Tell(content::RenderFrameHost* frame,
+          base::FunctionRef<void(mojom::Copies*)> what) {
   if (frame && frame->IsRenderFrameLive()) {
+    mojo::AssociatedRemote<mojom::Copies> copies;
     frame->GetRemoteAssociatedInterfaces()->GetInterface(&copies);
+    if (copies) {
+      what(copies.get());
+    }
   }
-  return copies;
 }
 
 class Pane;
@@ -118,10 +129,18 @@ class Pane : public content::WebContentsUserData<Pane>,
              public content::WebContentsObserver,
              public content::WebContentsDelegate {
  public:
-  ~Pane() override { Drop(); }
+  ~Pane() override = default;
+
+  void Leave() {
+    started_ = touched_ = false;
+    held_.clear();
+    parts_.clear();
+    Drop();
+    ears_.clear();
+  }
 
   void Start() {
-    if (!started_) {
+    if (!started_ && !IsCovering(web_contents()->GetPrimaryMainFrame())) {
       started_ = true;
       page_ = web_contents()->GetPrimaryMainFrame()->GetWeakDocumentPtr();
       web_contents()->GetPrimaryMainFrame()->ForEachRenderFrameHost(
@@ -131,21 +150,23 @@ class Pane : public content::WebContentsUserData<Pane>,
 
   content::WebContents* front() { return pane_.get(); }
 
-  std::string SheetFor(content::RenderFrameHost* copy) {
-    content::RenderFrameHost* real = RealOf(copy);
-    return real ? Sheet(real) : std::string();
-  }
-
   void Drawn(content::RenderFrameHost* real, const std::string& text) {
-    if (text.size() > kMostSheet) {
-      return;
+    std::optional<base::Value> value;
+    if (text.size() <= kMostSheet && real->IsActive() && !IsCovering(real)) {
+      value = base::JSONReader::Read(text, base::JSON_PARSE_RFC);
     }
-    std::optional<base::Value> value =
-        base::JSONReader::Read(text, base::JSON_PARSE_RFC);
     if (!value || !value->is_dict()) {
+      parts_.erase(real->GetFrameTreeNodeId());
+      real->GetParentOrOuterDocument()
+          ? Refresh(real->GetParentOrOuterDocument())
+          : DropSoon();
       return;
     }
     Part& part = parts_[real->GetFrameTreeNodeId()];
+    if (part.page.AsRenderFrameHostIfValid() != real) {
+      part.page = real->GetWeakDocumentPtr();
+      part.document = ++documents_;
+    }
     part.sheet = std::move(*value).TakeDict();
     part.fields = part.sheet.FindInt("fields").value_or(0) > 0;
     part.inner.clear();
@@ -173,14 +194,14 @@ class Pane : public content::WebContentsUserData<Pane>,
 
   void Sent(content::RenderFrameHost* real, const std::string& what) {
     if (what.size() <= kMostSheet) {
-      if (content::RenderFrameHost* copy = CopyOf(real)) {
-        CopiesOf(copy)->Echo(what);
-      }
+      Tell(CopyOf(real), [&what](mojom::Copies* copies) {
+        copies->Echo(what);
+      });
     }
   }
 
   void Filled(content::RenderFrameHost* copy, const std::string& what) {
-    content::RenderFrameHost* real = RealOf(copy);
+    content::RenderFrameHost* real = Bound(copy);
     std::optional<base::Value> value =
         base::JSONReader::Read(what, base::JSON_PARSE_RFC);
     const base::ListValue* pair = value ? value->GetIfList() : nullptr;
@@ -208,29 +229,19 @@ class Pane : public content::WebContentsUserData<Pane>,
     for (gfx::Rect box : boxes) {
       box.set_origin(view->TransformPointToRootCoordSpace(box.origin()));
       box.Intersect(whole);
-      if (!box.IsEmpty()) {
+      if (!box.IsEmpty() && own.size() < kMostBoxes) {
         own.push_back(box);
       }
     }
-    std::vector<gfx::Rect> all;
-    double area = 0;
-    for (const auto& [frame, list] : painted_) {
-      for (const gfx::Rect& box : list) {
-        area += static_cast<double>(box.width()) * box.height();
-        if (area <= kMostShare * whole.width() * whole.height()) {
-          all.push_back(box);
-        }
-      }
-    }
-    if (view_) {
-      view_->Open(all);
-    }
+    Open();
   }
 
  private:
   friend class content::WebContentsUserData<Pane>;
 
   struct Part {
+    content::WeakDocumentPtr page;
+    int document = 0;
     base::DictValue sheet;
     bool fields = false;
     std::map<int, content::FrameTreeNodeId> inner;
@@ -251,17 +262,20 @@ class Pane : public content::WebContentsUserData<Pane>,
     void ReadyToCommitNavigation(content::NavigationHandle* handle) override {
       if (!handle->IsSameDocument() && !handle->IsErrorPage() &&
           handle->GetURL().SchemeIsHTTPOrHTTPS()) {
-        pane_->Begin(handle->GetRenderFrameHost());
+        pane_->Begin(handle->GetRenderFrameHost(), handle->GetURL());
       }
     }
 
     void RenderFrameDeleted(content::RenderFrameHost* frame) override {
       pane_->ears_.erase(frame->GetGlobalId());
-      pane_->painted_.erase(frame->GetFrameTreeNodeId());
+      pane_->bound_.erase(frame->GetGlobalId());
+      if (pane_->painted_.erase(frame->GetFrameTreeNodeId())) {
+        pane_->Open();
+      }
     }
 
     void DidGetUserInteraction(const blink::WebInputEvent& event) override {
-      pane_->Touch();
+      pane_->Touch(event);
     }
 
     void PrimaryMainFrameRenderProcessGone(
@@ -277,22 +291,32 @@ class Pane : public content::WebContentsUserData<Pane>,
         content::WebContentsObserver(contents) {}
 
   void Watch(content::RenderFrameHost* frame) {
-    mojo::AssociatedRemote<mojom::Copies> copies = CopiesOf(frame);
-    if (copies) {
+    if (IsCovering(frame)) {
+      return;
+    }
+    Tell(frame, [this, frame](mojom::Copies* copies) {
       auto ear = std::make_unique<Ear>(this, frame, false);
       copies->Watch(ear->Bind(), Saves());
       ears_[frame->GetGlobalId()] = std::move(ear);
-    }
+    });
   }
 
-  void Begin(content::RenderFrameHost* copy) {
-    mojo::AssociatedRemote<mojom::Copies> copies = CopiesOf(copy);
-    const std::string sheet = SheetFor(copy);
-    if (copies && !sheet.empty()) {
+  void Begin(content::RenderFrameHost* copy, const GURL& url) {
+    content::RenderFrameHost* real = Meant(copy);
+    bound_.erase(copy->GetGlobalId());
+    if (!real || !real->GetLastCommittedOrigin().IsSameOriginWith(url)) {
+      return;
+    }
+    const std::string sheet = Sheet(real);
+    if (sheet.empty()) {
+      return;
+    }
+    bound_[copy->GetGlobalId()] = real->GetWeakDocumentPtr();
+    Tell(copy, [this, copy, &sheet](mojom::Copies* copies) {
       auto ear = std::make_unique<Ear>(this, copy, true);
       copies->Begin(ear->Bind(), sheet);
       ears_[copy->GetGlobalId()] = std::move(ear);
-    }
+    });
   }
 
   static content::RenderFrameHost* Named(content::RenderFrameHost* from,
@@ -327,12 +351,24 @@ class Pane : public content::WebContentsUserData<Pane>,
     return found;
   }
 
-  content::RenderFrameHost* RealOf(content::RenderFrameHost* copy) {
+  content::RenderFrameHost* Bound(content::RenderFrameHost* copy) {
+    const auto found = bound_.find(copy->GetGlobalId());
+    content::RenderFrameHost* real =
+        found == bound_.end() ? nullptr
+                              : found->second.AsRenderFrameHostIfValid();
+    return real && real->IsActive() &&
+                   real->GetLastCommittedOrigin().IsSameOriginWith(
+                       copy->GetLastCommittedOrigin())
+               ? real
+               : nullptr;
+  }
+
+  content::RenderFrameHost* Meant(content::RenderFrameHost* copy) {
     content::RenderFrameHost* above = copy->GetParent();
     if (!above) {
       return page_.AsRenderFrameHostIfValid();
     }
-    content::RenderFrameHost* parent = RealOf(above);
+    content::RenderFrameHost* parent = Bound(above);
     const auto part =
         parent ? parts_.find(parent->GetFrameTreeNodeId()) : parts_.end();
     const std::string& name = copy->GetFrameName();
@@ -350,7 +386,7 @@ class Pane : public content::WebContentsUserData<Pane>,
     if (pane_) {
       pane_->GetPrimaryMainFrame()->ForEachRenderFrameHost(
           [this, real, &found](content::RenderFrameHost* copy) {
-            if (ears_.contains(copy->GetGlobalId()) && RealOf(copy) == real) {
+            if (Bound(copy) == real) {
               found = copy;
             }
           });
@@ -384,14 +420,18 @@ class Pane : public content::WebContentsUserData<Pane>,
     base::ListValue frames;
     if (const base::ListValue* all = part->second.sheet.FindList("frames")) {
       for (const base::Value& each : *all) {
-        const std::optional<int> number = each.GetDict().FindInt("n");
-        const auto inner = part->second.inner.find(number.value_or(0));
+        const base::DictValue* given = each.GetIfDict();
+        const auto inner = part->second.inner.find(
+            given ? given->FindInt("n").value_or(0) : 0);
         content::RenderFrameHost* frame =
             inner == part->second.inner.end() ? nullptr : Real(inner->second);
-        if (frame && HasFields(frame) &&
+        if (frame && HasFields(frame) && !IsCovering(frame) &&
+            frame->GetLastCommittedOrigin().IsSameOriginWith(
+                frame->GetLastCommittedURL()) &&
             frame->GetLastCommittedURL().SchemeIsHTTPOrHTTPS()) {
-          base::DictValue one = each.GetDict().Clone();
+          base::DictValue one = given->Clone();
           one.Set("src", frame->GetLastCommittedURL().spec());
+          one.Set("d", parts_[frame->GetFrameTreeNodeId()].document);
           one.Remove("f");
           frames.Append(std::move(one));
         }
@@ -405,8 +445,30 @@ class Pane : public content::WebContentsUserData<Pane>,
   void Refresh(content::RenderFrameHost* real) {
     if (content::RenderFrameHost* copy = CopyOf(real)) {
       Fit();
-      CopiesOf(copy)->Show(Sheet(real));
+      Tell(copy, [this, real](mojom::Copies* copies) {
+        copies->Show(Sheet(real));
+      });
     }
+  }
+
+  void Open() {
+    std::vector<gfx::Rect> all;
+    if (!pane_ || !view_) {
+      return;
+    }
+    const gfx::Size whole = pane_->GetSize();
+    double left = kMostShare * whole.width() * whole.height();
+    for (const auto& [frame, list] : painted_) {
+      for (const gfx::Rect& box : list) {
+        const double area = static_cast<double>(box.width() + 2 * kEdge) *
+                            (box.height() + 2 * kEdge);
+        if (area <= left && all.size() < kMostBoxes) {
+          left -= area;
+          all.push_back(box);
+        }
+      }
+    }
+    view_->Open(all);
   }
 
   void Make() {
@@ -416,7 +478,8 @@ class Pane : public content::WebContentsUserData<Pane>,
       return;
     }
     const GURL url = real->GetLastCommittedURL();
-    if (!url.SchemeIsHTTPOrHTTPS() || IsCovered(real)) {
+    if (!url.SchemeIsHTTPOrHTTPS() || IsCovered(real) || IsCovering(real) ||
+        !real->GetLastCommittedOrigin().IsSameOriginWith(url)) {
       return;
     }
     content::BrowserContext* context = web_contents()->GetBrowserContext();
@@ -449,21 +512,40 @@ class Pane : public content::WebContentsUserData<Pane>,
     }
   }
 
-  void Touch() {
-    touched_ = true;
-    Fill();
+  void Touch(const blink::WebInputEvent& event) {
+    if (event.GetType() == blink::WebInputEvent::Type::kMouseDown ||
+        event.GetType() == blink::WebInputEvent::Type::kTouchStart ||
+        event.GetType() == blink::WebInputEvent::Type::kGestureTap) {
+      touched_ = true;
+      Fill();
+    }
   }
 
   void Fill() {
+    if (held_.empty()) {
+      return;
+    }
     for (Held& one : std::exchange(held_, {})) {
       if (content::RenderFrameHost* real = one.page.AsRenderFrameHostIfValid();
           real && real->IsActive()) {
-        CopiesOf(real)->Fill(one.field, one.value);
+        Tell(real, [&one](mojom::Copies* copies) {
+          copies->Fill(one.field, one.value);
+        });
       }
+    }
+    GiveBack();
+  }
+
+  void GiveBack() {
+    content::RenderWidgetHostView* view =
+        pane_ ? pane_->GetRenderWidgetHostView() : nullptr;
+    if (view && view->HasFocus()) {
+      web_contents()->Focus();
     }
   }
 
   void Drop() {
+    GiveBack();
     std::erase_if(ears_, [this](const auto& one) {
       content::RenderFrameHost* frame =
           content::RenderFrameHost::FromID(one.first);
@@ -471,6 +553,7 @@ class Pane : public content::WebContentsUserData<Pane>,
                            pane_.get();
     });
     painted_.clear();
+    bound_.clear();
     copy_.reset();
     view_.reset();
     pane_.reset();
@@ -496,17 +579,26 @@ class Pane : public content::WebContentsUserData<Pane>,
       return;
     }
     if (handle->IsInPrimaryMainFrame()) {
-      started_ = touched_ = false;
-      held_.clear();
-      parts_.clear();
-      Drop();
-      ears_.clear();
+      Leave();
+      if (handle->IsServedFromBackForwardCache() ||
+          handle->IsPrerenderedPageActivation()) {
+        StartPane(handle->GetRenderFrameHost());
+      }
       return;
     }
     if (started_ && handle->GetRenderFrameHost()->IsActive()) {
       parts_.erase(handle->GetFrameTreeNodeId());
       ears_.erase(handle->GetRenderFrameHost()->GetGlobalId());
+      if (content::RenderFrameHost* above =
+              handle->GetParentFrameOrOuterDocument()) {
+        Refresh(above);
+      }
     }
+  }
+
+  void PrimaryMainFrameRenderProcessGone(
+      base::TerminationStatus status) override {
+    DropSoon();
   }
 
   void DOMContentLoaded(content::RenderFrameHost* frame) override {
@@ -518,7 +610,7 @@ class Pane : public content::WebContentsUserData<Pane>,
 
   void DidGetUserInteraction(const blink::WebInputEvent& event) override {
     if (started_) {
-      Touch();
+      Touch(event);
     }
   }
 
@@ -548,7 +640,24 @@ class Pane : public content::WebContentsUserData<Pane>,
     }
   }
 
-  void WebContentsDestroyed() override { Drop(); }
+  void WebContentsDestroyed() override {
+    held_.clear();
+    copy_.reset();
+    view_.reset();
+    pane_.reset();
+  }
+
+  void CanDownload(const GURL& url,
+                   const std::string& method,
+                   base::OnceCallback<void(bool)> done) override {
+    std::move(done).Run(false);
+  }
+
+  bool HandleKeyboardEvent(
+      content::WebContents* source,
+      const input::NativeWebKeyboardEvent& event) override {
+    return PassKey(event);
+  }
 
   bool IsWebContentsCreationOverridden(
       content::RenderFrameHost* opener,
@@ -571,6 +680,8 @@ class Pane : public content::WebContentsUserData<Pane>,
   std::map<content::FrameTreeNodeId, Part> parts_;
   std::map<content::GlobalRenderFrameHostId, std::unique_ptr<Ear>> ears_;
   std::map<content::FrameTreeNodeId, std::vector<gfx::Rect>> painted_;
+  std::map<content::GlobalRenderFrameHostId, content::WeakDocumentPtr> bound_;
+  int documents_ = 0;
   std::vector<Held> held_;
   std::unique_ptr<content::WebContents> pane_;
   std::unique_ptr<Copy> copy_;
@@ -666,23 +777,55 @@ void Answer(const network::ResourceRequest& request,
   client->OnComplete(network::URLLoaderCompletionStatus(net::OK));
 }
 
+class Keeper : public content::NavigationThrottle {
+ public:
+  explicit Keeper(content::NavigationThrottleRegistry& registry)
+      : content::NavigationThrottle(registry) {}
+
+  ThrottleCheckResult WillStartRequest() override {
+    content::NavigationHandle* handle = navigation_handle();
+    content::RenderFrameHost* frame =
+        handle->GetWebContents()->UnsafeFindFrameByFrameTreeNodeId(
+            handle->GetFrameTreeNodeId());
+    const bool ours =
+        handle->IsInPrimaryMainFrame()
+            ? !handle->IsRendererInitiated()
+            : !handle->GetURL().SchemeIsHTTPOrHTTPS() ||
+                  (frame && frame->GetFrameName().starts_with("part"));
+    return ours ? PROCEED : CANCEL_AND_IGNORE;
+  }
+
+  const char* GetNameForLogging() override { return "Pane"; }
+};
+
 class Answers : public content::URLLoaderRequestInterceptor {
  private:
   void MaybeCreateLoader(const network::ResourceRequest& request,
                          content::BrowserContext* context,
                          LoaderCallback done) override {
-    std::move(done).Run(base::BindOnce(&Answer));
+    std::move(done).Run(request.url.SchemeIsHTTPOrHTTPS()
+                            ? base::BindOnce(&Answer)
+                            : RequestHandler());
   }
 };
 
 }
 
-void SetPaned(const std::string& id, bool on, bool save) {
-  if (on) {
-    Paned().insert_or_assign(id, save);
-  } else {
+bool SetPaned(const std::string& id, bool on, bool save) {
+  if (!on) {
     Paned().erase(id);
+    return true;
   }
+  if (!Paned().empty() && !Paned().contains(id)) {
+    return false;
+  }
+  Paned().insert_or_assign(id, save);
+  return true;
+}
+
+bool IsPanePartition(const base::FilePath& path) {
+  return path ==
+         base::FilePath("Storage").Append("ext").Append("pane").Append("def");
 }
 
 bool IsPaned(std::string_view id) {
@@ -718,6 +861,18 @@ void StartPane(content::RenderFrameHost* frame) {
       Addons::Serves(contents->GetBrowserContext())) {
     Pane::CreateForWebContents(contents);
     Pane::FromWebContents(contents)->Start();
+  }
+}
+
+void KeepPane(content::NavigationThrottleRegistry& registry) {
+  if (IsPane(registry.GetNavigationHandle().GetWebContents())) {
+    registry.AddThrottle(std::make_unique<Keeper>(registry));
+  }
+}
+
+void LeavePane(content::WebContents* contents) {
+  if (Pane* pane = Pane::FromWebContents(contents)) {
+    pane->Leave();
   }
 }
 

@@ -98,6 +98,11 @@ std::map<std::string, std::string>& Bounded() {
   return *all;
 }
 
+std::set<std::string>& Out() {
+  static base::NoDestructor<std::set<std::string>> all;
+  return *all;
+}
+
 class Pages : public extensions::ExtensionsRendererClient {
  public:
   Pages() {
@@ -126,6 +131,7 @@ class Binder : public content::RenderFrameObserver,
         content::RenderFrameObserverTracker<Binder>(frame) {
     frame->GetAssociatedInterfaceRegistry()->AddInterface<mojom::Cover>(
         base::BindRepeating(&Binder::Bind, base::Unretained(this)));
+    out_ = next_out_ = Out();
     blink::WebFrame* parent = frame->GetWebFrame()->Parent();
     if (parent && parent->IsWebLocalFrame()) {
       const Binder* above = Get(
@@ -133,9 +139,6 @@ class Binder : public content::RenderFrameObserver,
       covered_ = next_ = above && above->covered_;
       if (above && !above->awake_) {
         waits_ = next_waits_ = above->waits_;
-      }
-      if (above) {
-        out_ = next_out_ = above->out_;
       }
     }
   }
@@ -178,7 +181,7 @@ class Binder : public content::RenderFrameObserver,
   void Wait(const std::vector<std::string>& addons,
             const std::vector<std::string>& out) override {
     next_waits_ = {addons.begin(), addons.end()};
-    next_out_ = {out.begin(), out.end()};
+    next_out_ = Out() = {out.begin(), out.end()};
   }
 
   void Wake() override {
@@ -193,7 +196,7 @@ class Binder : public content::RenderFrameObserver,
 
   void DidCreateNewDocument() override {
     waits_ = std::exchange(next_waits_, {});
-    out_ = std::exchange(next_out_, {});
+    out_ = next_out_;
     awake_ = false;
     covered_ = next_;
     touched_ = false;
