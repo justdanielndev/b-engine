@@ -382,6 +382,9 @@ void WebRequestEventRouter::ResolvePendingTarget(
          '  virtual bool IsIncognitoProcess() const = 0;\n\n'
          '  virtual bool MayRunIn(content::RenderFrame* frame) const { return true; }\n'
          '  virtual void WillRunIn(content::RenderFrame* frame) {}\n'
+         '  virtual const std::string* Bounds(const std::string& id) const {\n'
+         '    return nullptr;\n'
+         '  }\n'
          '  virtual bool MustWait(content::RenderFrame* frame,\n'
          '                        const std::string& id) const {\n'
          '    return false;\n'
@@ -401,6 +404,20 @@ void WebRequestEventRouter::ResolvePendingTarget(
   }
   extension_dispatcher_->DidCreateScriptContext(render_frame()->GetWebFrame(),
 '''),
+    ],
+    'extensions/renderer/isolated_world_manager.cc': [
+        ('  blink::SetIsolatedWorldInfo(world_id, blink_info);\n',
+         '  if (const std::string* bounds =\n'
+         '          ExtensionsRendererClient::Get()->Bounds('
+         'world_info.host_id)) {\n'
+         '    blink_info.is_restricted = true;\n'
+         '    blink_info.content_security_policy =\n'
+         '        blink::WebString::FromUtf8(*bounds);\n'
+         '  }\n'
+         '  blink::SetIsolatedWorldInfo(world_id, blink_info);\n'),
+        ('#include "extensions/renderer/isolated_world_manager.h"\n',
+         '#include "extensions/renderer/isolated_world_manager.h"\n\n'
+         '#include "extensions/renderer/extensions_renderer_client.h"\n'),
     ],
     'extensions/renderer/script_injection_manager.h': [
         ('  void OnRenderFrameCreated(content::RenderFrame* render_frame);\n',

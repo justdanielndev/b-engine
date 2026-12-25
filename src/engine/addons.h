@@ -60,6 +60,7 @@ class Addons {
                     const std::string& id,
                     bool on);
   static void Wake(content::RenderFrameHost* frame);
+  static bool Needs(const std::string& id, std::string_view words);
   static bool KeepOff(content::BrowserContext* context,
                       const std::string& id,
                       std::string_view sites);

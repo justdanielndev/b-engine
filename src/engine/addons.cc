@@ -6,6 +6,8 @@
 
 #include "base/barrier_closure.h"
 #include "base/command_line.h"
+#include "base/containers/fixed_flat_set.h"
+#include "base/containers/flat_map.h"
 #include "base/containers/flat_set.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
@@ -54,6 +56,7 @@
 #include "engine/addons_inside.h"
 #include "engine/client.h"
 #include "engine/engine.h"
+#include "engine/fence.h"
 #include "engine/host.h"
 #include "engine/tab.h"
 #include "extensions/browser/api/cookies/cookies_api_delegate.h"
@@ -247,6 +250,11 @@ std::set<std::string>& Waiting() {
   return *all;
 }
 
+std::set<std::string>& Bounded() {
+  static base::NoDestructor<std::set<std::string>> all;
+  return *all;
+}
+
 bool& Waited() {
   static bool waited = false;
   return waited;
@@ -360,6 +368,11 @@ class Shown : public content::WebContentsObserver,
             ->GetRemoteAssociatedInterfaces()
             ->GetInterface(&cover);
         cover->Wait({Waiting().begin(), Waiting().end()});
+        base::flat_map<std::string, std::string> bounds;
+        for (const std::string& one : Bounded()) {
+          bounds.emplace(one, BoundsOf(one));
+        }
+        cover->Bound(bounds);
       }
       if (!parent && WantsCover(handle)) {
         AddSite(web_contents()->GetBrowserContext(), handle->GetURL(), true);
@@ -1307,6 +1320,33 @@ bool Addons::KeepOff(BrowserContext* context,
   return true;
 }
 
+bool Addons::Needs(const std::string& id, std::string_view words) {
+  static constexpr auto kWords = base::MakeFixedFlatSet<std::string_view>(
+      {"everything", "fields", "media", "save", "selection", "styles", "text",
+       "typing"});
+  bool all = false;
+  size_t count = 0;
+  for (std::string_view one :
+       base::SplitStringPiece(words, " ", base::TRIM_WHITESPACE,
+                              base::SPLIT_WANT_NONEMPTY)) {
+    if (!kWords.contains(one)) {
+      return false;
+    }
+    all |= one == "everything";
+    ++count;
+  }
+  if (id.empty()) {
+    return false;
+  }
+  Waited() = true;
+  if (all || !count) {
+    Bounded().erase(id);
+  } else {
+    Bounded().insert(id);
+  }
+  return true;
+}
+
 void Addons::Wake(content::RenderFrameHost* frame) {
   if (Waited() && frame->IsRenderFrameLive()) {
     mojo::AssociatedRemote<mojom::Cover> cover;
@@ -1677,6 +1717,12 @@ bool EngineAddonOff(EngineText id, EngineText sites) {
   return engine::Addons::KeepOff(engine::Client::Get()->profile(false),
                                  std::string(engine::View(id)),
                                  engine::View(sites));
+}
+
+bool EngineAddonNeeds(EngineText id, EngineText words) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  return engine::Addons::Needs(std::string(engine::View(id)),
+                               engine::View(words));
 }
 
 bool EngineAddonWaits(EngineText id, bool on) {

@@ -1,6 +1,7 @@
 #include "engine/addons_page.h"
 
 #include <memory>
+#include <map>
 #include <set>
 #include <string>
 #include <utility>
@@ -8,6 +9,7 @@
 
 #include "base/command_line.h"
 #include "base/containers/fixed_flat_map.h"
+#include "base/containers/flat_map.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
 #include "base/task/single_thread_task_runner.h"
@@ -88,6 +90,11 @@ class Hooks : public extensions::ExtensionsRendererAPIProvider {
       extensions::ScriptContext* context) const override {}
 };
 
+std::map<std::string, std::string>& Bounded() {
+  static base::NoDestructor<std::map<std::string, std::string>> all;
+  return *all;
+}
+
 class Pages : public extensions::ExtensionsRendererClient {
  public:
   Pages() {
@@ -104,6 +111,7 @@ class Pages : public extensions::ExtensionsRendererClient {
   void WillRunIn(content::RenderFrame* frame) override;
   bool MustWait(content::RenderFrame* frame,
                 const std::string& id) const override;
+  const std::string* Bounds(const std::string& id) const override;
 };
 
 class Binder : public content::RenderFrameObserver,
@@ -155,6 +163,10 @@ class Binder : public content::RenderFrameObserver,
     std::move(done).Run(touched_);
   }
 
+  void Bound(const base::flat_map<std::string, std::string>& addons) override {
+    Bounded() = {addons.begin(), addons.end()};
+  }
+
   void Wait(const std::vector<std::string>& addons) override {
     next_waits_ = {addons.begin(), addons.end()};
   }
@@ -199,6 +211,11 @@ class Binder : public content::RenderFrameObserver,
 bool Pages::MayRunIn(content::RenderFrame* frame) const {
   const Binder* binder = Binder::Get(frame);
   return binder && !binder->covered();
+}
+
+const std::string* Pages::Bounds(const std::string& id) const {
+  const auto found = Bounded().find(id);
+  return found == Bounded().end() ? nullptr : &found->second;
 }
 
 bool Pages::MustWait(content::RenderFrame* frame, const std::string& id) const {
