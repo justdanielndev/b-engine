@@ -575,33 +575,146 @@ void WebRequestEventRouter::ResolvePendingTarget(
         ('                             const int height);\n',
          '                             const int height);\n\n'
          'class ExecutionContext;\n'
+         'class SecurityOrigin;\n'
          'class StaticBitmapImage;\n\n'
+         'CORE_EXPORT std::optional<NoiseToken> NoiseFor('
+         'const SecurityOrigin* top);\n\n'
+         'CORE_EXPORT std::optional<NoiseToken> NoiseIn(\n'
+         '    const ExecutionContext* context);\n\n'
          'CORE_EXPORT scoped_refptr<StaticBitmapImage> Disguised(\n'
          '    scoped_refptr<StaticBitmapImage> image,\n'
-         '    const ExecutionContext* context);\n'),
+         '    const ExecutionContext* context);\n\n'
+         'CORE_EXPORT bool IsSmallDrawing(const gfx::Size& size);\n\n'
+         'CORE_EXPORT void DisguiseRead(base::span<uint8_t> pixels,\n'
+         '                              int width,\n'
+         '                              int height,\n'
+         '                              const ExecutionContext* context);\n'),
         ('#include "base/containers/span.h"\n',
+         '#include <optional>\n\n'
          '#include "base/containers/span.h"\n'
-         '#include "base/memory/scoped_refptr.h"\n'),
+         '#include "base/memory/scoped_refptr.h"\n'
+         '#include "third_party/blink/public/common/fingerprinting_protection/'
+         'noise_token.h"\n'
+         '#include "ui/gfx/geometry/size.h"\n'),
+    ],
+    'third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc': [
+        ('  scoped_refptr<StaticBitmapImage> image_bitmap = '
+         'context_->GetImage();\n  if (image_bitmap) {\n'
+         '    auto* resolver =',
+         '  scoped_refptr<StaticBitmapImage> image_bitmap =\n'
+         '      Disguised(context_->GetImage(), '
+         'ExecutionContext::From(script_state));\n  if (image_bitmap) {\n'
+         '    auto* resolver ='),
+        ('#include "third_party/blink/renderer/core/offscreencanvas/'
+         'offscreen_canvas.h"\n',
+         '#include "third_party/blink/renderer/core/offscreencanvas/'
+         'offscreen_canvas.h"\n\n'
+         '#include "third_party/blink/renderer/core/canvas_interventions/'
+         'noise_helper.h"\n'),
+    ],
+    'third_party/blink/renderer/modules/webcodecs/video_frame.cc': [
+        ('  const auto paint_image = image->PaintImageForCurrentFrame();\n'
+         '  const auto sk_image_info =',
+         '  if (image_source->IsCanvasElement() || '
+         'image_source->IsOffscreenCanvas()) {\n'
+         '    image = Disguised(static_cast<StaticBitmapImage*>(image.get()),\n'
+         '                      ExecutionContext::From(script_state));\n'
+         '  }\n'
+         '  const auto paint_image = image->PaintImageForCurrentFrame();\n'
+         '  const auto sk_image_info ='),
+        ('#include "third_party/blink/renderer/core/frame/deprecation/'
+         'deprecation.h"\n',
+         '#include "third_party/blink/renderer/core/canvas_interventions/'
+         'noise_helper.h"\n'
+         '#include "third_party/blink/renderer/core/frame/deprecation/'
+         'deprecation.h"\n'),
+    ],
+    'third_party/blink/renderer/modules/webgl/'
+    'webgl_rendering_context_base.cc': [
+        ('    ContextGL()->ReadPixels(x, y, width, height, format, type, '
+         'data);\n  }\n}\n',
+         '    ContextGL()->ReadPixels(x, y, width, height, format, type, '
+         'data);\n  }\n'
+         '  const auto packed = GetPackPixelStoreParams();\n'
+         '  if (!framebuffer && format == GL_RGBA && type == GL_UNSIGNED_BYTE &&\n'
+         '      data && width > 0 && height > 0 &&\n'
+         '      int64_t{width} * height >= 1024 &&\n'
+         '      (!packed.row_length || packed.row_length == width) &&\n'
+         '      !packed.skip_pixels && !packed.skip_rows) {\n'
+         '    DisguiseRead(UNSAFE_TODO(base::span(\n'
+         '                     data, static_cast<size_t>(width) * height * 4)),\n'
+         '                 width, height, Host()->GetTopExecutionContext());\n'
+         '  }\n}\n'),
+        ('#include "third_party/blink/renderer/core/execution_context/'
+         'execution_context.h"\n',
+         '#include "third_party/blink/renderer/core/canvas_interventions/'
+         'noise_helper.h"\n'
+         '#include "third_party/blink/renderer/core/execution_context/'
+         'execution_context.h"\n'),
     ],
     'third_party/blink/renderer/core/canvas_interventions/noise_helper.cc': [
+        ('#include "base/check_op.h"\n',
+         '#include "base/check_op.h"\n#include "base/command_line.h"\n'),
+        ('#include "base/containers/span_writer.h"\n',
+         '#include "base/containers/span_writer.h"\n'
+         '#include "base/hash/hash.h"\n'),
         ('#include "third_party/blink/renderer/core/canvas_interventions/'
          'noise_hash.h"\n',
          '#include "third_party/blink/renderer/core/canvas_interventions/'
          'noise_hash.h"\n'
          '#include "third_party/blink/renderer/core/execution_context/'
          'execution_context.h"\n'
+         '#include "third_party/blink/renderer/core/workers/'
+         'worker_global_scope.h"\n'
          '#include "third_party/blink/renderer/platform/graphics/'
          'unaccelerated_static_bitmap_image.h"\n'
+         '#include "third_party/blink/renderer/platform/weborigin/'
+         'security_origin.h"\n'
          '#include "third_party/skia/include/core/SkBitmap.h"\n'
          '#include "third_party/skia/include/core/SkColorSpace.h"\n'
          '#include "third_party/skia/include/core/SkImage.h"\n'),
         ('void NoisePixels(const NoiseHash& token_hash,\n',
+         'std::optional<NoiseToken> NoiseFor(const SecurityOrigin* top) {\n'
+         '  const std::string seed =\n'
+         '      base::CommandLine::ForCurrentProcess()->'
+         'GetSwitchValueASCII("noise");\n'
+         '  if (seed.empty() || !top) {\n'
+         '    return std::nullopt;\n'
+         '  }\n'
+         '  const std::string site = seed + top->RegistrableDomain().Utf8();\n'
+         '  return NoiseToken((static_cast<uint64_t>('
+         'base::PersistentHash(site)) << 32) |\n'
+         '                    base::PersistentHash(site + seed));\n'
+         '}\n\n'
+         'std::optional<NoiseToken> NoiseIn(const ExecutionContext* context) {\n'
+         '  if (!context || context->CanvasNoiseToken() ||\n'
+         '      !context->IsWorkerGlobalScope()) {\n'
+         '    return context ? context->CanvasNoiseToken() : std::nullopt;\n'
+         '  }\n'
+         '  const SecurityOrigin* top =\n'
+         '      To<WorkerGlobalScope>(context)->'
+         'top_level_frame_security_origin();\n'
+         '  return NoiseFor(top ? top : context->GetSecurityOrigin());\n'
+         '}\n\n'
+         'bool IsSmallDrawing(const gfx::Size& size) {\n'
+         '  return size.Area64() <= 500 * 250;\n'
+         '}\n\n'
+         'void DisguiseRead(base::span<uint8_t> pixels,\n'
+         '                  int width,\n'
+         '                  int height,\n'
+         '                  const ExecutionContext* context) {\n'
+         '  const std::optional<NoiseToken> noise = NoiseIn(context);\n'
+         '  if (noise) {\n'
+         '    NoisePixels(NoiseHash(*noise), pixels, width, height);\n'
+         '  }\n'
+         '}\n\n'
          'scoped_refptr<StaticBitmapImage> Disguised(\n'
          '    scoped_refptr<StaticBitmapImage> image,\n'
          '    const ExecutionContext* context) {\n'
-         '  constexpr uint64_t kMost = 500 * 250;\n'
-         '  if (!image || !context || !context->CanvasNoiseToken() ||\n'
-         '      image->Size().Area64() > kMost || image->Size().IsEmpty()) {\n'
+         '  constexpr uint64_t kMost = 4096 * 4096;\n'
+         '  const std::optional<NoiseToken> noise = NoiseIn(context);\n'
+         '  if (!image || !noise || image->Size().Area64() > kMost ||\n'
+         '      image->Size().IsEmpty()) {\n'
          '    return image;\n'
          '  }\n'
          '  const SkImageInfo info = SkImageInfo::Make(\n'
@@ -615,7 +728,7 @@ void WebRequestEventRouter::ResolvePendingTarget(
          'bitmap.pixmap(), 0, 0)) {\n'
          '    return image;\n'
          '  }\n'
-         '  NoisePixels(NoiseHash(*context->CanvasNoiseToken()),\n'
+         '  NoisePixels(NoiseHash(*noise),\n'
          '              UNSAFE_BUFFERS(base::span('
          'static_cast<uint8_t*>(bitmap.getPixels()),\n'
          '                                        '
@@ -638,10 +751,31 @@ void WebRequestEventRouter::ResolvePendingTarget(
     ],
     'third_party/blink/renderer/modules/canvas/canvas2d/'
     'base_rendering_context_2d.cc': [
-        ('  validate_and_create_params.zero_initialize = false;\n',
-         '  snapshot = Disguised(std::move(snapshot), '
+        ('  if (snapshot) {\n'
+         '    gfx::Rect snapshot_rect{snapshot->Size()};\n',
+         '  const bool partly = snapshot && '
+         '!IsSmallDrawing(snapshot->Size()) &&\n'
+         '                      image_data->GetSkPixmap().colorType() ==\n'
+         '                          kRGBA_8888_SkColorType;\n'
+         '  if (!partly) {\n'
+         '    snapshot = Disguised(std::move(snapshot), '
          'GetTopExecutionContext());\n'
-         '  validate_and_create_params.zero_initialize = false;\n'),
+         '  }\n'
+         '  if (snapshot) {\n'
+         '    gfx::Rect snapshot_rect{snapshot->Size()};\n'),
+        ('      DCHECK(!bounds.intersect('
+         'SkIRect::MakeXYWH(sx, sy, sw, sh)));\n    }\n',
+         '      DCHECK(!bounds.intersect('
+         'SkIRect::MakeXYWH(sx, sy, sw, sh)));\n    }\n'
+         '    if (partly) {\n'
+         '      const SkPixmap pixels = image_data->GetSkPixmap();\n'
+         '      DisguiseRead(UNSAFE_TODO(base::span(\n'
+         '                       static_cast<uint8_t*>('
+         'pixels.writable_addr()),\n'
+         '                       pixels.computeByteSize())),\n'
+         '                   pixels.width(), pixels.height(),\n'
+         '                   GetTopExecutionContext());\n'
+         '    }\n'),
         ('#include "base/trace_event/process_memory_dump.h"\n',
          '#include "base/trace_event/process_memory_dump.h"\n'
          '#include "third_party/blink/renderer/core/canvas_interventions/'
@@ -649,30 +783,13 @@ void WebRequestEventRouter::ResolvePendingTarget(
     ],
     'third_party/blink/renderer/core/loader/document_loader.cc': [
         ('  frame_->DomWindow()->SetCanvasNoiseToken(std::nullopt);\n',
-         '  std::optional<NoiseToken> noise;\n'
-         '  if (const std::string seed =\n'
-         '          base::CommandLine::ForCurrentProcess()->'
-         'GetSwitchValueASCII("noise");\n'
-         '      !seed.empty()) {\n'
-         '    const std::string site = seed + frame_->Tree()\n'
-         '                                        .Top()\n'
-         '                                        .GetSecurityContext()\n'
-         '                                        ->GetSecurityOrigin()\n'
-         '                                        ->RegistrableDomain()\n'
-         '                                        .Utf8();\n'
-         '    noise.emplace((static_cast<uint64_t>('
-         'base::PersistentHash(site)) << 32) |\n'
-         '                  base::PersistentHash(site + seed));\n'
-         '  }\n'
-         '  frame_->DomWindow()->SetCanvasNoiseToken(noise);\n'),
-        ('#include "base/auto_reset.h"\n',
-         '#include "base/auto_reset.h"\n#include "base/command_line.h"\n'),
-        ('#include "base/feature_list.h"\n',
-         '#include "base/feature_list.h"\n#include "base/hash/hash.h"\n'),
+         '  frame_->DomWindow()->SetCanvasNoiseToken(NoiseFor(\n'
+         '      frame_->Tree().Top().GetSecurityContext()->'
+         'GetSecurityOrigin()));\n'),
         ('#include "third_party/blink/public/common/features.h"\n',
          '#include "third_party/blink/public/common/features.h"\n'
-         '#include "third_party/blink/public/common/fingerprinting_protection/'
-         'noise_token.h"\n'),
+         '#include "third_party/blink/renderer/core/canvas_interventions/'
+         'noise_helper.h"\n'),
     ],
     'net/socket/socks5_client_socket.h': [
         ('#include <string>\n', '#include <string>\n#include <utility>\n'),
@@ -850,7 +967,65 @@ void WebRequestEventRouter::ResolvePendingTarget(
         ('  bool check_ipv6_on_wifi_;\n',
          '  bool check_ipv6_on_wifi_;\n  bool local_names_ = true;\n'),
     ],
+    'content/browser/loader/subresource_proxying_url_loader_service.cc': [
+        ('void SubresourceProxyingURLLoaderService::CreateLoaderAndStart(\n',
+         'extern bool (*g_covered_page)(RenderFrameHost*);\n'
+         'bool (*g_covered_page)(RenderFrameHost*) = nullptr;\n\n'
+         'void SubresourceProxyingURLLoaderService::CreateLoaderAndStart(\n'),
+        ('  prefetch_url_loader_service_context_->CreatePrefetchLoaderAndStart(\n',
+         '  RenderFrameHost* page = loader_factory_receivers_.current_context()\n'
+         '                              ->document.AsRenderFrameHostIfValid();\n'
+         '  if (page && g_covered_page && g_covered_page(page)) {\n'
+         '    mojo::Remote<network::mojom::URLLoaderClient>(std::move(client))\n'
+         '        ->OnComplete(network::URLLoaderCompletionStatus('
+         'net::ERR_ABORTED));\n'
+         '    return;\n'
+         '  }\n'
+         '  prefetch_url_loader_service_context_->CreatePrefetchLoaderAndStart(\n'),
+    ],
+    'net/proxy_resolution/configured_proxy_resolution_service.cc': [
+        ('  int rv = TryResolveSynchronously(url, ',
+         '  if (proxy_delegate_) {\n'
+         '    ProxyInfo way;\n'
+         '    way.UseDirect();\n'
+         '    proxy_delegate_->OnResolveProxy(url, network_anonymization_key, '
+         'method,\n'
+         '                                    proxy_retry_info_, &way);\n'
+         '    if (!way.is_direct()) {\n'
+         '      result->UseDirect();\n'
+         '      return ProcessResolutionResult(url, '
+         'network_anonymization_key, method,\n'
+         '                                     result, OK, net_log);\n'
+         '    }\n'
+         '  }\n\n'
+         '  int rv = TryResolveSynchronously(url, '),
+    ],
+    'services/network/p2p/socket_manager.h': [
+        ('  raw_ptr<net::URLRequestContext> url_request_context_;\n',
+         '  bool GoesAnotherWay(const std::string& host_name) const;\n\n'
+         '  raw_ptr<net::URLRequestContext> url_request_context_;\n'),
+    ],
     'services/network/p2p/socket_manager.cc': [
+        ('  if (!proxy_resolving_socket_factory_) {\n',
+         '  if (type == P2P_SOCKET_UDP && GoesAnotherWay("invalid")) {\n'
+         '    return;\n'
+         '  }\n\n'
+         '  if (!proxy_resolving_socket_factory_) {\n'),
+        ('void P2PSocketManager::GetHostAddress(\n',
+         'bool P2PSocketManager::GoesAnotherWay('
+         'const std::string& host_name) const {\n'
+         '  net::ProxyDelegate* ways = '
+         'url_request_context_->proxy_delegate();\n'
+         '  net::ProxyInfo way;\n'
+         '  way.UseDirect();\n'
+         '  if (ways) {\n'
+         '    ways->OnResolveProxy(GURL("https://" + host_name),\n'
+         '                         network_anonymization_key_, "GET",\n'
+         '                         net::ProxyRetryInfoMap(), &way);\n'
+         '  }\n'
+         '  return !way.is_direct();\n'
+         '}\n\n'
+         'void P2PSocketManager::GetHostAddress(\n'),
         ('#include "net/base/port_util.h"\n',
          '#include "net/base/port_util.h"\n'
          '#include "net/base/proxy_delegate.h"\n'),
@@ -860,17 +1035,9 @@ void WebRequestEventRouter::ResolvePendingTarget(
          '#include "net/proxy_resolution/proxy_retry_info.h"\n'),
         ('    mojom::P2PSocketManager::GetHostAddressCallback callback) {\n',
          '    mojom::P2PSocketManager::GetHostAddressCallback callback) {\n'
-         '  if (net::ProxyDelegate* ways = '
-         'url_request_context_->proxy_delegate()) {\n'
-         '    net::ProxyInfo way;\n'
-         '    way.UseDirect();\n'
-         '    ways->OnResolveProxy(GURL("https://" + host_name),\n'
-         '                         network_anonymization_key_, "GET",\n'
-         '                         net::ProxyRetryInfoMap(), &way);\n'
-         '    if (!way.is_direct()) {\n'
-         '      std::move(callback).Run(net::IPAddressList());\n'
-         '      return;\n'
-         '    }\n'
+         '  if (GoesAnotherWay(host_name)) {\n'
+         '    std::move(callback).Run(net::IPAddressList());\n'
+         '    return;\n'
          '  }\n'),
     ],
     'net/dns/host_resolver_manager.cc': [
@@ -892,6 +1059,11 @@ void WebRequestEventRouter::ResolvePendingTarget(
         ('  std::optional<HostCache::Entry> resolved =\n'
          '      ServeLocalhost(job_key.host.GetHostname(), '
          'job_key.query_types,\n',
+         '  if (!local_names_ && job_key.source == '
+         'HostResolverSource::MULTICAST_DNS) {\n'
+         '    return HostCache::Entry(ERR_NAME_NOT_RESOLVED,\n'
+         '                            HostCache::Entry::SOURCE_UNKNOWN);\n'
+         '  }\n'
          '  if (const auto kept = '
          'KeptNames().find(std::string(job_key.host.GetHostname()));\n'
          '      kept != KeptNames().end()) {\n'
