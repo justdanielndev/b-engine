@@ -103,6 +103,19 @@ ExtensionsBrowserClient::CreateUpdateClientConfigurator(
          '  virtual ~PermissionsData();\n\n'
          '  const ExtensionId& extension_id() const { return extension_id_; }\n'),
     ],
+    'content/public/browser/generated_code_cache_settings.h': [
+        ('namespace content {\n',
+         'namespace net {\nclass CacheEncryptionDelegate;\n}\n\n'
+         'namespace content {\n\n'
+         'inline net::CacheEncryptionDelegate* (*g_seal_code)() = nullptr;\n'),
+    ],
+    'content/browser/code_cache/generated_code_cache.cc': [
+        ('      /*cache_encryption_delegate=*/nullptr,\n',
+         '      g_seal_code ? g_seal_code() : nullptr,\n'),
+        ('#include "content/browser/code_cache/generated_code_cache.h"\n',
+         '#include "content/browser/code_cache/generated_code_cache.h"\n\n'
+         '#include "content/public/browser/generated_code_cache_settings.h"\n'),
+    ],
     'extensions/browser/scripting_utils.cc': [
         ('  ScriptExecutor* script_executor =\n'
          '      browser_client->GetScriptExecutorForTab(*web_contents);\n',
@@ -1122,6 +1135,10 @@ void WebRequestEventRouter::ResolvePendingTarget(
          '  if (!sql::IsErrorCatastrophic(error)) {\n'
          '    return;\n'
          '  }\n'),
+    ],
+    'net/disk_cache/disk_cache.cc': [
+        ('  if (type_ == net::DISK_CACHE) {\n    InitEncryptionAndRun();\n',
+         '  if (cache_encryption_delegate_) {\n    InitEncryptionAndRun();\n'),
     ],
     'net/http/http_cache_transaction.cc': [
         ('bool HttpCache::Transaction::MaybeRejectBasedOnEntryInMemoryData(\n'

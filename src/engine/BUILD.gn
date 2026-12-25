@@ -200,6 +200,8 @@ source_set("library") {
     "saver.cc",
     "saver.h",
     "screen.mm",
+    "sealed.cc",
+    "sealed.h",
     "secure.cc",
     "secure.h",
     "serve.cc",

@@ -71,7 +71,9 @@ void MakeRoom() {
   }
   const base::FilePath web = Folder().Append("Web");
   base::DeletePathRecursively(web.Append("Cache"));
-  base::DeletePathRecursively(web.Append("Code Cache"));
+  base::DeletePathRecursively(web.Append("Sealed"));
+  base::DeletePathRecursively(Folder().Append("Default").Append("Code Cache"));
+  base::DeletePathRecursively(Folder().Append("Default").Append("Code"));
   base::DeletePathRecursively(Folder().Append("Graphics"));
 }
 

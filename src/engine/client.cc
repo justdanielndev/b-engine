@@ -67,6 +67,7 @@
 #include "engine/print.h"
 #include "engine/profile.h"
 #include "engine/room.h"
+#include "engine/sealed.h"
 #include "net/proxy_resolution/proxy_config.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
 #include "engine/route.h"
@@ -200,6 +201,7 @@ class Parts : public content::BrowserMainParts {
  public:
   int PostCreateThreads() override {
     MakeRoom();
+    SealCode();
     Client::Get()->Start();
     return content::RESULT_CODE_NORMAL_EXIT;
   }
@@ -444,8 +446,9 @@ bool Client::IsJitDisabledForSite(content::BrowserContext* context,
 
 content::GeneratedCodeCacheSettings Client::GetGeneratedCodeCacheSettings(
     content::BrowserContext* context) {
-  return content::GeneratedCodeCacheSettings(!context->IsOffTheRecord(), 0,
-                                             context->GetPath());
+  const base::FilePath path = context->GetPath();
+  return content::GeneratedCodeCacheSettings(
+      !context->IsOffTheRecord(), 0, Seals() ? path.Append("Code") : path);
 }
 
 void Client::ConfigureNetworkContextParams(
@@ -483,7 +486,12 @@ void Client::ConfigureNetworkContextParams(
   const base::FilePath path = Web().Append(relative_partition_path);
   params->file_paths = network::mojom::NetworkContextFilePaths::New();
   params->file_paths->data_directory = path.Append("Network");
-  params->file_paths->http_cache_directory = path.Append("Cache");
+  params->file_paths->http_cache_directory =
+      path.Append(Seals() ? "Sealed" : "Cache");
+  if (Seals()) {
+    params->enable_encrypted_http_cache = true;
+    params->encryption_provider = SealCache();
+  }
   params->file_paths->cookie_database_name = base::FilePath("Cookies");
   params->file_paths->http_server_properties_file_name =
       base::FilePath("Servers");
