@@ -59,6 +59,8 @@ class AddonRenderer : public content::ContentRendererClient {
       const blink::WebURL& url,
       std::vector<blink::WebContentSecurityPolicyHeader>* list) override;
 
+  static void Stir(content::RenderFrame* frame, bool clicked);
+
  protected:
   static void StartAddons();
   static void AddFrame(content::RenderFrame* frame);

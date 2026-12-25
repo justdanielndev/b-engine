@@ -239,6 +239,16 @@ bool WantsCover(content::NavigationHandle* handle) {
   return IsShielded(handle->GetURL(), handle->GetResponseHeaders());
 }
 
+std::set<std::string>& Waiting() {
+  static base::NoDestructor<std::set<std::string>> all;
+  return *all;
+}
+
+bool& Waited() {
+  static bool waited = false;
+  return waited;
+}
+
 void Cover(content::RenderFrameHost* frame,
            bool on,
            base::OnceCallback<void(bool)> done) {
@@ -341,6 +351,13 @@ class Shown : public content::WebContentsObserver,
                       Relocks(handle);
       Cover(handle->GetRenderFrameHost(), on, base::DoNothing());
       Expecting(handle->GetRenderFrameHost(), on);
+      if (Waited() && handle->GetRenderFrameHost()->IsRenderFrameLive()) {
+        mojo::AssociatedRemote<mojom::Cover> cover;
+        handle->GetRenderFrameHost()
+            ->GetRemoteAssociatedInterfaces()
+            ->GetInterface(&cover);
+        cover->Wait({Waiting().begin(), Waiting().end()});
+      }
       if (!parent && WantsCover(handle)) {
         AddSite(web_contents()->GetBrowserContext(), handle->GetURL(), true);
       }
@@ -1249,6 +1266,27 @@ bool Addons::MaySign(BrowserContext* context,
          addon->permissions_data()->HasHostPermission(url);
 }
 
+bool Addons::Waits(BrowserContext* context, const std::string& id, bool on) {
+  if (!Serves(context) || !AddonNamed(context, id)) {
+    return false;
+  }
+  if (on) {
+    Waited() = true;
+    Waiting().insert(id);
+  } else {
+    Waiting().erase(id);
+  }
+  return true;
+}
+
+void Addons::Wake(content::RenderFrameHost* frame) {
+  if (Waited() && frame->IsRenderFrameLive()) {
+    mojo::AssociatedRemote<mojom::Cover> cover;
+    frame->GetRemoteAssociatedInterfaces()->GetInterface(&cover);
+    cover->Wake();
+  }
+}
+
 bool Addons::Rest(BrowserContext* context, const std::string& id) {
   if (!Serves(context) || !AddonNamed(context, id)) {
     return false;
@@ -1604,6 +1642,12 @@ bool EngineDropAddon(EngineText id) {
   CHECK_CURRENTLY_ON(content::BrowserThread::UI);
   return engine::Addons::Drop(engine::Client::Get()->profile(false),
                               std::string(engine::View(id)));
+}
+
+bool EngineAddonWaits(EngineText id, bool on) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  return engine::Addons::Waits(engine::Client::Get()->profile(false),
+                               std::string(engine::View(id)), on);
 }
 
 bool EngineRestAddon(EngineText id) {

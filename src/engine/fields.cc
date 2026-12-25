@@ -13,6 +13,7 @@
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
+#include "engine/addons.h"
 #include "engine/host.h"
 #include "engine/tab.h"
 #include "ui/gfx/geometry/point.h"
@@ -66,6 +67,14 @@ class Offers final : public content::DocumentService<mojom::Fields> {
     }
     request_ = Ask(tab, EngineAskChoice, origin().Serialize(), Joined(detail),
                    base::BindOnce(&Offers::Answered, weak_.GetWeakPtr()));
+  }
+
+  void Woke() override {
+    for (content::RenderFrameHost* above =
+             render_frame_host().GetParentOrOuterDocument();
+         above; above = above->GetParentOrOuterDocument()) {
+      Addons::Wake(above);
+    }
   }
 
   void Withdraw() override {

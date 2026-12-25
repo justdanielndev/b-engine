@@ -10,6 +10,7 @@ struct Choice {
 interface Fields {
   Offer(gfx.mojom.Rect box, array<Choice> choices) => (string? value);
   Withdraw();
+  Woke();
 };
 
 interface Edits {

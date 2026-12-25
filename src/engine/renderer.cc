@@ -18,6 +18,8 @@
 #include "base/strings/stringprintf.h"
 #include "base/task/bind_post_task.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "base/values.h"
 #include "chrome/renderer/loadtimes_bindings.h"
 #include "components/network_hints/renderer/web_prescient_networking_impl.h"
@@ -194,6 +196,8 @@ class Known : public content::RenderFrameObserver {
   }
 };
 
+constexpr base::TimeDelta kSoon = base::Milliseconds(200);
+
 class Suggestions : public content::RenderFrameObserver,
                     public blink::WebAutofillClient {
  public:
@@ -204,6 +208,29 @@ class Suggestions : public content::RenderFrameObserver,
 
  private:
   void OnDestruct() override { delete this; }
+
+  void DidDispatchDOMContentLoadedEvent() override { Look(); }
+  void DidHandleOnloadEvents() override { Look(); }
+
+  void DidChangeFormRelatedElementDynamically(
+      blink::WebFormRelatedChangeType change,
+      std::optional<blink::mojom::FormControlType> type,
+      base::FunctionRef<blink::WebElement()> element) override {
+    if (!looking_.IsRunning()) {
+      looking_.Start(FROM_HERE, kSoon,
+                     base::BindOnce(&Suggestions::Look, base::Unretained(this)));
+    }
+  }
+
+  void DidReceiveLeftMouseDownOrGestureTapInNode(
+      const blink::WebNode& node) override {
+    if (!node.IsNull() && node.IsElementNode() &&
+        node.To<blink::WebElement>().IsEditable()) {
+      AddonRenderer::Stir(render_frame(), true);
+    }
+  }
+
+  void Look() { AddonRenderer::Stir(render_frame(), false); }
 
   void OpenTextDataListChooser(const blink::WebInputElement& input) override {
     Offer(input);
@@ -271,6 +298,7 @@ class Suggestions : public content::RenderFrameObserver,
   blink::WebInputElement input_;
   mojo::Remote<mojom::Fields> fields_;
   base::WeakPtrFactory<Suggestions> weak_{this};
+  base::OneShotTimer looking_;
 };
 
 void Wants(const blink::WebString& name) {

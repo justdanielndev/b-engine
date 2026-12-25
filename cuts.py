@@ -381,7 +381,11 @@ void WebRequestEventRouter::ResolvePendingTarget(
         ('  virtual bool IsIncognitoProcess() const = 0;\n',
          '  virtual bool IsIncognitoProcess() const = 0;\n\n'
          '  virtual bool MayRunIn(content::RenderFrame* frame) const { return true; }\n'
-         '  virtual void WillRunIn(content::RenderFrame* frame) {}\n'),
+         '  virtual void WillRunIn(content::RenderFrame* frame) {}\n'
+         '  virtual bool MustWait(content::RenderFrame* frame,\n'
+         '                        const std::string& id) const {\n'
+         '    return false;\n'
+         '  }\n'),
     ],
     'extensions/renderer/extension_frame_helper.cc': [
         ('#include "extensions/renderer/dispatcher.h"\n',
@@ -398,7 +402,30 @@ void WebRequestEventRouter::ResolvePendingTarget(
   extension_dispatcher_->DidCreateScriptContext(render_frame()->GetWebFrame(),
 '''),
     ],
+    'extensions/renderer/script_injection_manager.h': [
+        ('  void OnRenderFrameCreated(content::RenderFrame* render_frame);\n',
+         '  void OnRenderFrameCreated(content::RenderFrame* render_frame);\n\n'
+         '  void Wake(content::RenderFrame* frame);\n'),
+    ],
     'extensions/renderer/script_injection_manager.cc': [
+        ('void ScriptInjectionManager::InjectScripts('
+         'content::RenderFrame* frame,\n',
+         'void ScriptInjectionManager::Wake(content::RenderFrame* frame) {\n'
+         '  const auto found = frame_statuses_.find(frame);\n'
+         '  if (found != frame_statuses_.end() &&\n'
+         '      ExtensionsRendererClient::Get()->MayRunIn(frame)) {\n'
+         '    InjectScripts(frame, found->second);\n'
+         '  }\n'
+         '}\n\n'
+         'void ScriptInjectionManager::InjectScripts('
+         'content::RenderFrame* frame,\n'),
+        ('    iter = frame_injections.erase(iter);\n',
+         '    iter = frame_injections.erase(iter);\n'
+         '    if (ExtensionsRendererClient::Get()->MustWait('
+         'frame, injection->host_id().id)) {\n'
+         '      pending_injections_.push_back(std::move(injection));\n'
+         '      continue;\n'
+         '    }\n'),
         ('  switch (injection->TryToInject(\n',
          '  ExtensionsRendererClient::Get()->WillRunIn(injection->render_frame());\n'
          '  switch (injection->TryToInject(\n'),
