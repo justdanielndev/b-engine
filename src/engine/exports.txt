@@ -11,6 +11,7 @@ _EngineAllowPopups
 _EngineAnswer
 _EngineArrange
 _EngineAskOthers
+_EngineAway
 _EngineCarefulWith
 _EngineChild
 _EngineClear
@@ -33,6 +34,7 @@ _EngineImage
 _EngineInspect
 _EngineJoin
 _EngineKey
+_EngineKin
 _EngineLoad
 _EngineLock
 _EngineLook
@@ -45,6 +47,7 @@ _EngineOpenSpace
 _EngineOwn
 _EnginePack
 _EnginePasskeys
+_EnginePick
 _EnginePicture
 _EnginePressAddon
 _EnginePrint
@@ -59,6 +62,7 @@ _EngineReopen
 _EngineReplace
 _EngineReply
 _EngineResolver
+_EngineRestAddon
 _EngineRestore
 _EngineRevoked
 _EngineRoute
@@ -74,6 +78,7 @@ _EngineServeEnd
 _EngineServeStart
 _EngineSet
 _EngineShot
+_EngineStyle
 _EngineTidy
 _EngineUnpack
 _EngineView

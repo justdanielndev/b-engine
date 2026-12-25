@@ -18,9 +18,12 @@
 #include "device/fido/discoverable_credential_metadata.h"
 #include "device/fido/fido_discovery_factory.h"
 #include "device/fido/pin.h"
+#include "engine/addons.h"
 #include "engine/chip.h"
 #include "engine/host.h"
 #include "engine/tab.h"
+#include "extensions/common/constants.h"
+#include "url/origin.h"
 
 namespace engine {
 namespace {
@@ -54,6 +57,24 @@ EnginePasskeyState StateOf(BleStatus status) {
   }
 }
 
+}
+
+bool Passkeys::OverrideCallerOriginAndRelyingPartyIdValidation(
+    content::BrowserContext* context,
+    const url::Origin& caller,
+    const std::string& site) {
+  return caller.scheme() == extensions::kExtensionScheme &&
+         Addons::MaySign(context, caller.host(), site);
+}
+
+std::optional<std::string> Passkeys::MaybeGetRelyingPartyIdOverride(
+    const std::string& site,
+    const url::Origin& caller) {
+  if (caller.scheme() == extensions::kExtensionScheme &&
+      site == caller.host()) {
+    return caller.Serialize();
+  }
+  return std::nullopt;
 }
 
 bool Passkeys::SupportsResidentKeys(content::RenderFrameHost* frame) {
@@ -98,9 +119,14 @@ Passkey::Passkey(base::RepeatingCallback<EngineTab()> tab,
 
 std::unique_ptr<Passkey> Passkey::For(content::RenderFrameHost* frame) {
   const content::GlobalRenderFrameHostId id = frame->GetGlobalId();
-  return std::make_unique<Passkey>(
+  auto made = std::make_unique<Passkey>(
       base::BindRepeating(&TabOf, id), base::BindRepeating(&Network, id),
       frame->GetBrowserContext()->IsOffTheRecord());
+  if (const url::Origin& from = frame->GetLastCommittedOrigin();
+      from.scheme() == extensions::kExtensionScheme) {
+    made->from_ = from.Serialize();
+  }
+  return made;
 }
 
 Passkey::~Passkey() {
@@ -118,7 +144,7 @@ void Passkey::StopObserving(device::FidoRequestHandlerBase* handler) {
 }
 
 void Passkey::SetRelyingPartyId(const std::string& site) {
-  site_ = site;
+  site_ = from_.empty() || from_ == site ? site : site + " " + from_;
 }
 
 void Passkey::SetUIPresentation(UIPresentation presentation) {

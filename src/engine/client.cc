@@ -48,6 +48,7 @@
 #include "engine/accounts.h"
 #include "engine/addons.h"
 #include "engine/ahead.h"
+#include "engine/away.h"
 #include "engine/badge.h"
 #include "engine/chip.h"
 #include "engine/danger.h"
@@ -578,6 +579,10 @@ void Client::AllowCertificateError(
     std::move(callback).Run(content::CERTIFICATE_REQUEST_RESULT_TYPE_DENY);
     return;
   }
+  if (Routes::Get().Doubts(contents, url)) {
+    std::move(callback).Run(content::CERTIFICATE_REQUEST_RESULT_TYPE_DENY);
+    return;
+  }
   AskTrust(contents, error, info, url, std::move(callback));
 }
 
@@ -603,6 +608,7 @@ void Client::CreateThrottlesForNavigation(
     KeepTidy(registry);
   }
   WatchDanger(registry);
+  WatchAway(registry);
   WatchNames(registry);
   if (secure_first_ || registry.GetNavigationHandle()
                            .GetWebContents()

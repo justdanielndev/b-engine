@@ -45,8 +45,19 @@ class Routes {
   const std::optional<net::AuthCredentials>& Login() const { return known_; }
   void Learn(const std::string& host,
              std::vector<net::IPAddress> addresses,
+             bool lent,
              base::OnceClosure done);
   void Forget(std::string_view host);
+  bool Lent(const std::string& host) const;
+  std::vector<net::IPAddress> Left(const std::string& host,
+                                   const net::IPAddress& bad) const;
+  bool Kin(std::string_view ranges);
+  std::vector<net::IPAddress> KinOf(
+      const std::vector<net::IPAddress>& bad) const;
+  void Worked(const net::IPAddress& address);
+  bool Doubts(content::WebContents* contents, const GURL& url) const;
+  bool IsHonest(const std::string& host) const;
+  void Honest(const std::string& host);
 
  private:
   struct Stay {
@@ -56,6 +67,7 @@ class Routes {
   struct Answer {
     std::vector<net::IPAddress> addresses;
     base::TimeTicks until;
+    bool lent = false;
   };
 
   network::mojom::CustomProxyConfigPtr Config(bool secret);
@@ -70,6 +82,9 @@ class Routes {
   std::optional<net::AuthCredentials> known_;
   std::map<std::string, Stay> sites_;
   std::map<std::string, Answer> answers_;
+  std::map<std::string, base::TimeTicks> honest_;
+  std::vector<std::vector<std::pair<net::IPAddress, size_t>>> kin_;
+  std::vector<net::IPAddress> worked_;
   bool secret_ = false;
   std::string resolver_;
   mojo::RemoteSet<network::mojom::CustomProxyConfigClient> clients_;

@@ -52,6 +52,10 @@ class Addons {
   static void Attach(content::WebContents* contents);
   static void Hide(content::WebContents* contents);
   static bool Relocks(content::NavigationHandle* handle);
+  static bool MaySign(content::BrowserContext* context,
+                      const std::string& id,
+                      const std::string& site);
+  static bool Rest(content::BrowserContext* context, const std::string& id);
   static bool MayLeave(content::WebContents* contents);
   using Offer = base::OnceCallback<void(
       const std::optional<net::AuthCredentials>& credentials,

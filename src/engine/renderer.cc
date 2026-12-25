@@ -1,11 +1,24 @@
 #include "engine/renderer.h"
 
+#include <algorithm>
+#include <atomic>
+#include <memory>
+#include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
+#include <vector>
 
+#include "base/json/json_writer.h"
 #include "base/no_destructor.h"
+#include "base/strings/string_split.h"
+#include "base/strings/string_util.h"
+#include "base/strings/stringprintf.h"
+#include "base/task/bind_post_task.h"
+#include "base/task/single_thread_task_runner.h"
+#include "base/values.h"
 #include "chrome/renderer/loadtimes_bindings.h"
 #include "components/network_hints/renderer/web_prescient_networking_impl.h"
 #include "components/printing/renderer/print_render_frame_helper.h"
@@ -28,19 +41,30 @@
 #include "gin/dictionary.h"
 #include "media/base/eme_constants.h"
 #include "media/base/key_system_info.h"
+#include "mojo/public/cpp/bindings/associated_receiver_set.h"
 #include "mojo/public/cpp/bindings/binder_map.h"
 #include "mojo/public/cpp/bindings/service_factory.h"
+#include "net/base/load_flags.h"
+#include "net/base/net_errors.h"
+#include "net/http/http_util.h"
+#include "services/network/public/cpp/resource_request.h"
 #include "services/service_manager/public/cpp/local_interface_provider.h"
+#include "third_party/blink/public/common/associated_interfaces/associated_interface_registry.h"
+#include "third_party/blink/public/common/loader/url_loader_throttle.h"
 #include "third_party/blink/public/common/tokens/tokens.h"
 #include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
+#include "third_party/blink/public/platform/url_loader_throttle_provider.h"
 #include "third_party/blink/public/platform/web_string.h"
 #include "third_party/blink/public/web/web_autofill_client.h"
+#include "third_party/blink/public/web/web_css_origin.h"
 #include "third_party/blink/public/web/web_document.h"
 #include "third_party/blink/public/web/web_element.h"
 #include "third_party/blink/public/web/web_form_control_element.h"
 #include "third_party/blink/public/web/web_frame_widget.h"
+#include "third_party/blink/public/web/web_hit_test_result.h"
 #include "third_party/blink/public/web/web_input_element.h"
 #include "third_party/blink/public/web/web_local_frame.h"
+#include "third_party/blink/public/web/web_node.h"
 #include "third_party/blink/public/web/web_option_element.h"
 #include "v8/include/v8-context.h"
 #include "v8/include/v8-function.h"
@@ -268,6 +292,251 @@ void Wants(const blink::WebString& name) {
   }
 }
 
+std::atomic<int>& Early() {
+  static std::atomic<int> count = 0;
+  return count;
+}
+
+class Quiet : public blink::URLLoaderThrottle {
+ public:
+  explicit Quiet(const blink::LocalFrameToken& frame)
+      : frame_(frame),
+        main_(base::SingleThreadTaskRunner::GetMainThreadDefault()) {}
+
+  void WillStartRequest(network::ResourceRequest* request,
+                        bool* defer) override {
+    if (request->load_flags & net::LOAD_IGNORE_LIMITS) {
+      delegate_->CancelWithError(net::ERR_ABORTED, "early");
+      return;
+    }
+    *defer = true;
+    main_->PostTask(
+        FROM_HERE,
+        base::BindOnce(&Quiet::Wait, frame_,
+                       base::BindPostTaskToCurrentDefault(base::BindOnce(
+                           &Quiet::Go, weak_.GetWeakPtr()))));
+  }
+
+  void DetachFromCurrentSequence() override {}
+
+  const char* NameForLoggingWillStartRequest() override { return "Quiet"; }
+
+ private:
+  static void Wait(const blink::LocalFrameToken& token, base::OnceClosure go) {
+    blink::WebLocalFrame* frame = blink::WebLocalFrame::FromFrameToken(token);
+    if (frame && frame->GetDocument().IsPrerendering()) {
+      frame->GetDocument().AddPostPrerenderingActivationStep(std::move(go));
+    } else {
+      std::move(go).Run();
+    }
+  }
+
+  void Go() { delegate_->Resume(); }
+
+  const blink::LocalFrameToken frame_;
+  const scoped_refptr<base::SingleThreadTaskRunner> main_;
+  base::WeakPtrFactory<Quiet> weak_{this};
+};
+
+class Quiets : public blink::URLLoaderThrottleProvider {
+ public:
+  std::unique_ptr<blink::URLLoaderThrottleProvider> Clone() override {
+    return std::make_unique<Quiets>();
+  }
+
+  std::vector<std::unique_ptr<blink::URLLoaderThrottle>> CreateThrottles(
+      base::optional_ref<const blink::LocalFrameToken> frame,
+      const network::ResourceRequest& request) override {
+    std::vector<std::unique_ptr<blink::URLLoaderThrottle>> all;
+    if (Early() && frame.has_value() &&
+        !net::HttpUtil::IsMethodSafe(request.method)) {
+      all.push_back(std::make_unique<Quiet>(*frame));
+    }
+    return all;
+  }
+
+  void SetOnline(bool online) override {}
+};
+
+std::string Escaped(std::string_view name) {
+  std::string out;
+  for (size_t at = 0; at < name.size(); ++at) {
+    const char one = name[at];
+    const bool plain = base::IsAsciiAlpha(one) || one == '_' ||
+                       static_cast<unsigned char>(one) >= 0x80 ||
+                       (at && (base::IsAsciiDigit(one) || one == '-'));
+    if (plain) {
+      out += one;
+    } else {
+      out += base::StringPrintf("\\%x ", static_cast<unsigned char>(one));
+    }
+  }
+  return out;
+}
+
+class Edits : public content::RenderFrameObserver, public mojom::Edits {
+ public:
+  explicit Edits(content::RenderFrame* frame)
+      : content::RenderFrameObserver(frame) {
+    frame->GetAssociatedInterfaceRegistry()->AddInterface<mojom::Edits>(
+        base::BindRepeating(&Edits::Bind, base::Unretained(this)));
+  }
+
+  ~Edits() override { Leave(); }
+
+ private:
+  void Bind(mojo::PendingAssociatedReceiver<mojom::Edits> receiver) {
+    receivers_.Add(this, std::move(receiver));
+  }
+
+  void OnDestruct() override { delete this; }
+
+  void Leave() {
+    if (std::exchange(early_, false)) {
+      --Early();
+    }
+  }
+
+  void DidCreateNewDocument() override {
+    style_ = std::exchange(next_, std::string());
+    key_.reset();
+    Leave();
+    blink::WebDocument page = render_frame()->GetWebFrame()->GetDocument();
+    if (page.IsPrerendering()) {
+      early_ = true;
+      ++Early();
+      page.AddPostPrerenderingActivationStep(
+          base::BindOnce(&Edits::Leave, weak_.GetWeakPtr()));
+    }
+  }
+
+  void DidCreateDocumentElement() override {
+    if (!style_.empty()) {
+      Put();
+    }
+  }
+
+  void Put() {
+    blink::WebDocument page = render_frame()->GetWebFrame()->GetDocument();
+    if (key_) {
+      page.RemoveInsertedStyleSheet(*key_, blink::WebCssOrigin::kUser);
+      key_.reset();
+    }
+    if (!style_.empty()) {
+      key_ = page.InsertStyleSheet(blink::WebString::FromUtf8(style_), nullptr,
+                                   blink::WebCssOrigin::kUser);
+    }
+  }
+
+  void Wear(const std::string& style, bool now) override {
+    if (!now) {
+      next_ = style;
+    } else if (style != style_) {
+      style_ = style;
+      Put();
+    }
+  }
+
+  void At(const gfx::PointF& point, AtCallback done) override {
+    blink::WebFrameWidget* widget =
+        render_frame()->GetWebFrame()->LocalRoot()->FrameWidget();
+    blink::WebElement one =
+        widget ? widget->HitTestResultAt(widget->DIPsToBlinkSpace(point))
+                     .GetElement()
+               : blink::WebElement();
+    while (!one.IsNull() && !one.OwnerShadowHost().IsNull()) {
+      one = one.OwnerShadowHost();
+    }
+    if (one.IsNull()) {
+      std::move(done).Run(std::string());
+      return;
+    }
+    base::DictValue found = Described(one, widget);
+    const std::string alike = Alike(one);
+    found.Set("alike", alike);
+    found.Set("count", static_cast<int>(
+                           one.GetDocument()
+                               .QuerySelectorAll(blink::WebString::FromUtf8(alike))
+                               .size()));
+    found.Set("words", one.TextContentAbridged(80).Utf8());
+    base::ListValue larger;
+    for (blink::WebNode up = one.ParentNode();
+         !up.IsNull() && up.IsElementNode() && larger.size() < 8;
+         up = up.ParentNode()) {
+      const blink::WebElement parent = up.To<blink::WebElement>();
+      if (parent.HasHTMLTagName("body") || parent.HasHTMLTagName("html")) {
+        break;
+      }
+      larger.Append(Described(parent, widget));
+    }
+    found.Set("larger", std::move(larger));
+    std::move(done).Run(base::WriteJson(found).value_or(std::string()));
+  }
+
+  static base::DictValue Described(const blink::WebElement& one,
+                                   blink::WebFrameWidget* widget) {
+    const gfx::Rect box =
+        widget->BlinkSpaceToEnclosedDIPs(one.BoundsInWidget());
+    return base::DictValue()
+        .Set("tag", base::ToLowerASCII(one.TagName().Utf8()))
+        .Set("only", Only(one))
+        .Set("x", static_cast<double>(box.x()))
+        .Set("y", static_cast<double>(box.y()))
+        .Set("width", box.width())
+        .Set("height", box.height());
+  }
+
+  static bool IsOnly(const blink::WebElement& one, const std::string& how) {
+    const std::vector<blink::WebElement> all =
+        one.GetDocument().QuerySelectorAll(blink::WebString::FromUtf8(how));
+    return all.size() == 1 && all[0] == one;
+  }
+
+  static std::string Alike(const blink::WebElement& one) {
+    std::string how = Escaped(base::ToLowerASCII(one.TagName().Utf8()));
+    for (const std::string& name : base::SplitString(
+             one.GetAttribute("class").Utf8(), base::kWhitespaceASCII,
+             base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
+      how += "." + Escaped(name);
+    }
+    return how;
+  }
+
+  static std::string Only(const blink::WebElement& one) {
+    std::string path;
+    for (blink::WebNode at = one; !at.IsNull() && at.IsElementNode();
+         at = at.ParentNode()) {
+      const blink::WebElement each = at.To<blink::WebElement>();
+      const std::string id = each.GetIdAttribute().Utf8();
+      if (!id.empty() && std::ranges::none_of(id, base::IsAsciiDigit<char>)) {
+        const std::string how = "#" + Escaped(id) + path;
+        if (IsOnly(one, how)) {
+          return how;
+        }
+      }
+      if (path.empty() && IsOnly(one, Alike(each))) {
+        return Alike(each);
+      }
+      int nth = 1;
+      for (blink::WebNode before = at.PreviousSibling(); !before.IsNull();
+           before = before.PreviousSibling()) {
+        nth += before.IsElementNode() &&
+               before.To<blink::WebElement>().TagName() == each.TagName();
+      }
+      path = " > " + Escaped(base::ToLowerASCII(each.TagName().Utf8())) +
+             base::StringPrintf(":nth-of-type(%d)", nth) + path;
+    }
+    return path.empty() ? std::string() : path.substr(3);
+  }
+
+  std::string style_;
+  std::string next_;
+  std::optional<blink::WebStyleSheetKey> key_;
+  bool early_ = false;
+  mojo::AssociatedReceiverSet<mojom::Edits> receivers_;
+  base::WeakPtrFactory<Edits> weak_{this};
+};
+
 class Renderer : public AddonRenderer,
                  public service_manager::LocalInterfaceProvider {
  public:
@@ -282,8 +551,15 @@ class Renderer : public AddonRenderer,
     new SpellCheckProvider(frame, spelling_.get());
     new Suggestions(frame);
     new Known(frame);
+    new Edits(frame);
     new printing::PrintRenderFrameHelper(frame,
                                          std::make_unique<PrintDelegate>());
+  }
+
+  std::unique_ptr<blink::URLLoaderThrottleProvider>
+  CreateURLLoaderThrottleProvider(
+      blink::URLLoaderThrottleProviderType type) override {
+    return std::make_unique<Quiets>();
   }
 
   std::unique_ptr<blink::WebPrescientNetworking> CreatePrescientNetworking(

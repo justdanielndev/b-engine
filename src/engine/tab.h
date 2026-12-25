@@ -28,6 +28,8 @@ namespace engine {
 
 class Visited;
 
+class Picking;
+
 class Tab : public content::WebContentsDelegate,
             public content::WebContentsObserver,
             public content::JavaScriptDialogManager {
@@ -62,6 +64,7 @@ class Tab : public content::WebContentsDelegate,
   void Search(std::string_view text, bool forward, bool again);
   void StopSearch();
   void Lock(bool on);
+  bool Pick(bool on);
   void PopupBlocked() { Changed(EnginePopup); }
   void ShowBadge(std::string text);
   void Waiting(EngineRequest request) { waiting_ = request; }
@@ -229,6 +232,7 @@ class Tab : public content::WebContentsDelegate,
   EngineRequest waiting_ = 0;
   bool stuck_ = false;
   std::unique_ptr<Media> media_;
+  std::unique_ptr<Picking> picking_;
   content::WeakDocumentPtr menu_frame_;
   gfx::Point menu_at_;
   GURL menu_image_;

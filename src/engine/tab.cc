@@ -67,6 +67,7 @@
 #include "engine/capture.h"
 #include "engine/addons.h"
 #include "engine/client.h"
+#include "engine/edits.h"
 #include "engine/host.h"
 #include "engine/keys.h"
 #include "engine/mate.h"
@@ -749,6 +750,8 @@ std::string Tab::Read(EngineChange what) {
       return media_ ? media_->Read() : std::string();
     case EngineCertificate:
       return Certificate();
+    case EnginePicked:
+      return picking_ ? picking_->found() : std::string();
     case EngineSize:
       return size_.IsEmpty() ? std::string()
                              : base::StringPrintf("%d,%d", size_.width(),
@@ -1141,6 +1144,14 @@ void Tab::Search(std::string_view text, bool forward, bool again) {
                   [this](int request) { search_ = request; });
 }
 
+bool Tab::Pick(bool on) {
+  if (on && locked_) {
+    return false;
+  }
+  picking_ = on ? std::make_unique<Picking>(this) : nullptr;
+  return true;
+}
+
 void Tab::Lock(bool on) {
   locked_ = on;
   if (on) {
@@ -1155,6 +1166,7 @@ Visited* Tab::Visits() {
 }
 
 void Tab::ReadyToCommitNavigation(content::NavigationHandle* handle) {
+  Dress(handle);
   if (Visited* visited = Visits()) {
     visited->Committing(handle);
   }
