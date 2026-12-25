@@ -69,6 +69,7 @@ typedef enum : uint32_t {
   EngineIsJoined = 1 << 16,
   EngineCanReopen = 1 << 17,
   EngineIsRouted = 1 << 18,
+  EngineLacksKeys = 1 << 20,
 } EngineState;
 
 typedef enum : uint32_t {

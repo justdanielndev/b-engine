@@ -3,3 +3,7 @@ module engine.mojom;
 interface Keys {
   Get(array<uint8> id) => (array<uint8> key);
 };
+
+interface Refusals {
+  Refused();
+};

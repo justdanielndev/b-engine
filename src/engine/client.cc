@@ -930,6 +930,7 @@ void Client::RegisterBrowserInterfaceBindersForFrame(
   map->Add<media::mojom::OnDeviceSpeechRecognition>(
       base::BindRepeating(&BindListenHere));
   map->Add<mojom::Fields>(base::BindRepeating(&BindFields));
+  map->Add<mojom::Refusals>(base::BindRepeating(&BindRefusals));
   map->Add<network_hints::mojom::NetworkHintsHandler>(
       base::BindRepeating(&BindHints));
   map->Add<spellcheck::mojom::SpellCheckHost>(base::BindRepeating(

@@ -67,11 +67,35 @@ class Keys : public content::DocumentService<mojom::Keys> {
   base::WeakPtrFactory<Keys> weak_{this};
 };
 
+class Refusals : public content::DocumentService<mojom::Refusals> {
+ public:
+  Refusals(content::RenderFrameHost& frame,
+           mojo::PendingReceiver<mojom::Refusals> receiver,
+           base::SelfDeletingPassKey key)
+      : DocumentService(frame, std::move(receiver), key) {}
+
+ private:
+  ~Refusals() override = default;
+
+  void Refused() override {
+    Tab* tab = Tab::Find(Tab::IdOf(
+        content::WebContents::FromRenderFrameHost(&render_frame_host())));
+    if (tab && render_frame_host().IsActive()) {
+      tab->Refuse();
+    }
+  }
+};
+
 }
 
 void GiveKeys(content::RenderFrameHost* frame,
               mojo::PendingReceiver<mojom::Keys> receiver) {
   base::MakeSelfDeleting<Keys>(*frame, std::move(receiver));
+}
+
+void BindRefusals(content::RenderFrameHost* frame,
+                  mojo::PendingReceiver<mojom::Refusals> receiver) {
+  base::MakeSelfDeleting<Refusals>(*frame, std::move(receiver));
 }
 
 }

@@ -36,6 +36,7 @@ _EnginePack
 _EnginePasskeys
 _EnginePicture
 _EnginePrint
+_EnginePrivately
 _EnginePush
 _EngineQuit
 _EngineRead

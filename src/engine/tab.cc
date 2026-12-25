@@ -681,6 +681,7 @@ uint32_t Tab::State() {
   set(contents_->HasPictureInPictureVideo(), EngineIsFloating);
   set(Mate::Of(contents_.get()), EngineIsJoined);
   set(reopens_, EngineCanReopen);
+  set(refused_, EngineLacksKeys);
   set(Routes::Get().Has(contents_->GetVisibleURL(),
                         contents_->GetBrowserContext()->IsOffTheRecord()), EngineIsRouted);
   state |= Capturing(id_);
@@ -879,6 +880,12 @@ bool Tab::TakeShot(base::OnceClosure resume) {
           once, std::move(late)),
       kLongestShot);
   return true;
+}
+
+void Tab::Refuse() {
+  if (!std::exchange(refused_, true)) {
+    Changed(EngineMedia);
+  }
 }
 
 void Tab::Guard(const GURL& url) {
@@ -1178,6 +1185,7 @@ void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
              handle->GetResponseHeaders()->response_code() == 200 &&
              !contents_->GetBrowserContext()->IsOffTheRecord();
   shield_ = base::JoinString(shield, ",");
+  refused_ = false;
   if (!handle->IsSameOrigin()) {
     ShowBadge(std::string());
   }

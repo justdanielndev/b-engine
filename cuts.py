@@ -151,6 +151,23 @@ CUTS = {
          'features::kGlobalPrivacyControlApi);\n',
          '  return true;\n'),
     ],
+    'third_party/blink/renderer/platform/media/'
+    'web_encrypted_media_client_impl.cc': [
+        ('void WebEncryptedMediaClientImpl::OnConfigSelected(\n',
+         'extern void (*g_refused_keys)('
+         'const WebSecurityOrigin&, const WebString&);\n'
+         'void (*g_refused_keys)('
+         'const WebSecurityOrigin&, const WebString&) = nullptr;\n\n'
+         'void WebEncryptedMediaClientImpl::OnConfigSelected(\n'),
+        ('      request.RequestNotSupported('
+         'kUnsupportedKeySystemOrConfigMessage);\n',
+         '      if (g_refused_keys) {\n'
+         '        g_refused_keys(request.GetSecurityOrigin(), '
+         'request.KeySystem());\n'
+         '      }\n'
+         '      request.RequestNotSupported('
+         'kUnsupportedKeySystemOrConfigMessage);\n'),
+    ],
     'third_party/blink/renderer/modules/mediasource/media_source.cc': [
         ('#include "base/feature_list.h"\n',
          '#include "base/command_line.h"\n#include "base/feature_list.h"\n'),
