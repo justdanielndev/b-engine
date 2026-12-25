@@ -156,6 +156,21 @@ class SignIn : public content::LoginDelegate {
   base::WeakPtrFactory<SignIn> weak_{this};
 };
 
+class ProxyLogin : public content::LoginDelegate {
+ public:
+  explicit ProxyLogin(LoginAuthRequiredCallback callback)
+      : callback_(std::move(callback)) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&ProxyLogin::Give, weak_.GetWeakPtr()));
+  }
+
+ private:
+  void Give() { std::move(callback_).Run(Routes::Get().Login()); }
+
+  LoginAuthRequiredCallback callback_;
+  base::WeakPtrFactory<ProxyLogin> weak_{this};
+};
+
 class GivenKey : public os_crypt_async::KeyProvider {
  private:
   void GetKey(KeyCallback callback) override {
@@ -589,6 +604,9 @@ std::unique_ptr<content::LoginDelegate> Client::CreateLoginDelegate(
     bool quiet,
     content::GuestPageHolder* guest,
     content::LoginDelegate::LoginAuthRequiredCallback callback) {
+  if (Routes::Get().Owns(challenge)) {
+    return first ? std::make_unique<ProxyLogin>(std::move(callback)) : nullptr;
+  }
   EngineTab tab = Tab::IdOf(contents);
   if (quiet || !tab ||
       (!is_primary_main_frame &&

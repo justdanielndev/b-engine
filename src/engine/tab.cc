@@ -1852,7 +1852,13 @@ void EngineSay(EngineRequest page, EngineText code) {
           found->second.frame.AsRenderFrameHostIfValid()) {
     frame->ExecuteJavaScriptInIsolatedWorld(
         base::UTF8ToUTF16(engine::View(code)),
-        base::BindOnce(&engine::Said, page), engine::kWorld);
+        base::BindOnce(
+            [](EngineRequest page, base::Value value) {
+              engine::Said(page, value.is_none() ? base::Value("")
+                                                 : std::move(value));
+            },
+            page),
+        engine::kWorld);
   } else {
     engine::Places().erase(found);
   }
