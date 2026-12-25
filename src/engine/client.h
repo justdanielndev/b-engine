@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "base/timer/timer.h"
 #include "components/os_crypt/async/browser/os_crypt_async.h"
 #include "content/public/browser/authenticator_request_client_delegate.h"
 #include "content/public/browser/commit_deferring_condition.h"
@@ -39,6 +40,7 @@ class Client : public AddonClient,
   void Sweep();
   void Stop();
   content::BrowserContext* profile(bool secret);
+  void EndPrivate();
   void Unlock(base::OnceCallback<
               void(scoped_refptr<os_crypt_async::Encryptor>)> callback);
   void Set(EngineSetting setting, bool on);
@@ -230,6 +232,8 @@ class Client : public AddonClient,
   mojo::ReceiverSet<network::mojom::CookieEncryptionProvider> encryptors_;
   std::unique_ptr<Profile> normal_;
   std::unique_ptr<Profile> private_;
+  std::vector<std::unique_ptr<Profile>> ended_;
+  base::OneShotTimer ending_;
   bool do_not_sell_ = false;
   bool dark_pages_ = false;
   bool block_cookies_ = false;

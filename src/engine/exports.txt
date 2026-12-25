@@ -38,6 +38,7 @@ _EngineMenuDo
 _EngineNoticed
 _EngineOpen
 _EngineOpenAddonOptions
+_EngineOpenAlone
 _EngineOpenSpace
 _EngineOwn
 _EnginePack

@@ -16,6 +16,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
+#include "base/time/time.h"
 #include "components/content_settings/core/common/content_settings.h"
 #include "components/content_settings/core/common/content_settings_utils.h"
 #include "components/embedder_support/user_agent_utils.h"
@@ -33,6 +34,7 @@
 #include "content/public/browser/site_instance.h"
 #include "content/public/browser/service_worker_version_base_info.h"
 #include "content/public/browser/dom_storage_context.h"
+#include "content/public/browser/download_manager.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/storage_partition_config.h"
 #include "content/public/browser/url_loader_request_interceptor.h"
@@ -102,6 +104,8 @@ constexpr base::TimeDelta kSweep = base::Minutes(3);
 base::FilePath Web() {
   return Folder().Append("Web");
 }
+
+constexpr base::TimeDelta kEnding = base::Seconds(1);
 
 Client* g_client = nullptr;
 
@@ -333,9 +337,31 @@ void Client::Sweep() {
   }
 }
 
+void Client::EndPrivate() {
+  if (private_ && !Tab::Uses(private_.get()) &&
+      !private_->GetDownloadManager()->InProgressCount()) {
+    private_->NotifyWillBeDestroyed();
+    ended_.push_back(std::move(private_));
+  }
+  std::erase_if(ended_, [](const std::unique_ptr<Profile>& profile) {
+    for (auto host = content::RenderProcessHost::AllHostsIterator();
+         !host.IsAtEnd(); host.Advance()) {
+      if (host.GetCurrentValue()->GetBrowserContext() == profile.get()) {
+        return false;
+      }
+    }
+    return true;
+  });
+  if (!ended_.empty() || (private_ && !Tab::Uses(private_.get()))) {
+    ending_.Start(FROM_HERE, kEnding, this, &Client::EndPrivate);
+  }
+}
+
 void Client::Stop() {
+  ending_.Stop();
   Chip::Get().Stop();
   Addons::TearDown();
+  ended_.clear();
   private_.reset();
   normal_.reset();
   encryptors_.Clear();

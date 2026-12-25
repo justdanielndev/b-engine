@@ -343,8 +343,10 @@ void GiveImage(void* context, EngineImageDone done, const SkBitmap& bitmap) {
 }
 
 void Delete(std::unique_ptr<Tab> tab) {
-  base::SingleThreadTaskRunner::GetCurrentDefault()->DeleteSoon(
-      FROM_HERE, std::move(tab));
+  auto runner = base::SingleThreadTaskRunner::GetCurrentDefault();
+  runner->DeleteSoon(FROM_HERE, std::move(tab));
+  runner->PostTask(FROM_HERE,
+                   base::BindOnce([] { Client::Get()->EndPrivate(); }));
 }
 
 std::map<EngineTab, std::unique_ptr<Tab>>& Leaving() {
@@ -374,6 +376,14 @@ EngineTab Tab::Open(content::BrowserContext* context) {
   content::WebContents::CreateParams params(context);
   params.initially_hidden = true;
   return Adopt(content::WebContents::Create(params));
+}
+
+bool Tab::Uses(content::BrowserContext* context) {
+  const auto uses = [&](const auto& one) {
+    return one.second->contents_->GetBrowserContext() == context;
+  };
+  return std::ranges::any_of(Tabs(), uses) ||
+         std::ranges::any_of(Leaving(), uses);
 }
 
 EngineTab Tab::OpenIn(const content::StoragePartitionConfig& space,
@@ -1687,6 +1697,18 @@ EngineTab EngineOpen(bool secret) {
   CHECK_CURRENTLY_ON(content::BrowserThread::UI);
   content::BrowserContext* profile = engine::Client::Get()->profile(secret);
   return profile ? engine::Tab::Open(profile) : 0;
+}
+
+EngineTab EngineOpenAlone() {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  static uint64_t next = 1;
+  content::BrowserContext* profile = engine::Client::Get()->profile(true);
+  return profile
+             ? engine::Tab::OpenIn(content::StoragePartitionConfig::Create(
+                                       profile, "alone",
+                                       base::NumberToString(next++), true),
+                                   profile)
+             : 0;
 }
 
 EngineTab EngineOpenSpace(EngineText name) {

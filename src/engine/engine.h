@@ -400,6 +400,7 @@ typedef void (*EngineTextDone)(void* _Nullable context, EngineText text);
 ENGINE_EXPORT int EngineRun(const EngineHost* _Nonnull host);
 ENGINE_EXPORT void EngineQuit(void);
 ENGINE_EXPORT EngineTab EngineOpen(bool secret);
+ENGINE_EXPORT EngineTab EngineOpenAlone(void);
 ENGINE_EXPORT EngineTab EngineOpenSpace(EngineText name);
 ENGINE_EXPORT EngineTab EngineReopen(EngineText space, EngineText saved);
 ENGINE_EXPORT void EngineClose(EngineTab tab);
