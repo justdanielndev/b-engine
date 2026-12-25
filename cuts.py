@@ -103,18 +103,182 @@ ExtensionsBrowserClient::CreateUpdateClientConfigurator(
          '  virtual ~PermissionsData();\n\n'
          '  const ExtensionId& extension_id() const { return extension_id_; }\n'),
     ],
-    'content/public/browser/generated_code_cache_settings.h': [
-        ('namespace content {\n',
-         'namespace net {\nclass CacheEncryptionDelegate;\n}\n\n'
-         'namespace content {\n\n'
-         'inline net::CacheEncryptionDelegate* (*g_seal_code)() = nullptr;\n'),
+    'third_party/blink/public/platform/web_font_rendering_client.h': [
+        ('namespace blink {\n', 'namespace blink {\n\nvoid ShowOwnFonts(bool on);\n'),
     ],
-    'content/browser/code_cache/generated_code_cache.cc': [
-        ('      /*cache_encryption_delegate=*/nullptr,\n',
-         '      g_seal_code ? g_seal_code() : nullptr,\n'),
-        ('#include "content/browser/code_cache/generated_code_cache.h"\n',
-         '#include "content/browser/code_cache/generated_code_cache.h"\n\n'
-         '#include "content/public/browser/generated_code_cache_settings.h"\n'),
+    'third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm': [
+        ('const FontPlatformData* FontCache::CreateFontPlatformData(\n',
+         'static std::atomic<bool> g_own_fonts = false;\n\n'
+         'void ShowOwnFonts(bool on) {\n'
+         '  if (g_own_fonts.exchange(on) != on) {\n'
+         '    FontCache::InvalidateFromAnyThread();\n'
+         '  }\n'
+         '}\n\n'
+         'static bool IsOwnFont(CTFontRef font) {\n'
+         '  ScopedCFTypeRef<CFTypeRef> url(\n'
+         '      CTFontCopyAttribute(font, kCTFontURLAttribute));\n'
+         '  NSString* path =\n'
+         '      base::apple::ObjCCast<NSURL>((__bridge id)url.get()).path;\n'
+         '  if (!path || [path hasPrefix:@"/System/"]) {\n'
+         '    return false;\n'
+         '  }\n'
+         '  for (NSString* folder in\n'
+         '       @[ @"/System/Library/Fonts", @"/System/Library/Fonts/Supplemental" ]) {\n'
+         '    NSString* twin =\n'
+         '        [folder stringByAppendingPathComponent:path.lastPathComponent];\n'
+         '    if (access(twin.fileSystemRepresentation, F_OK) == 0) {\n'
+         '      return false;\n'
+         '    }\n'
+         '  }\n'
+         '  return true;\n'
+         '}\n\n'
+         'const FontPlatformData* FontCache::CreateFontPlatformData(\n'),
+        ('        font_description.Style(), font_description.Stretch(), size);\n'
+         '  }\n'
+         '  if (!matched_font)\n'
+         '    return nullptr;\n',
+         '        font_description.Style(), font_description.Stretch(), size);\n'
+         '  }\n'
+         '  if (!matched_font)\n'
+         '    return nullptr;\n'
+         '  if (!g_own_fonts && creation_params.Family() != font_family_names::kSystemUi &&\n'
+         '      IsOwnFont(matched_font.get())) {\n'
+         '    return nullptr;\n'
+         '  }\n'),
+        ('#include <memory>\n', '#include <unistd.h>\n\n#include <atomic>\n#include <memory>\n'),
+        ('#include "third_party/blink/public/platform/platform.h"\n',
+         '#include "third_party/blink/public/platform/platform.h"\n'
+         '#include "third_party/blink/public/platform/web_font_rendering_client.h"\n'),
+    ],
+    'third_party/leveldatabase/env_chromium.h': [
+        ('class LEVELDB_EXPORT ChromiumEnv : public leveldb::Env {\n',
+         'struct Sealed {\n'
+         '  std::array<uint8_t, 32> salt = {};\n'
+         '  uint64_t blocks = 0;\n'
+         '  uint64_t size = 0;\n'
+         '  uint64_t end = 0;\n'
+         '  bool begun = false;\n'
+         '};\n\n'
+         'class Seal {\n'
+         ' public:\n'
+         '  virtual ~Seal() = default;\n'
+         '  virtual Sealed Look(base::File& file) = 0;\n'
+         '  virtual leveldb::SequentialFile* Read(base::File file) = 0;\n'
+         '  virtual leveldb::RandomAccessFile* Read(\n'
+         '      leveldb::RandomAccessFile* file) = 0;\n'
+         '  virtual leveldb::WritableFile* Write(leveldb::WritableFile* file,\n'
+         '                                       const Sealed& past,\n'
+         '                                       bool table) = 0;\n'
+         '};\n\n'
+         'inline Seal* g_seal = nullptr;\n'
+         'inline std::array<uint8_t, 32> g_seal_key = {};\n'
+         'inline void (*g_start_seal)(base::span<const uint8_t, 32> key) =\n'
+         '    nullptr;\n\n'
+         'class LEVELDB_EXPORT ChromiumEnv : public leveldb::Env {\n'),
+        ('#include <memory>\n', '#include <array>\n#include <memory>\n'),
+    ],
+    'components/services/storage/public/mojom/storage_service.mojom': [
+        ('      mojo_base.mojom.FilePath path, pending_remote<Directory> directory);\n',
+         '      mojo_base.mojom.FilePath path, pending_remote<Directory> directory,\n'
+         '      array<uint8> key);\n'),
+    ],
+    'components/services/storage/storage_service_impl.h': [
+        ('      mojo::PendingRemote<mojom::Directory> directory) override;\n',
+         '      mojo::PendingRemote<mojom::Directory> directory,\n'
+         '      const std::vector<uint8_t>& key) override;\n'),
+    ],
+    'components/services/storage/storage_service_impl.cc': [
+        ('    mojo::PendingRemote<mojom::Directory> directory) {\n'
+         '  remote_data_directory_path_ = path;\n',
+         '    mojo::PendingRemote<mojom::Directory> directory,\n'
+         '    const std::vector<uint8_t>& key) {\n'
+         '  if (const auto whole = base::span(key).to_fixed_extent<32>();\n'
+         '      whole && leveldb_env::g_start_seal) {\n'
+         '    leveldb_env::g_start_seal(*whole);\n'
+         '  }\n'
+         '  remote_data_directory_path_ = path;\n'),
+    ],
+    'third_party/leveldatabase/env_chromium.cc': [
+        ('  if (!file_.WriteAtCurrentPosAndCheck(base::as_byte_span(data))) {\n'
+         '    base::File::Error error = base::File::GetLastFileError();\n',
+         '  const int64_t length = leveldb_env::g_seal ? file_.GetLength() : 0;\n'
+         '  if (!file_.WriteAtCurrentPosAndCheck(base::as_byte_span(data))) {\n'
+         '    base::File::Error error = base::File::GetLastFileError();\n'
+         '    if (leveldb_env::g_seal && length >= 0) {\n'
+         '      file_.SetLength(length);\n'
+         '      file_.Seek(base::File::FROM_BEGIN, length);\n'
+         '    }\n'),
+        ('  } else {\n'
+         '    *size = static_cast<uint64_t>(info->size);\n',
+         '  } else if (g_seal) {\n'
+         '    ASSIGN_OR_RETURN(base::File file,\n'
+         '                     filesystem_->OpenFile(\n'
+         '                         base::FilePath::FromUTF8Unsafe(fname),\n'
+         '                         base::File::FLAG_OPEN | base::File::FLAG_READ),\n'
+         '                     MakeIOError, fname, "Could not determine file size.",\n'
+         '                     kGetFileSize);\n'
+         '    *size = g_seal->Look(file).size;\n'
+         '  } else {\n'
+         '    *size = static_cast<uint64_t>(info->size);\n'),
+        ('                              leveldb::Logger** result) {\n'
+         '  *result = nullptr;\n'
+         '  FilePath path = FilePath::FromUTF8Unsafe(fname);\n',
+         '                              leveldb::Logger** result) {\n'
+         '  *result = nullptr;\n'
+         '  FilePath path = FilePath::FromUTF8Unsafe(fname);\n'
+         '  if (g_seal) {\n'
+         '    filesystem_->DeleteFile(path);\n'
+         '    filesystem_->DeleteFile(path.AddExtensionASCII("old"));\n'
+         '    return Status::NotSupported(fname);\n'
+         '  }\n'),
+        ('  *result = new ChromiumSequentialFile(fname, std::move(open_result));\n',
+         '  *result = g_seal\n'
+         '                ? g_seal->Read(std::move(open_result))\n'
+         '                : new ChromiumSequentialFile(fname, std::move(open_result));\n'),
+        ('        new ChromiumRandomAccessFile(std::move(file_path), std::move(file));\n'
+         '  }\n',
+         '        new ChromiumRandomAccessFile(std::move(file_path), std::move(file));\n'
+         '  }\n'
+         '  if (g_seal) {\n'
+         '    *result = g_seal->Read(*result);\n'
+         '  }\n'),
+        ('  *result = new ChromiumWritableFile(fname, std::move(open_result.value()),\n'
+         '                                     filesystem_.get());\n',
+         '  *result = new ChromiumWritableFile(fname, std::move(open_result.value()),\n'
+         '                                     filesystem_.get());\n'
+         '  if (g_seal) {\n'
+         '    *result = g_seal->Write(*result, Sealed(),\n'
+         '                            path.MatchesExtension(table_extension));\n'
+         '  }\n'),
+        ('  ASSIGN_OR_RETURN(base::File open_result,\n'
+         '                   filesystem_->OpenFile(path, base::File::FLAG_OPEN_ALWAYS |\n'
+         '                                                   base::File::FLAG_APPEND),\n',
+         '  Sealed past;\n'
+         '  if (g_seal) {\n'
+         '    ASSIGN_OR_RETURN(\n'
+         '        base::File file,\n'
+         '        filesystem_->OpenFile(path, base::File::FLAG_OPEN_ALWAYS |\n'
+         '                                        base::File::FLAG_READ |\n'
+         '                                        base::File::FLAG_WRITE),\n'
+         '        MakeIOError, fname, "Unable to create appendable file",\n'
+         '        kNewAppendableFile);\n'
+         '    past = g_seal->Look(file);\n'
+         '    if (static_cast<uint64_t>(file.GetLength()) != past.end &&\n'
+         '        !file.SetLength(past.end)) {\n'
+         '      return MakeIOError(fname, "Unable to create appendable file",\n'
+         '                         kNewAppendableFile);\n'
+         '    }\n'
+         '  }\n'
+         '  ASSIGN_OR_RETURN(base::File open_result,\n'
+         '                   filesystem_->OpenFile(path, base::File::FLAG_OPEN_ALWAYS |\n'
+         '                                                   base::File::FLAG_APPEND),\n'),
+        ('  *result = new ChromiumWritableFile(fname, std::move(open_result),\n'
+         '                                     filesystem_.get());\n',
+         '  *result = new ChromiumWritableFile(fname, std::move(open_result),\n'
+         '                                     filesystem_.get());\n'
+         '  if (g_seal) {\n'
+         '    *result = g_seal->Write(*result, past, false);\n'
+         '  }\n'),
     ],
     'extensions/browser/scripting_utils.cc': [
         ('  ScriptExecutor* script_executor =\n'
@@ -1101,6 +1265,109 @@ void WebRequestEventRouter::ResolvePendingTarget(
          '}\n\n'
          'bool DbStatus::IsCorruption() const {\n'),
     ],
+    'components/services/storage/dom_storage/leveldb/dom_storage_database_leveldb.h': [
+        ('  leveldb::DB* GetLevelDBDatabase(\n'
+         '      base::PassKey<DomStorageBatchOperationLevelDB> key) const;\n',
+         '  leveldb::DB* GetLevelDBDatabase(\n'
+         '      base::PassKey<DomStorageBatchOperationLevelDB> key) const;\n'
+         '  DbStatus WriteOrKeep(leveldb::WriteBatch* batch);\n'
+         '  const leveldb::WriteBatch* late() const { return late_.get(); }\n'),
+        ('  std::unique_ptr<leveldb::DB> db_;\n',
+         '  void WriteLate();\n\n'
+         '  std::unique_ptr<leveldb::DB> db_;\n'
+         '  std::unique_ptr<leveldb::WriteBatch> late_;\n'
+         '  bool waiting_ = false;\n'),
+        ('namespace leveldb {\nclass DB;\n',
+         'namespace leveldb {\nclass DB;\nclass WriteBatch;\n'),
+    ],
+    'components/services/storage/dom_storage/leveldb/dom_storage_database_leveldb.cc': [
+        ('DomStorageDatabaseLevelDB::~DomStorageDatabaseLevelDB() {\n',
+         'DbStatus DomStorageDatabaseLevelDB::WriteOrKeep(leveldb::WriteBatch* batch) {\n'
+         '  if (late_) {\n'
+         '    if (late_->ApproximateSize() < (64u << 20)) {\n'
+         '      late_->Append(*batch);\n'
+         '    }\n'
+         '    batch = late_.get();\n'
+         '  }\n'
+         '  leveldb::Status status =\n'
+         '      db_ ? db_->Write(leveldb::WriteOptions(), batch)\n'
+         '          : leveldb_env::OpenDB(options_, name_, &db_);\n'
+         '  if (name_.empty() || (!late_ && !FromLevelDBStatus(status).IsFull())) {\n'
+         '    return FromLevelDBStatus(status);\n'
+         '  }\n'
+         '  if (!status.ok() && db_) {\n'
+         '    const std::string probe = name_ + "/ROOM";\n'
+         '    const bool room =\n'
+         '        leveldb::WriteStringToFile(options_.env, std::string(1 << 20, 0), probe)\n'
+         '            .ok();\n'
+         '    options_.env->RemoveFile(probe);\n'
+         '    if (room) {\n'
+         '      db_.reset();\n'
+         '      status = leveldb_env::OpenDB(options_, name_, &db_);\n'
+         '      if (status.ok()) {\n'
+         '        status = db_->Write(leveldb::WriteOptions(), batch);\n'
+         '      }\n'
+         '    }\n'
+         '  } else if (status.ok() && late_ && db_) {\n'
+         '    status = db_->Write(leveldb::WriteOptions(), batch);\n'
+         '  }\n'
+         '  if (status.ok()) {\n'
+         '    late_.reset();\n'
+         '    return DbStatus::OK();\n'
+         '  }\n'
+         '  if (!late_) {\n'
+         '    late_ = std::make_unique<leveldb::WriteBatch>(*batch);\n'
+         '  }\n'
+         '  if (!waiting_) {\n'
+         '    waiting_ = true;\n'
+         '    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(\n'
+         '        FROM_HERE,\n'
+         '        base::BindOnce(&DomStorageDatabaseLevelDB::WriteLate,\n'
+         '                       weak_factory_.GetWeakPtr()),\n'
+         '        base::Seconds(10));\n'
+         '  }\n'
+         '  return DbStatus::IOError("NO_SPACE");\n'
+         '}\n\n'
+         'void DomStorageDatabaseLevelDB::WriteLate() {\n'
+         '  waiting_ = false;\n'
+         '  if (late_) {\n'
+         '    leveldb::WriteBatch none;\n'
+         '    WriteOrKeep(&none);\n'
+         '  }\n'
+         '}\n\n'
+         'DomStorageDatabaseLevelDB::~DomStorageDatabaseLevelDB() {\n'
+         '  WriteLate();\n'),
+        ('#include "third_party/leveldatabase/src/include/leveldb/status.h"\n',
+         '#include "third_party/leveldatabase/src/include/leveldb/status.h"\n'
+         '#include "third_party/leveldatabase/src/include/leveldb/write_batch.h"\n'),
+    ],
+    'components/services/storage/dom_storage/leveldb/dom_storage_batch_operation_leveldb.cc': [
+        ('  return FromLevelDBStatus(db->Write(leveldb::WriteOptions(), &write_batch_));\n',
+         '  return database_->WriteOrKeep(&write_batch_);\n'),
+        ('        write_batch_.Delete(key);\n'
+         '      });\n'
+         '  return status;\n',
+         '        write_batch_.Delete(key);\n'
+         '      });\n'
+         '  if (database_->late()) {\n'
+         '    struct Late : leveldb::WriteBatch::Handler {\n'
+         '      void Put(const leveldb::Slice& key, const leveldb::Slice&) override {\n'
+         '        if (key.starts_with(prefix)) {\n'
+         '          to->Delete(key);\n'
+         '        }\n'
+         '      }\n'
+         '      void Delete(const leveldb::Slice&) override {}\n'
+         '      leveldb::Slice prefix;\n'
+         '      raw_ptr<leveldb::WriteBatch> to;\n'
+         '    } late;\n'
+         '    late.prefix = MakeSlice(prefix);\n'
+         '    late.to = &write_batch_;\n'
+         '    database_->late()->Iterate(&late);\n'
+         '  }\n'
+         '  return status;\n'),
+        ('#include "base/types/pass_key.h"\n',
+         '#include "base/memory/raw_ptr.h"\n#include "base/types/pass_key.h"\n'),
+    ],
     'components/services/storage/dom_storage/local_storage_impl.cc': [
         ('  if (!outcome.open_status.ok()) {\n',
          '  if (!in_memory_ && outcome.open_status.IsFull()) {\n'
@@ -1154,7 +1421,20 @@ void WebRequestEventRouter::ResolvePendingTarget(
          '    return;\n'
          '  }\n'),
     ],
+    'net/disk_cache/cache_encryption_delegate.h': [
+        ('  GetCacheEntryHasher() = 0;\n};\n',
+         '  GetCacheEntryHasher() = 0;\n};\n\n'
+         'inline CacheEncryptionDelegate* (*g_seal_cache)() = nullptr;\n'),
+    ],
     'net/disk_cache/disk_cache.cc': [
+        ('  CacheCreator* creator =\n'
+         '      new CacheCreator(path, reset_handling, max_bytes, type, backend_type,\n',
+         '  if (!cache_encryption_delegate && net::g_seal_cache &&\n'
+         '      backend_type == net::CACHE_BACKEND_SIMPLE) {\n'
+         '    cache_encryption_delegate = net::g_seal_cache();\n'
+         '  }\n'
+         '  CacheCreator* creator =\n'
+         '      new CacheCreator(path, reset_handling, max_bytes, type, backend_type,\n'),
         ('  if (type_ == net::DISK_CACHE) {\n    InitEncryptionAndRun();\n',
          '  if (cache_encryption_delegate_) {\n    InitEncryptionAndRun();\n'),
     ],
@@ -1677,6 +1957,16 @@ namespace blink {
          '  }\n'),
     ],
     'content/browser/storage_partition_impl.cc': [
+        ('      remote->SetDataDirectory(sandboxed_data_dir, std::move(directory));\n',
+         '      std::vector<uint8_t> key;\n'
+         '      if (leveldb_env::g_seal) {\n'
+         '        key.assign(leveldb_env::g_seal_key.begin(),\n'
+         '                   leveldb_env::g_seal_key.end());\n'
+         '      }\n'
+         '      remote->SetDataDirectory(sandboxed_data_dir, std::move(directory), key);\n'),
+        ('#include "components/services/storage/storage_service_impl.h"\n',
+         '#include "components/services/storage/storage_service_impl.h"\n'
+         '#include "third_party/leveldatabase/env_chromium.h"\n'),
         ('      context_params->file_paths->shared_dictionary_directory =\n'
          '          partition_path_.Append('
          'FILE_PATH_LITERAL("Shared Dictionary"));\n',
@@ -1684,7 +1974,10 @@ namespace blink {
          '          context_params->file_paths->data_directory.path();\n'
          '      context_params->file_paths->shared_dictionary_directory =\n'
          '          (own.empty() ? partition_path_ : own.DirName())\n'
-         '              .Append(FILE_PATH_LITERAL("Shared Dictionary"));\n'),
+         '              .Append(FILE_PATH_LITERAL("Shared Dictionary"));\n'
+         '      if (leveldb_env::g_seal) {\n'
+         '        context_params->file_paths->shared_dictionary_directory.reset();\n'
+         '      }\n'),
     ],
     'content/browser/browser_main_loop.cc': [
         ('    RegisterContentWebUIConfigs();\n', ''),

@@ -15,7 +15,7 @@ interface Fields {
 
 interface Edits {
   Wear(string style, bool now);
-  Free();
+  Allow(bool free, bool fonts);
   At(gfx.mojom.PointF point) => (string found);
 };
 

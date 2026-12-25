@@ -23,6 +23,7 @@
 #include "components/embedder_support/user_agent_utils.h"
 #include "components/os_crypt/async/browser/keychain_key_provider.h"
 #include "components/os_crypt/async/common/algorithm.mojom.h"
+#include "content/public/browser/clipboard_types.h"
 #include "content/public/browser/browser_main_parts.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/client_certificate_delegate.h"
@@ -45,6 +46,7 @@
 #include "content/public/browser/overlay_window.h"
 #include "content/public/common/content_switches.h"
 #include "content/public/common/result_codes.h"
+#include "engine/copied.h"
 #include "engine/accounts.h"
 #include "engine/addons.h"
 #include "engine/ahead.h"
@@ -201,7 +203,7 @@ class Parts : public content::BrowserMainParts {
  public:
   int PostCreateThreads() override {
     MakeRoom();
-    SealCode();
+    SealDisk();
     Client::Get()->Start();
     return content::RESULT_CODE_NORMAL_EXIT;
   }
@@ -704,6 +706,15 @@ Client::GetWebAuthenticationRequestDelegate(content::RenderFrameHost* frame) {
 content::WebAuthenticationDelegate* Client::GetWebAuthenticationDelegate() {
   static base::NoDestructor<Passkeys> passkeys;
   return passkeys.get();
+}
+
+void Client::IsClipboardCopyAllowedByPolicy(
+    const content::ClipboardEndpoint& source,
+    const ui::ClipboardMetadata& metadata,
+    const content::ClipboardPasteData& data,
+    IsClipboardCopyAllowedCallback callback) {
+  LookAtCopy(source, data);
+  std::move(callback).Run(metadata.format_type, data, std::nullopt);
 }
 
 void Client::OverrideWebPreferences(content::WebContents* contents,

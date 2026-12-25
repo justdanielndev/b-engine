@@ -49,6 +49,7 @@ typedef enum : uint32_t {
   EngineMotion = 1 << 25,
   EngineSize = 1 << 26,
   EnginePicked = 1 << 27,
+  EngineCopied = 1 << 28,
 } EngineChange;
 
 typedef enum : uint32_t {
@@ -576,6 +577,7 @@ ENGINE_EXPORT bool EngineOwn(EngineText site, bool on);
 ENGINE_EXPORT bool EngineDanger(EngineText marks);
 ENGINE_EXPORT bool EngineStyle(EngineText site, EngineText style);
 ENGINE_EXPORT bool EngineFree(EngineText sites);
+ENGINE_EXPORT bool EngineFonts(EngineText sites);
 ENGINE_EXPORT bool EnginePick(EngineTab tab, bool on);
 ENGINE_EXPORT bool EngineAway(EngineText sites);
 ENGINE_EXPORT bool EngineKin(EngineText ranges);

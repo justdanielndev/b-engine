@@ -186,8 +186,8 @@ const describe = () => {
   return {
     fields, frames, blocks: list.map(tree).filter(Boolean),
     focus: focus && focus.matches('input,select,textarea') ? id(focus) : 0,
-    x: left, y: top, w: page.scrollWidth, h: page.scrollHeight,
-    lang: page.lang || '', title: document.title.slice(0, 300)
+    x: left, y: top, w: page?.scrollWidth || 0, h: page?.scrollHeight || 0,
+    lang: page?.lang || '', title: document.title.slice(0, 300)
   };
 };
 const tell = () => {

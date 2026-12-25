@@ -21,6 +21,7 @@
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "chrome/renderer/loadtimes_bindings.h"
 #include "components/network_hints/renderer/web_prescient_networking_impl.h"
 #include "components/printing/renderer/print_render_frame_helper.h"
@@ -59,6 +60,7 @@
 #include "third_party/blink/public/common/tokens/tokens.h"
 #include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
 #include "third_party/blink/public/platform/url_loader_throttle_provider.h"
+#include "third_party/blink/public/platform/web_font_rendering_client.h"
 #include "third_party/blink/public/platform/web_string.h"
 #include "third_party/blink/public/web/web_autofill_client.h"
 #include "third_party/blink/public/web/web_css_origin.h"
@@ -500,7 +502,12 @@ class Edits : public content::RenderFrameObserver,
     }
   }
 
-  void Free() override { next_free_ = true; }
+  void Allow(bool free, bool fonts) override {
+    next_free_ = free;
+#if BUILDFLAG(IS_MAC)
+    blink::ShowOwnFonts(fonts);
+#endif
+  }
 
   void Put() {
     blink::WebDocument page = render_frame()->GetWebFrame()->GetDocument();

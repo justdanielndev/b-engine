@@ -43,18 +43,33 @@ std::map<std::string, std::string, std::less<>>& Styles() {
   return *all;
 }
 
-std::set<std::string, std::less<>>& Freed() {
-  static base::NoDestructor<std::set<std::string, std::less<>>> all;
+using Hosts = std::set<std::string, std::less<>>;
+
+Hosts& Freed() {
+  static base::NoDestructor<Hosts> all;
   return *all;
 }
 
-bool IsFreed(const GURL& url) {
-  if (Freed().empty() || !url.SchemeIsHTTPOrHTTPS()) {
+Hosts& Lettered() {
+  static base::NoDestructor<Hosts> all;
+  return *all;
+}
+
+bool& EverLettered() {
+  static bool ever = false;
+  return ever;
+}
+
+bool IsIn(const Hosts& all, const GURL& url) {
+  if (all.empty() || !url.SchemeIsHTTPOrHTTPS()) {
     return false;
+  }
+  if (all.contains("*")) {
+    return true;
   }
   const std::string host = url.GetHost();
   for (std::string_view rest = host; !rest.empty();) {
-    if (Freed().contains(rest)) {
+    if (all.contains(rest)) {
       return true;
     }
     const size_t dot = rest.find('.');
@@ -64,6 +79,22 @@ bool IsFreed(const GURL& url) {
     rest.remove_prefix(dot + 1);
   }
   return false;
+}
+
+bool ReadHosts(EngineText sites, Hosts& to) {
+  Hosts next;
+  for (std::string_view one :
+       base::SplitStringPiece(View(sites), " \n", base::TRIM_WHITESPACE,
+                              base::SPLIT_WANT_NONEMPTY)) {
+    const GURL url("https://" + std::string(one) + "/");
+    if ((one != "*" && (!url.is_valid() || url.GetHost() != one)) ||
+        next.size() >= kMostSites) {
+      return false;
+    }
+    next.emplace(one);
+  }
+  to = std::move(next);
+  return true;
 }
 
 bool& Used() {
@@ -116,10 +147,11 @@ void Dress(content::NavigationHandle* handle) {
     return;
   }
   content::RenderFrameHost* frame = handle->GetRenderFrameHost();
-  if (IsFreed(handle->GetURL()) && frame->IsRenderFrameLive()) {
+  const bool free = IsIn(Freed(), handle->GetURL());
+  if ((free || EverLettered()) && frame->IsRenderFrameLive()) {
     mojo::AssociatedRemote<mojom::Edits> edits;
     frame->GetRemoteAssociatedInterfaces()->GetInterface(&edits);
-    edits->Free();
+    edits->Allow(free, IsIn(Lettered(), handle->GetURL()));
   }
   if (!Used() ||
       handle->GetWebContents()->GetBrowserContext()->IsOffTheRecord()) {
@@ -282,18 +314,14 @@ bool EnginePick(EngineTab tab, bool on) {
 
 bool EngineFree(EngineText sites) {
   CHECK_CURRENTLY_ON(content::BrowserThread::UI);
-  std::set<std::string, std::less<>> next;
-  for (std::string_view one :
-       base::SplitStringPiece(engine::View(sites), " \n",
-                              base::TRIM_WHITESPACE,
-                              base::SPLIT_WANT_NONEMPTY)) {
-    const GURL url("https://" + std::string(one) + "/");
-    if (!url.is_valid() || url.GetHost() != one ||
-        next.size() >= engine::kMostSites) {
-      return false;
-    }
-    next.emplace(one);
+  return engine::ReadHosts(sites, engine::Freed());
+}
+
+bool EngineFonts(EngineText sites) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  if (!engine::ReadHosts(sites, engine::Lettered())) {
+    return false;
   }
-  engine::Freed() = std::move(next);
+  engine::EverLettered() |= !engine::Lettered().empty();
   return true;
 }
