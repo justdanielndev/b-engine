@@ -32,6 +32,9 @@ inline constexpr uint8_t kPervasivePatternsZstd[] = {%s};
 '''
 
 CUTS = {
+    'tools/gritsettings/resource_ids.spec': [
+        ('  "SRCDIR": "../..",\n', '  "SRCDIR":  "../..",\n'),
+    ],
     'extensions/BUILD.gn': [
         ('    "//build:chromeos_buildflags",\n    "//chrome/common:buildflags",\n',
          '    "//build:chromeos_buildflags",\n'),
