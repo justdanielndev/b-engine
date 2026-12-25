@@ -4,6 +4,7 @@
 #include "content/public/browser/web_contents.h"
 #include "engine/addons.h"
 #include "engine/addons_inside.h"
+#include "engine/pane.h"
 #include "engine/tab.h"
 #include "extensions/browser/api/execute_code_function.h"
 #include "extensions/browser/extension_api_frame_id_map.h"
@@ -92,7 +93,9 @@ class Inject : public extensions::ExecuteCodeFunction {
 
   content::WebContents* Target() const {
     content::WebContents* found = TabNumbered(browser_context(), tab_);
-    return found && !IsCovered(found->GetPrimaryMainFrame()) ? found : nullptr;
+    return found && !IsCovered(found->GetPrimaryMainFrame())
+               ? ForAddon(found, extension_id())
+               : nullptr;
   }
 
   const bool adds_style_;

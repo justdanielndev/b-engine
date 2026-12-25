@@ -26,6 +26,7 @@
 #include "engine/addons_inside.h"
 #include "engine/client.h"
 #include "engine/host.h"
+#include "engine/pane.h"
 #include "engine/tab.h"
 #include "extensions/browser/event_router.h"
 #include "extensions/browser/extension_action.h"
@@ -466,6 +467,9 @@ bool Press(WebContents* contents,
     return false;
   }
   BrowserContext* context = contents->GetBrowserContext();
+  if (IsPaned(addon.id())) {
+    StartPane(contents->GetPrimaryMainFrame());
+  }
   ExtensionAction* button = ButtonOf(context, addon);
   const int tab = NumberOf(contents);
   if (!button || !button->GetIsVisible(tab)) {

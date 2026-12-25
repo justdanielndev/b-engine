@@ -16,6 +16,7 @@
 #include "content/public/browser/web_contents_user_data.h"
 #include "engine/addons.h"
 #include "engine/addons_inside.h"
+#include "engine/pane.h"
 #include "extensions/browser/extension_api_frame_id_map.h"
 #include "extensions/common/api/extension_types.h"
 #include "extensions/common/extension.h"
@@ -281,8 +282,10 @@ Action GetFrame(Call& call) {
   if (const std::string* document = wish->FindString("documentId")) {
     const Frames::DocumentId id = Frames::DocumentIdFromString(*document);
     frame = id ? Frames::Get()->GetRenderFrameHostByDocumentId(id) : nullptr;
-  } else if (WebContents* contents = TabNumbered(
-                 call.browser_context(), wish->FindInt("tabId").value_or(-1))) {
+  } else if (WebContents* contents = ForAddon(
+                 TabNumbered(call.browser_context(),
+                             wish->FindInt("tabId").value_or(-1)),
+                 call.extension_id())) {
     frame = Frames::GetRenderFrameHostById(
         contents, wish->FindInt("frameId").value_or(0));
   }
@@ -295,10 +298,11 @@ Action GetFrame(Call& call) {
 
 Action GetAllFrames(Call& call) {
   const base::DictValue* wish = call.Dict(0);
-  WebContents* contents = wish
-                              ? TabNumbered(call.browser_context(),
-                                            wish->FindInt("tabId").value_or(-1))
-                              : nullptr;
+  WebContents* contents =
+      wish ? ForAddon(TabNumbered(call.browser_context(),
+                                  wish->FindInt("tabId").value_or(-1)),
+                      call.extension_id())
+           : nullptr;
   if (!contents || IsCovering(contents->GetPrimaryMainFrame())) {
     return call.Give(base::Value());
   }

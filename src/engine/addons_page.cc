@@ -1,5 +1,6 @@
 #include "engine/addons_page.h"
 
+#include <algorithm>
 #include <memory>
 #include <map>
 #include <set>
@@ -50,6 +51,8 @@
 #include "third_party/blink/public/platform/web_url.h"
 #include "third_party/blink/public/web/web_document.h"
 #include "third_party/blink/public/web/web_element.h"
+#include "third_party/blink/public/web/web_form_control_element.h"
+#include "third_party/blink/public/web/web_form_element.h"
 #include "third_party/blink/public/web/web_frame.h"
 #include "third_party/blink/public/web/web_local_frame.h"
 #include "third_party/blink/public/web/web_security_policy.h"
@@ -131,6 +134,9 @@ class Binder : public content::RenderFrameObserver,
       if (above && !above->awake_) {
         waits_ = next_waits_ = above->waits_;
       }
+      if (above) {
+        out_ = next_out_ = above->out_;
+      }
     }
   }
 
@@ -138,9 +144,11 @@ class Binder : public content::RenderFrameObserver,
   bool covered() const { return covered_; }
   void Touch() { touched_ = true; }
   bool MustWait(const std::string& id) const {
-    return !awake_ && waits_.contains(id);
+    return out_.contains(id) || (!awake_ && waits_.contains(id));
   }
-  bool sleeps() const { return !awake_ && !waits_.empty(); }
+  bool sleeps() const {
+    return !awake_ && !(waits_.empty() && out_.empty());
+  }
 
   void Rouse() {
     if (!fields_) {
@@ -167,8 +175,10 @@ class Binder : public content::RenderFrameObserver,
     Bounded() = {addons.begin(), addons.end()};
   }
 
-  void Wait(const std::vector<std::string>& addons) override {
+  void Wait(const std::vector<std::string>& addons,
+            const std::vector<std::string>& out) override {
     next_waits_ = {addons.begin(), addons.end()};
+    next_out_ = {out.begin(), out.end()};
   }
 
   void Wake() override {
@@ -183,6 +193,7 @@ class Binder : public content::RenderFrameObserver,
 
   void DidCreateNewDocument() override {
     waits_ = std::exchange(next_waits_, {});
+    out_ = std::exchange(next_out_, {});
     awake_ = false;
     covered_ = next_;
     touched_ = false;
@@ -198,6 +209,8 @@ class Binder : public content::RenderFrameObserver,
 
   std::set<std::string> waits_;
   std::set<std::string> next_waits_;
+  std::set<std::string> out_;
+  std::set<std::string> next_out_;
   bool awake_ = false;
   bool covered_ = false;
   bool next_ = false;
@@ -233,6 +246,23 @@ extensions::ExtensionsRendererClient* All() {
   return extensions::ExtensionsRendererClient::Get();
 }
 
+bool HasPassword(const std::vector<blink::WebFormControlElement>& fields) {
+  return std::ranges::any_of(
+      fields, [](const blink::WebFormControlElement& one) {
+        return one.FormControlType() ==
+               blink::mojom::FormControlType::kInputPassword;
+      });
+}
+
+bool AsksPassword(const blink::WebDocument& page) {
+  return HasPassword(page.UnassociatedFormControls()) ||
+         std::ranges::any_of(page.GetOutermostForms(),
+                             [](const blink::WebFormElement& form) {
+                               return HasPassword(
+                                   form.GetFormControlElements());
+                             });
+}
+
 }
 
 void AddonRenderer::StartAddons() {
@@ -257,9 +287,7 @@ void AddonRenderer::Stir(content::RenderFrame* frame, bool clicked) {
   if (!clicked) {
     blink::WebLocalFrame* web = frame->GetWebFrame();
     if (web->IsCrossOriginToOutermostMainFrame() ||
-        web->GetDocument()
-            .QuerySelector(blink::WebString::FromAscii("input[type=password]"))
-            .IsNull()) {
+        !AsksPassword(web->GetDocument())) {
       return;
     }
   }

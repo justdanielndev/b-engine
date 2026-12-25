@@ -62,6 +62,7 @@
 #include "engine/listen.h"
 #include "engine/media.h"
 #include "engine/own.h"
+#include "engine/pane.h"
 #include "engine/passkey.h"
 #include "engine/print.h"
 #include "engine/profile.h"
@@ -632,6 +633,10 @@ Client::WillCreateURLLoaderRequestInterceptors(
     bool keep_plain,
     scoped_refptr<base::SequencedTaskRunner> runner) {
   std::vector<std::unique_ptr<content::URLLoaderRequestInterceptor>> list;
+  if (auto answer = AnswerPane(frame)) {
+    list.push_back(std::move(answer));
+    return list;
+  }
   content::WebContents* contents =
       content::WebContents::FromFrameTreeNodeId(frame);
   if ((secure_first_ ||

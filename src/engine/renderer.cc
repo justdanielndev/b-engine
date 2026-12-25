@@ -36,6 +36,7 @@
 #include "content/public/utility/utility_thread.h"
 #include "content/public/renderer/render_frame_observer.h"
 #include "engine/addons_page.h"
+#include "engine/copies.h"
 #include "engine/fields.mojom.h"
 #include "engine/hidden.h"
 #include "engine/hidden.mojom.h"
@@ -574,12 +575,18 @@ class Renderer : public AddonRenderer,
     blink::g_wanted_keys = &Wants;
   }
 
+  void RunScriptsAtDocumentEnd(content::RenderFrame* frame) override {
+    DrawCopies(frame);
+    AddonRenderer::RunScriptsAtDocumentEnd(frame);
+  }
+
   void RenderFrameCreated(content::RenderFrame* frame) override {
     AddFrame(frame);
     new SpellCheckProvider(frame, spelling_.get());
     new Suggestions(frame);
     new Known(frame);
     new Edits(frame);
+    AddCopies(frame);
     new printing::PrintRenderFrameHelper(frame,
                                          std::make_unique<PrintDelegate>());
   }
