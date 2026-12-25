@@ -191,7 +191,9 @@ void Permissions::RequestPermissionsFromCurrentDocument(
     std::move(finish).Run(false, std::string());
     return;
   }
-  Ask(tab, EngineAskPermission, requester.Serialize(), names,
+  Ask(tab, EngineAskPermission, requester.Serialize(),
+      names + std::string(1, '\0') +
+          (request.user_gesture ? "clicked" : "unasked"),
       std::move(finish));
 }
 
@@ -381,12 +383,29 @@ bool Downloads::DetermineDownloadTarget(
   return true;
 }
 
+class Marks : public quarantine::mojom::Quarantine {
+ public:
+  void QuarantineFile(const base::FilePath& file,
+                      const GURL& source,
+                      const GURL& referrer,
+                      const std::optional<url::Origin>& from,
+                      const std::string& client,
+                      QuarantineFileCallback done) override {
+    real_.QuarantineFile(file, source.GetWithEmptyPath(),
+                         referrer.GetWithEmptyPath(), from, client,
+                         std::move(done));
+  }
+
+ private:
+  quarantine::QuarantineImpl real_;
+};
+
 download::QuarantineConnectionCallback
 Downloads::GetQuarantineConnectionCallback() {
   return base::BindRepeating(
       [](mojo::PendingReceiver<quarantine::mojom::Quarantine> receiver) {
         mojo::MakeSelfOwnedReceiver(
-            std::make_unique<quarantine::QuarantineImpl>(),
+            std::make_unique<Marks>(),
             std::move(receiver));
       });
 }

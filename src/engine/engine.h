@@ -73,6 +73,7 @@ typedef enum : uint32_t {
   EngineIsRouted = 1 << 18,
   EngineIsAddon = 1 << 19,
   EngineLacksKeys = 1 << 20,
+  EngineIsKept = 1 << 21,
 } EngineState;
 
 typedef enum : uint32_t {
@@ -106,6 +107,7 @@ typedef enum : uint32_t {
   EnginePrevious,
   EnginePopOut,
   EnginePopIn,
+  EngineKept,
 } EngineAction;
 
 typedef enum : uint32_t {
@@ -507,6 +509,9 @@ ENGINE_EXPORT void EnginePack(EngineTab tab,
                               EngineTextDone _Nonnull done);
 ENGINE_EXPORT void EngineUnpack(EngineTab tab,
                                 EngineText parcel,
+                                void* _Nullable context,
+                                EngineTextDone _Nonnull done);
+ENGINE_EXPORT void EngineLinkTo(EngineTab tab,
                                 void* _Nullable context,
                                 EngineTextDone _Nonnull done);
 ENGINE_EXPORT bool EngineSavePage(EngineTab tab, EngineText file);

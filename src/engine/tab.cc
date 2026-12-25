@@ -27,6 +27,7 @@
 #include "base/values.h"
 #include "components/input/native_web_keyboard_event.h"
 #include "components/printing/browser/print_composite_client.h"
+#include "components/shared_highlighting/core/common/shared_highlighting_metrics.h"
 #include "components/viz/common/frame_sinks/copy_output_result.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/browser_thread.h"
@@ -78,11 +79,14 @@
 #include "engine/profile.h"
 #include "engine/shield.h"
 #include "engine/tools.h"
+#include "mojo/public/cpp/bindings/callback_helpers.h"
+#include "mojo/public/cpp/bindings/remote.h"
 #include "net/base/net_errors.h"
 #include "net/cert/cert_status_flags.h"
 #include "net/cert/x509_certificate.h"
 #include "net/cert/x509_util.h"
 #include "net/http/http_response_headers.h"
+#include "services/service_manager/public/cpp/interface_provider.h"
 #include "third_party/blink/public/common/context_menu_data/context_menu_data.h"
 #include "third_party/blink/public/common/context_menu_data/edit_flags.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
@@ -96,6 +100,7 @@
 #include "third_party/blink/public/mojom/frame/find_in_page.mojom.h"
 #include "third_party/blink/public/mojom/frame/media_player_action.mojom.h"
 #include "third_party/blink/public/mojom/input/pointer_lock_result.mojom.h"
+#include "third_party/blink/public/mojom/link_to_text/link_to_text.mojom.h"
 #include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
 #include "third_party/blink/public/mojom/peerconnection/webrtc_ip_handling_policy.mojom.h"
 #include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
@@ -516,6 +521,62 @@ void Tab::ForEach(
   }
 }
 
+void LinkTo(content::RenderFrameHost* frame,
+            base::OnceCallback<void(const std::string&)> done) {
+  using Receiver = blink::mojom::TextFragmentReceiver;
+  auto made = base::BindOnce(
+      [](GURL url, base::OnceCallback<void(const std::string&)> done,
+         const std::string& words) {
+        if (words.empty()) {
+          std::move(done).Run(url.spec());
+          return;
+        }
+        GURL::Replacements replace;
+        const std::string ref = url.GetRef() + ":~:text=" + words;
+        replace.SetRefStr(ref);
+        std::move(done).Run(url.ReplaceComponents(replace).spec());
+      },
+      frame->GetLastCommittedURL(), std::move(done));
+  mojo::Remote<Receiver> maker;
+  frame->GetRemoteInterfaces()->GetInterface(maker.BindNewPipeAndPassReceiver());
+  Receiver* asked = maker.get();
+  asked->RequestSelectorForSelection(
+      mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindOnce(
+              [](mojo::Remote<Receiver> maker,
+                 base::OnceCallback<void(const std::string&)> made,
+                 const std::string& words,
+                 shared_highlighting::LinkGenerationError,
+                 shared_highlighting::LinkGenerationReadyStatus) {
+                if (!words.empty() || !maker.is_bound() ||
+                    !maker.is_connected()) {
+                  std::move(made).Run(words);
+                  return;
+                }
+                Receiver* asked = maker.get();
+                asked->RequestSelectorForViewportCenter(
+                    mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                        base::BindOnce(
+                            [](mojo::Remote<Receiver> maker,
+                               base::OnceCallback<void(const std::string&)>
+                                   made,
+                               const std::string& words,
+                               shared_highlighting::LinkGenerationError,
+                               shared_highlighting::LinkGenerationReadyStatus) {
+                              std::move(made).Run(words);
+                            },
+                            std::move(maker), std::move(made)),
+                        std::string(),
+                        shared_highlighting::LinkGenerationError::kUnknown,
+                        shared_highlighting::LinkGenerationReadyStatus::
+                            kRequestedAfterReady));
+              },
+              std::move(maker), std::move(made)),
+          std::string(), shared_highlighting::LinkGenerationError::kUnknown,
+          shared_highlighting::LinkGenerationReadyStatus::
+              kRequestedAfterReady));
+}
+
 Tab::Tab(EngineTab id, std::unique_ptr<content::WebContents> contents)
     : content::WebContentsObserver(contents.get()),
       id_(id),
@@ -579,6 +640,18 @@ void Tab::Do(EngineAction action) {
       return;
     case EngineReload:
       history.Reload(content::ReloadType::NORMAL, true);
+      return;
+    case EngineKept:
+      if (problem_ && history.GetLastCommittedEntry() &&
+          !history.GetLastCommittedEntry()->GetHasPostData()) {
+        content::NavigationEntry* entry = history.GetLastCommittedEntry();
+        auto context = content::NavigationEntryRestoreContext::Create();
+        entry->SetPageState(blink::PageState::CreateFromURL(entry->GetURL()),
+                            context.get());
+        keeping_ = entry->GetUniqueID();
+        history.SetNeedsReload();
+        history.LoadIfNecessary();
+      }
       return;
     case EngineStop:
       contents_->Stop();
@@ -698,6 +771,7 @@ uint32_t Tab::State() {
   set(contents_->HasPictureInPictureVideo(), EngineIsFloating);
   set(Mate::Of(contents_.get()), EngineIsJoined);
   set(reopens_, EngineCanReopen);
+  set(kept_.has_value(), EngineIsKept);
   set(contents_->GetLastCommittedURL().SchemeIs(kAddonScheme), EngineIsAddon);
   set(LacksKeys(contents_->GetPrimaryMainFrame()), EngineLacksKeys);
   set(Routes::Get().Shows(contents_.get()), EngineIsRouted);
@@ -732,7 +806,10 @@ std::string Tab::Read(EngineChange what) {
       return base::NumberToString(match_) + "/" +
              base::NumberToString(matches_);
     case EngineProblem:
-      return problem_ ? net::ErrorToShortString(problem_) : std::string();
+      return kept_ ? "KEPT " + base::NumberToString(
+                                   kept_->InMillisecondsSinceUnixEpoch() / 1000)
+             : problem_ ? net::ErrorToShortString(problem_)
+                        : std::string();
     case EngineMotion:
       return motion_;
     case EngineShield:
@@ -1220,6 +1297,13 @@ void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
   LeaveQuestions(id_);
   locked_ = Addons::Relocks(handle);
   problem_ = handle->IsErrorPage() ? handle->GetNetErrorCode() : 0;
+  const int keeping = std::exchange(keeping_, 0);
+  kept_.reset();
+  if (keeping && !handle->IsErrorPage() && handle->WasResponseCached() &&
+      handle->GetNavigationEntry() && handle->GetResponseHeaders() &&
+      handle->GetNavigationEntry()->GetUniqueID() == keeping) {
+    kept_ = handle->GetResponseHeaders()->GetDateValue().value_or(base::Time());
+  }
   reopens_ = !handle->IsErrorPage() && !handle->IsPost() &&
              handle->GetRedirectChain().size() < 2 &&
              dropped_ != handle->GetNavigationId() &&
@@ -1967,4 +2051,24 @@ void EngineReplace(EngineTab tab, EngineText word) {
     found->web_contents()->ReplaceMisspelling(
         base::UTF8ToUTF16(engine::View(word)));
   }
+}
+
+void EngineLinkTo(EngineTab tab, void* context, EngineTextDone done) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  engine::Tab* found = engine::Tab::Find(tab);
+  content::RenderFrameHost* frame =
+      found && !found->locked()
+          ? found->web_contents()->GetPrimaryMainFrame()
+          : nullptr;
+  if (!frame || !frame->IsRenderFrameLive() ||
+      !frame->GetLastCommittedURL().SchemeIsHTTPOrHTTPS()) {
+    done(context, {});
+    return;
+  }
+  engine::LinkTo(frame, base::BindOnce(
+                            [](void* context, EngineTextDone done,
+                               const std::string& text) {
+                              done(context, engine::Text(text));
+                            },
+                            base::Unretained(context), base::Unretained(done)));
 }

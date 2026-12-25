@@ -983,6 +983,18 @@ void WebRequestEventRouter::ResolvePendingTarget(
          '  }\n'
          '  prefetch_url_loader_service_context_->CreatePrefetchLoaderAndStart(\n'),
     ],
+    'net/http/http_cache_transaction.cc': [
+        ('bool HttpCache::Transaction::MaybeRejectBasedOnEntryInMemoryData(\n'
+         '    uint8_t in_memory_info) {\n',
+         'bool HttpCache::Transaction::MaybeRejectBasedOnEntryInMemoryData(\n'
+         '    uint8_t in_memory_info) {\n'
+         '  if (request_->is_main_frame_navigation) {\n'
+         '    return false;\n'
+         '  }\n'),
+        ('  } else if (response_.was_cached) {\n',
+         '  } else if (response_.was_cached ||\n'
+         '             (entry_ && couldnt_conditionalize_request_ && !partial_)) {\n'),
+    ],
     'net/proxy_resolution/configured_proxy_resolution_service.cc': [
         ('  int rv = TryResolveSynchronously(url, ',
          '  if (proxy_delegate_) {\n'
