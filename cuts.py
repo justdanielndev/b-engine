@@ -295,7 +295,7 @@ CUTS = {
          '    next_state_ = STATE_GREET_WRITE;\n'
          '    return OK;\n'
          '  }\n'
-         '  if (read_data[0] == 0x01 && HasLogin(*transport_socket_)) {\n'
+         '  if (read_data[0] == 0x01 && !Socks5Login().first.empty()) {\n'
          '    if (read_data[1] != 0x00) {\n'
          '      return ERR_PROXY_AUTH_UNSUPPORTED;\n'
          '    }\n'

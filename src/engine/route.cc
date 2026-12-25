@@ -72,6 +72,14 @@ bool IsHome(const GURL& url) {
              [&](std::string_view end) { return host.ends_with(end); });
 }
 
+bool IsCut(int error) {
+  return error == net::ERR_CONNECTION_RESET ||
+         error == net::ERR_CONNECTION_CLOSED ||
+         error == net::ERR_CONNECTION_TIMED_OUT ||
+         error == net::ERR_TIMED_OUT || error == net::ERR_EMPTY_RESPONSE ||
+         error == net::ERR_SSL_PROTOCOL_ERROR;
+}
+
 bool IsMissing(int error) {
   return error == net::ERR_NAME_NOT_RESOLVED ||
          error == net::ERR_NAME_RESOLUTION_FAILED ||
@@ -88,16 +96,22 @@ class Names : public content::NavigationThrottle,
   ThrottleCheckResult WillFailRequest() override {
     content::NavigationHandle* handle = navigation_handle();
     const GURL& url = handle->GetURL();
-    if (Others().empty() || asked_ || !IsMissing(handle->GetNetErrorCode()) ||
-        !handle->IsInPrimaryMainFrame() || handle->IsPost() || IsHome(url) ||
-        Routes::Get().Has(url) || Routes::Get().Knows(url.GetHost())) {
+    const int error = handle->GetNetErrorCode();
+    cut_ = IsCut(error);
+    if (asked_ || !handle->IsInPrimaryMainFrame() || handle->IsPost() ||
+        IsHome(url) || Routes::Get().Has(url) ||
+        (!cut_ && (!IsMissing(error) || Others().empty() ||
+                   Routes::Get().Knows(url.GetHost())))) {
       return PROCEED;
     }
     asked_ = true;
-    net::DnsConfigOverrides overrides;
-    overrides.dns_over_https_config =
-        net::DnsOverHttpsConfig::FromString(Others());
-    overrides.secure_dns_mode = net::SecureDnsMode::kSecure;
+    std::optional<net::DnsConfigOverrides> overrides;
+    if (!cut_) {
+      overrides.emplace();
+      overrides->dns_over_https_config =
+          net::DnsOverHttpsConfig::FromString(Others());
+      overrides->secure_dns_mode = net::SecureDnsMode::kSecure;
+    }
     handle->GetWebContents()
         ->GetPrimaryMainFrame()
         ->GetStoragePartition()
@@ -124,9 +138,16 @@ class Names : public content::NavigationThrottle,
     std::vector<net::IPAddress> found;
     if (result == net::OK) {
       for (const net::IPEndPoint& one : addresses) {
-        if (one.address().IsPubliclyRoutable()) {
+        if (one.address().IsPubliclyRoutable() &&
+            std::ranges::find(found, one.address()) == found.end()) {
           found.push_back(one.address());
         }
+      }
+      if (cut_ && !found.empty()) {
+        const net::IPAddress bad =
+            navigation_handle()->GetSocketAddress().address();
+        const auto at = std::ranges::find(found, bad);
+        found.erase(at == found.end() ? found.begin() : at);
       }
     }
     if (found.empty()) {
@@ -166,6 +187,7 @@ class Names : public content::NavigationThrottle,
   }
 
   bool asked_ = false;
+  bool cut_ = false;
   base::OneShotTimer late_;
   mojo::Remote<network::mojom::HostResolver> resolver_;
   mojo::Receiver<network::mojom::ResolveHostClient> client_{this};
@@ -333,9 +355,7 @@ void Routes::Look() {
 }
 
 void WatchNames(content::NavigationThrottleRegistry& registry) {
-  if (!Others().empty()) {
-    registry.AddThrottle(std::make_unique<Names>(registry));
-  }
+  registry.AddThrottle(std::make_unique<Names>(registry));
 }
 
 }
