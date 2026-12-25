@@ -150,6 +150,7 @@ class Tab : public content::WebContentsDelegate,
                            bool final_update) override;
   void ReadyToCommitNavigation(content::NavigationHandle* handle) override;
   void DidFinishNavigation(content::NavigationHandle* handle) override;
+  void DidFirstVisuallyNonEmptyPaint() override;
   void OnCookiesAccessed(content::NavigationHandle* handle,
                          const content::CookieAccessDetails& details) override;
   void OnCookiesAccessed(content::RenderFrameHost* frame,

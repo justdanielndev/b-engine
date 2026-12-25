@@ -10,6 +10,7 @@
 #include "base/no_destructor.h"
 #include "base/rand_util.h"
 #include "base/run_loop.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
@@ -27,6 +28,8 @@
 #include "content/public/browser/page_navigator.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
+#include "content/public/browser/security_principal.h"
+#include "content/public/browser/site_instance.h"
 #include "content/public/browser/service_worker_version_base_info.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/storage_partition_config.h"
@@ -48,6 +51,7 @@
 #include "engine/host.h"
 #include "engine/keys.h"
 #include "engine/listen.h"
+#include "engine/own.h"
 #include "engine/passkey.h"
 #include "engine/print.h"
 #include "engine/profile.h"
@@ -265,6 +269,7 @@ void Client::Start() {
   location_ = MakeLocation();
   proxy_ = std::make_unique<Proxy>();
   SetUpCertificates();
+  SetUpOwn();
 }
 
 void Client::Stop() {
@@ -654,6 +659,36 @@ Client::CreatePrefetchServiceDelegate(content::BrowserContext* context) {
   return MakePrefetches(GetAcceptLangs(context));
 }
 
+bool Client::ShouldUseSpareRenderProcessHost(
+    content::BrowserContext* context,
+    const GURL& site,
+    std::optional<SpareProcessRefusedByEmbedderReason>& refused) {
+  if (IsOwn(site)) {
+    refused = SpareProcessRefusedByEmbedderReason::DefaultDisabled;
+    return false;
+  }
+  return content::ContentBrowserClient::ShouldUseSpareRenderProcessHost(
+      context, site, refused);
+}
+
+void Client::SiteInstanceGotProcessAndSite(content::SiteInstance* site) {
+  content::RenderProcessHost* host = site->GetProcess();
+  if (IsOwn(site->GetSecurityPrincipal().GetDeprecatedSiteURL()) &&
+      !host->IsInitializedAndNotDead()) {
+    own_.insert(host->GetDeprecatedID());
+  }
+}
+
+bool Client::IsSuitableHost(content::RenderProcessHost* host,
+                            const content::SecurityPrincipal& site) {
+  if (host->IsInitializedAndNotDead() &&
+      own_.contains(host->GetDeprecatedID()) !=
+          IsOwn(site.GetDeprecatedSiteURL())) {
+    return false;
+  }
+  return content::ContentBrowserClient::IsSuitableHost(host, site);
+}
+
 void Client::AppendExtraCommandLineSwitches(base::CommandLine* line,
                                             int process) {
   if (line->GetSwitchValueASCII(switches::kProcessType) !=
@@ -666,6 +701,13 @@ void Client::AppendExtraCommandLineSwitches(base::CommandLine* line,
     static const base::NoDestructor<std::string> seed(
         base::NumberToString(base::RandUint64()));
     line->AppendSwitchASCII("noise", *seed);
+  }
+  if (own_.contains(process)) {
+    const std::string before =
+        line->GetSwitchValueASCII(switches::kEnableBlinkFeatures);
+    line->AppendSwitchASCII(
+        switches::kEnableBlinkFeatures,
+        before.empty() ? kNext : base::StrCat({before, ",", kNext}));
   }
 }
 

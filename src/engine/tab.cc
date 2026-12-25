@@ -930,6 +930,10 @@ void Tab::ReadyToCommitNavigation(content::NavigationHandle* handle) {
   }
 }
 
+void Tab::DidFirstVisuallyNonEmptyPaint() {
+  Changed(EnginePainted);
+}
+
 void Tab::OnCookiesAccessed(content::NavigationHandle* handle,
                             const content::CookieAccessDetails& details) {
   if (handle->IsInPrimaryMainFrame() && Drops(details)) {
@@ -980,7 +984,7 @@ void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
     for (std::string_view one :
          base::SplitStringPiece(wanted, ",", base::TRIM_WHITESPACE,
                                 base::SPLIT_WANT_NONEMPTY)) {
-      if (one == "capture" || one == "tools") {
+      if (one == "capture" || one == "tools" || one == "agents") {
         shield_ += (shield_.empty() ? "" : ",") + std::string(one);
       }
     }

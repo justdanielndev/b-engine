@@ -45,6 +45,7 @@ typedef enum : uint32_t {
   EngineCertificate = 1 << 21,
   EngineProcess = 1 << 22,
   EngineTaken = 1 << 23,
+  EnginePainted = 1 << 24,
 } EngineChange;
 
 typedef enum : uint32_t {
@@ -444,6 +445,7 @@ ENGINE_EXPORT void EnginePush(EngineText site,
                               EngineText payload);
 ENGINE_EXPORT void EngineSay(EngineRequest page, EngineText code);
 ENGINE_EXPORT void EngineSet(EngineSetting setting, bool on);
+ENGINE_EXPORT bool EngineOwn(EngineText site, bool on);
 ENGINE_EXPORT bool EngineResolver(EngineText address);
 ENGINE_EXPORT void EngineRevoked(EngineText list);
 ENGINE_EXPORT bool EngineServe(EngineText site, bool on);

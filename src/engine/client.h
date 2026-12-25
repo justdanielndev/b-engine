@@ -2,6 +2,7 @@
 #define ENGINE_CLIENT_H_
 
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -178,6 +179,13 @@ class Client : public content::ContentBrowserClient,
   std::unique_ptr<content::PrefetchServiceDelegate>
   CreatePrefetchServiceDelegate(content::BrowserContext* context) override;
   void RenderProcessWillLaunch(content::RenderProcessHost* process) override;
+  bool ShouldUseSpareRenderProcessHost(
+      content::BrowserContext* context,
+      const GURL& site,
+      std::optional<SpareProcessRefusedByEmbedderReason>& refused) override;
+  void SiteInstanceGotProcessAndSite(content::SiteInstance* site) override;
+  bool IsSuitableHost(content::RenderProcessHost* host,
+                      const content::SecurityPrincipal& site) override;
   void AppendExtraCommandLineSwitches(base::CommandLine* line,
                                       int process) override;
   bool ShouldSandboxNetworkService() override;
@@ -220,6 +228,7 @@ class Client : public content::ContentBrowserClient,
   bool no_autoplay_ = false;
   bool still_ = false;
   bool disguise_ = false;
+  std::set<int> own_;
   std::set<GURL> cookie_sites_;
   std::set<url::Origin> popup_sites_;
   std::set<std::pair<url::Origin, url::Origin>> storage_;

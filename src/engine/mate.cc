@@ -217,6 +217,11 @@ std::string Written(const base::DictValue& value) {
   return base::WriteJson(value).value_or("{}");
 }
 
+bool Closed(content::WebContents* contents) {
+  Tab* tab = Tab::Find(Tab::IdOf(contents));
+  return tab && tab->Read(EngineShield).contains("agents");
+}
+
 struct Part {
   size_t index = 0;
   std::vector<std::string> lines;
@@ -441,6 +446,10 @@ void Mate::See(Seen seen) {
 }
 
 void Mate::Look(Done done) {
+  if (Closed(web_contents())) {
+    std::move(done).Run(std::string());
+    return;
+  }
   See(base::BindOnce(
       [](base::WeakPtr<Mate> self, Done done, std::vector<std::string> lines) {
         if (!self) {
@@ -458,6 +467,11 @@ void Mate::Look(Done done) {
 }
 
 void Mate::Act(base::DictValue what, Done done) {
+  if (Closed(web_contents())) {
+    std::move(done).Run(
+        Written(base::DictValue().Set("error", "private")));
+    return;
+  }
   tasks_.push_back({std::move(what), std::move(done)});
   Next();
 }

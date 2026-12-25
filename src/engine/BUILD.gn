@@ -73,6 +73,8 @@ source_set("library") {
     "mate.h",
     "media.cc",
     "media.h",
+    "own.cc",
+    "own.h",
     "passkey.cc",
     "passkey.h",
     "phone.cc",
