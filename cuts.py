@@ -103,6 +103,53 @@ ExtensionsBrowserClient::CreateUpdateClientConfigurator(
          '  virtual ~PermissionsData();\n\n'
          '  const ExtensionId& extension_id() const { return extension_id_; }\n'),
     ],
+    'third_party/blink/public/platform/web_font_rendering_client.h': [
+        ('namespace blink {\n', 'namespace blink {\n\nvoid ShowOwnFonts(bool on);\n'),
+    ],
+    'third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm': [
+        ('const FontPlatformData* FontCache::CreateFontPlatformData(\n',
+         'static std::atomic<bool> g_own_fonts = false;\n\n'
+         'void ShowOwnFonts(bool on) {\n'
+         '  if (g_own_fonts.exchange(on) != on) {\n'
+         '    FontCache::InvalidateFromAnyThread();\n'
+         '  }\n'
+         '}\n\n'
+         'static bool IsOwnFont(CTFontRef font) {\n'
+         '  ScopedCFTypeRef<CFTypeRef> url(\n'
+         '      CTFontCopyAttribute(font, kCTFontURLAttribute));\n'
+         '  NSString* path =\n'
+         '      base::apple::ObjCCast<NSURL>((__bridge id)url.get()).path;\n'
+         '  if (!path || [path hasPrefix:@"/System/"]) {\n'
+         '    return false;\n'
+         '  }\n'
+         '  for (NSString* folder in\n'
+         '       @[ @"/System/Library/Fonts", @"/System/Library/Fonts/Supplemental" ]) {\n'
+         '    NSString* twin =\n'
+         '        [folder stringByAppendingPathComponent:path.lastPathComponent];\n'
+         '    if (access(twin.fileSystemRepresentation, F_OK) == 0) {\n'
+         '      return false;\n'
+         '    }\n'
+         '  }\n'
+         '  return true;\n'
+         '}\n\n'
+         'const FontPlatformData* FontCache::CreateFontPlatformData(\n'),
+        ('        font_description.Style(), font_description.Stretch(), size);\n'
+         '  }\n'
+         '  if (!matched_font)\n'
+         '    return nullptr;\n',
+         '        font_description.Style(), font_description.Stretch(), size);\n'
+         '  }\n'
+         '  if (!matched_font)\n'
+         '    return nullptr;\n'
+         '  if (!g_own_fonts && creation_params.Family() != font_family_names::kSystemUi &&\n'
+         '      IsOwnFont(matched_font.get())) {\n'
+         '    return nullptr;\n'
+         '  }\n'),
+        ('#include <memory>\n', '#include <unistd.h>\n\n#include <atomic>\n#include <memory>\n'),
+        ('#include "third_party/blink/public/platform/platform.h"\n',
+         '#include "third_party/blink/public/platform/platform.h"\n'
+         '#include "third_party/blink/public/platform/web_font_rendering_client.h"\n'),
+    ],
     'third_party/leveldatabase/env_chromium.h': [
         ('class LEVELDB_EXPORT ChromiumEnv : public leveldb::Env {\n',
          'struct Sealed {\n'
@@ -173,6 +220,17 @@ ExtensionsBrowserClient::CreateUpdateClientConfigurator(
          '    *size = g_seal->Look(file).size;\n'
          '  } else {\n'
          '    *size = static_cast<uint64_t>(info->size);\n'),
+        ('                              leveldb::Logger** result) {\n'
+         '  *result = nullptr;\n'
+         '  FilePath path = FilePath::FromUTF8Unsafe(fname);\n',
+         '                              leveldb::Logger** result) {\n'
+         '  *result = nullptr;\n'
+         '  FilePath path = FilePath::FromUTF8Unsafe(fname);\n'
+         '  if (g_seal) {\n'
+         '    filesystem_->DeleteFile(path);\n'
+         '    filesystem_->DeleteFile(path.AddExtensionASCII("old"));\n'
+         '    return Status::NotSupported(fname);\n'
+         '  }\n'),
         ('  *result = new ChromiumSequentialFile(fname, std::move(open_result));\n',
          '  *result = g_seal\n'
          '                ? g_seal->Read(std::move(open_result))\n'
@@ -1207,6 +1265,109 @@ void WebRequestEventRouter::ResolvePendingTarget(
          '}\n\n'
          'bool DbStatus::IsCorruption() const {\n'),
     ],
+    'components/services/storage/dom_storage/leveldb/dom_storage_database_leveldb.h': [
+        ('  leveldb::DB* GetLevelDBDatabase(\n'
+         '      base::PassKey<DomStorageBatchOperationLevelDB> key) const;\n',
+         '  leveldb::DB* GetLevelDBDatabase(\n'
+         '      base::PassKey<DomStorageBatchOperationLevelDB> key) const;\n'
+         '  DbStatus WriteOrKeep(leveldb::WriteBatch* batch);\n'
+         '  const leveldb::WriteBatch* late() const { return late_.get(); }\n'),
+        ('  std::unique_ptr<leveldb::DB> db_;\n',
+         '  void WriteLate();\n\n'
+         '  std::unique_ptr<leveldb::DB> db_;\n'
+         '  std::unique_ptr<leveldb::WriteBatch> late_;\n'
+         '  bool waiting_ = false;\n'),
+        ('namespace leveldb {\nclass DB;\n',
+         'namespace leveldb {\nclass DB;\nclass WriteBatch;\n'),
+    ],
+    'components/services/storage/dom_storage/leveldb/dom_storage_database_leveldb.cc': [
+        ('DomStorageDatabaseLevelDB::~DomStorageDatabaseLevelDB() {\n',
+         'DbStatus DomStorageDatabaseLevelDB::WriteOrKeep(leveldb::WriteBatch* batch) {\n'
+         '  if (late_) {\n'
+         '    if (late_->ApproximateSize() < (64u << 20)) {\n'
+         '      late_->Append(*batch);\n'
+         '    }\n'
+         '    batch = late_.get();\n'
+         '  }\n'
+         '  leveldb::Status status =\n'
+         '      db_ ? db_->Write(leveldb::WriteOptions(), batch)\n'
+         '          : leveldb_env::OpenDB(options_, name_, &db_);\n'
+         '  if (name_.empty() || (!late_ && !FromLevelDBStatus(status).IsFull())) {\n'
+         '    return FromLevelDBStatus(status);\n'
+         '  }\n'
+         '  if (!status.ok() && db_) {\n'
+         '    const std::string probe = name_ + "/ROOM";\n'
+         '    const bool room =\n'
+         '        leveldb::WriteStringToFile(options_.env, std::string(1 << 20, 0), probe)\n'
+         '            .ok();\n'
+         '    options_.env->RemoveFile(probe);\n'
+         '    if (room) {\n'
+         '      db_.reset();\n'
+         '      status = leveldb_env::OpenDB(options_, name_, &db_);\n'
+         '      if (status.ok()) {\n'
+         '        status = db_->Write(leveldb::WriteOptions(), batch);\n'
+         '      }\n'
+         '    }\n'
+         '  } else if (status.ok() && late_ && db_) {\n'
+         '    status = db_->Write(leveldb::WriteOptions(), batch);\n'
+         '  }\n'
+         '  if (status.ok()) {\n'
+         '    late_.reset();\n'
+         '    return DbStatus::OK();\n'
+         '  }\n'
+         '  if (!late_) {\n'
+         '    late_ = std::make_unique<leveldb::WriteBatch>(*batch);\n'
+         '  }\n'
+         '  if (!waiting_) {\n'
+         '    waiting_ = true;\n'
+         '    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(\n'
+         '        FROM_HERE,\n'
+         '        base::BindOnce(&DomStorageDatabaseLevelDB::WriteLate,\n'
+         '                       weak_factory_.GetWeakPtr()),\n'
+         '        base::Seconds(10));\n'
+         '  }\n'
+         '  return DbStatus::IOError("NO_SPACE");\n'
+         '}\n\n'
+         'void DomStorageDatabaseLevelDB::WriteLate() {\n'
+         '  waiting_ = false;\n'
+         '  if (late_) {\n'
+         '    leveldb::WriteBatch none;\n'
+         '    WriteOrKeep(&none);\n'
+         '  }\n'
+         '}\n\n'
+         'DomStorageDatabaseLevelDB::~DomStorageDatabaseLevelDB() {\n'
+         '  WriteLate();\n'),
+        ('#include "third_party/leveldatabase/src/include/leveldb/status.h"\n',
+         '#include "third_party/leveldatabase/src/include/leveldb/status.h"\n'
+         '#include "third_party/leveldatabase/src/include/leveldb/write_batch.h"\n'),
+    ],
+    'components/services/storage/dom_storage/leveldb/dom_storage_batch_operation_leveldb.cc': [
+        ('  return FromLevelDBStatus(db->Write(leveldb::WriteOptions(), &write_batch_));\n',
+         '  return database_->WriteOrKeep(&write_batch_);\n'),
+        ('        write_batch_.Delete(key);\n'
+         '      });\n'
+         '  return status;\n',
+         '        write_batch_.Delete(key);\n'
+         '      });\n'
+         '  if (database_->late()) {\n'
+         '    struct Late : leveldb::WriteBatch::Handler {\n'
+         '      void Put(const leveldb::Slice& key, const leveldb::Slice&) override {\n'
+         '        if (key.starts_with(prefix)) {\n'
+         '          to->Delete(key);\n'
+         '        }\n'
+         '      }\n'
+         '      void Delete(const leveldb::Slice&) override {}\n'
+         '      leveldb::Slice prefix;\n'
+         '      raw_ptr<leveldb::WriteBatch> to;\n'
+         '    } late;\n'
+         '    late.prefix = MakeSlice(prefix);\n'
+         '    late.to = &write_batch_;\n'
+         '    database_->late()->Iterate(&late);\n'
+         '  }\n'
+         '  return status;\n'),
+        ('#include "base/types/pass_key.h"\n',
+         '#include "base/memory/raw_ptr.h"\n#include "base/types/pass_key.h"\n'),
+    ],
     'components/services/storage/dom_storage/local_storage_impl.cc': [
         ('  if (!outcome.open_status.ok()) {\n',
          '  if (!in_memory_ && outcome.open_status.IsFull()) {\n'
@@ -1813,7 +1974,10 @@ namespace blink {
          '          context_params->file_paths->data_directory.path();\n'
          '      context_params->file_paths->shared_dictionary_directory =\n'
          '          (own.empty() ? partition_path_ : own.DirName())\n'
-         '              .Append(FILE_PATH_LITERAL("Shared Dictionary"));\n'),
+         '              .Append(FILE_PATH_LITERAL("Shared Dictionary"));\n'
+         '      if (leveldb_env::g_seal) {\n'
+         '        context_params->file_paths->shared_dictionary_directory.reset();\n'
+         '      }\n'),
     ],
     'content/browser/browser_main_loop.cc': [
         ('    RegisterContentWebUIConfigs();\n', ''),

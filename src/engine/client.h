@@ -154,6 +154,11 @@ class Client : public AddonClient,
   GetWebAuthenticationRequestDelegate(
       content::RenderFrameHost* frame) override;
   content::WebAuthenticationDelegate* GetWebAuthenticationDelegate() override;
+  void IsClipboardCopyAllowedByPolicy(
+      const content::ClipboardEndpoint& source,
+      const ui::ClipboardMetadata& metadata,
+      const content::ClipboardPasteData& data,
+      IsClipboardCopyAllowedCallback callback) override;
   void OverrideWebPreferences(content::WebContents* contents,
                               content::SiteInstance& site,
                               blink::web_pref::WebPreferences* prefs) override;

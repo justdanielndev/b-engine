@@ -137,7 +137,14 @@ class Reader : public leveldb::SequentialFile {
       return Status::Corruption("sealed file");
     }
     const std::string_view part = std::string_view(all_.text).substr(at_, some);
-    *result = Slice(part.data(), part.size());
+    if (some < n && all_.damaged) {
+      base::span<char> out = UNSAFE_BUFFERS(base::span(scratch, n));
+      out.first(some).copy_from(base::span(part));
+      std::ranges::fill(out.subspan(some), 0);
+      *result = Slice(scratch, n);
+    } else {
+      *result = Slice(part.data(), part.size());
+    }
     at_ += some;
     return Status::OK();
   }
@@ -229,17 +236,34 @@ class Writer : public leveldb::WritableFile {
     lock_.emplace(leveldb_env::g_seal_key, past_.salt);
   }
 
-  ~Writer() override { Put(true); }
+  ~Writer() override {
+    if (!failed_) {
+      Put(true);
+    }
+  }
 
   Status Append(const Slice& data) override {
-    if (ended_ || waiting_.size() > kTooMuch) {
+    if (ended_) {
       return Status::IOError("sealed file");
     }
     waiting_.append(data.data(), data.size());
-    return table_ || waiting_.size() > kMost ? Put(false) : Status::OK();
+    if (table_) {
+      return Put(false);
+    }
+    if (waiting_.size() > kTooMuch) {
+      ended_ = true;
+      waiting_.clear();
+      return Status::IOError("sealed file");
+    }
+    if (waiting_.size() > kMost) {
+      Put(false);
+    }
+    return Status::OK();
   }
 
-  Status Flush() override { return table_ ? Status::OK() : Put(true); }
+  Status Flush() override {
+    return table_ ? Status::OK() : Put(true);
+  }
 
   Status Sync() override {
     const Status status = Put(true);
@@ -254,6 +278,9 @@ class Writer : public leveldb::WritableFile {
 
  private:
   Status Put(bool all) {
+    if (ended_ && !table_) {
+      return Status::IOError("sealed file");
+    }
     const size_t most = table_ ? kBlock : kMost;
     base::span<const uint8_t> rest = base::as_byte_span(waiting_);
     Status status;
@@ -277,6 +304,7 @@ class Writer : public leveldb::WritableFile {
         rest = rest.subspan(one.size());
       }
     }
+    failed_ = !status.ok();
     waiting_.erase(0, waiting_.size() - rest.size());
     return status;
   }
@@ -287,6 +315,7 @@ class Writer : public leveldb::WritableFile {
   std::optional<Lock> lock_;
   std::string waiting_;
   bool ended_ = false;
+  bool failed_ = false;
 };
 
 class Files : public leveldb_env::Seal {

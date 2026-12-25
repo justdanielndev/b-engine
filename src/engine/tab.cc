@@ -831,6 +831,8 @@ std::string Tab::Read(EngineChange what) {
       return Certificate();
     case EnginePicked:
       return picking_ ? picking_->found() : std::string();
+    case EngineCopied:
+      return copied_;
     case EngineSize:
       return size_.IsEmpty() ? std::string()
                              : base::StringPrintf("%d,%d", size_.width(),

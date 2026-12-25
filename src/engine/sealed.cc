@@ -115,7 +115,8 @@ mojo::PendingRemote<network::mojom::CacheEncryptionProvider> SealCache() {
 
 void SealDisk() {
   if (Seals()) {
-    for (const char* plain : {"Web/Cache", "Default/Code Cache"}) {
+    for (const char* plain : {"Web/Cache", "Web/Shared Dictionary",
+                              "Default/Code Cache"}) {
       base::ThreadPool::PostTask(
           FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
           base::GetDeletePathRecursivelyCallback(Folder().Append(plain)));

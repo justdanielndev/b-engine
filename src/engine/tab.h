@@ -68,6 +68,10 @@ class Tab : public content::WebContentsDelegate,
   bool Pick(bool on);
   void PopupBlocked() { Changed(EnginePopup); }
   void ShowBadge(std::string text);
+  void Copied(std::string text) {
+    copied_ = std::move(text);
+    Changed(EngineCopied);
+  }
   void Waiting(EngineRequest request) { waiting_ = request; }
   bool Restore(std::string_view text);
   void MenuDo(EngineMenuAction action);
@@ -83,6 +87,8 @@ class Tab : public content::WebContentsDelegate,
   bool locked() const { return locked_; }
 
  private:
+  std::string copied_;
+
   bool Busy();
   void DropShot();
   Visited* Visits();

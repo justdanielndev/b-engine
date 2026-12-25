@@ -140,6 +140,8 @@ source_set("library") {
     "chip.h",
     "client.cc",
     "client.h",
+    "copied.cc",
+    "copied.h",
     "copies.cc",
     "copies.h",
     "away.cc",

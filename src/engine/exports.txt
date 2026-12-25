@@ -33,6 +33,7 @@ _EngineFindStop
 _EngineForgetPasskey
 _EngineForgetVisits
 _EngineFree
+_EngineFonts
 _EngineGet
 _EngineGo
 _EngineHear
