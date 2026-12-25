@@ -6,6 +6,7 @@
 
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_split.h"
 #include "content/public/browser/browser_thread.h"
 #include "engine/engine.h"
@@ -102,6 +103,9 @@ bool MayReach(const url::Origin& addon, const GURL& url) {
   const std::string whole = url.GetHost();
   std::string_view host = whole;
   while (!host.empty()) {
+    if (found->second.contains(base::StrCat({"-", host}))) {
+      return false;
+    }
     if (found->second.contains(host)) {
       return true;
     }
@@ -130,8 +134,9 @@ bool EngineAddonReach(EngineText id, EngineText hosts) {
        base::SplitStringPiece(engine::View(hosts), " \n",
                               base::TRIM_WHITESPACE,
                               base::SPLIT_WANT_NONEMPTY)) {
-    const GURL url("https://" + std::string(one) + "/");
-    if (!url.is_valid() || url.GetHost() != one ||
+    const std::string_view host = one.starts_with("-") ? one.substr(1) : one;
+    const GURL url(base::StrCat({"https://", host, "/"}));
+    if (!url.is_valid() || url.GetHost() != host ||
         next.size() >= engine::kMostHosts) {
       return false;
     }
