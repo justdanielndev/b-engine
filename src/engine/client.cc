@@ -1,5 +1,6 @@
 #include "engine/client.h"
 
+#include <map>
 #include <utility>
 
 #include "base/command_line.h"
@@ -340,12 +341,14 @@ void Client::Sweep() {
 }
 
 void Client::EndPrivate() {
-  if (private_ && !Tab::Uses(private_.get()) &&
-      !private_->GetDownloadManager()->InProgressCount()) {
-    private_->NotifyWillBeDestroyed();
+  if (private_ && !Tab::Uses(private_.get())) {
     ended_.push_back(std::move(private_));
   }
   std::erase_if(ended_, [](const std::unique_ptr<Profile>& profile) {
+    if (profile->GetDownloadManager()->InProgressCount()) {
+      return false;
+    }
+    profile->NotifyWillBeDestroyed();
     for (auto host = content::RenderProcessHost::AllHostsIterator();
          !host.IsAtEnd(); host.Advance()) {
       if (host.GetCurrentValue()->GetBrowserContext() == profile.get()) {
@@ -354,7 +357,7 @@ void Client::EndPrivate() {
     }
     return true;
   });
-  if (!ended_.empty() || (private_ && !Tab::Uses(private_.get()))) {
+  if (!ended_.empty()) {
     ending_.Start(FROM_HERE, kEnding, this, &Client::EndPrivate);
   }
 }
@@ -830,9 +833,16 @@ void Client::AppendExtraCommandLineSwitches(base::CommandLine* line,
   }
   const bool secret = host && host->GetBrowserContext()->IsOffTheRecord();
   if (disguise_ || secret) {
-    static const base::NoDestructor<std::string> seed(
-        base::NumberToString(base::RandUint64()));
-    line->AppendSwitchASCII("noise", *seed);
+    static base::NoDestructor<std::map<std::string, std::string>> seeds;
+    std::string& seed = (*seeds)[
+        host ? base::StrCat(
+                   {host->GetBrowserContext()->UniqueId(), " ",
+                    host->GetStoragePartition()->GetConfig().partition_name()})
+             : std::string()];
+    if (seed.empty()) {
+      seed = base::NumberToString(base::RandUint64());
+    }
+    line->AppendSwitchASCII("noise", seed);
   }
   std::vector<std::string> features;
   if (own_.contains(process)) {

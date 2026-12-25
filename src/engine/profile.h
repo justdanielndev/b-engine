@@ -5,6 +5,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -58,11 +59,12 @@ class Permissions : public content::PermissionControllerDelegate {
                        const GURL& embedder) override;
 
  private:
-  using Key = std::pair<url::Origin, blink::PermissionType>;
+  using Key = std::tuple<std::string, url::Origin, blink::PermissionType>;
 
   content::PermissionStatus Status(blink::PermissionType type,
                                    const url::Origin& requester,
-                                   const url::Origin& embedder) const;
+                                   const url::Origin& embedder,
+                                   const std::string& space) const;
 
   std::set<Key> granted_;
   std::set<Key> denied_;

@@ -1,9 +1,11 @@
 #include "engine/renderer.h"
 
+#include <set>
 #include <string>
 #include <tuple>
 #include <utility>
 
+#include "base/no_destructor.h"
 #include "chrome/renderer/loadtimes_bindings.h"
 #include "components/network_hints/renderer/web_prescient_networking_impl.h"
 #include "components/printing/renderer/print_render_frame_helper.h"
@@ -19,7 +21,6 @@
 #include "content/public/utility/utility_thread.h"
 #include "content/public/renderer/render_frame_observer.h"
 #include "engine/addons_page.h"
-#include "content/public/renderer/render_frame_visitor.h"
 #include "engine/fields.mojom.h"
 #include "engine/hidden.h"
 #include "engine/hidden.mojom.h"
@@ -30,10 +31,11 @@
 #include "mojo/public/cpp/bindings/binder_map.h"
 #include "mojo/public/cpp/bindings/service_factory.h"
 #include "services/service_manager/public/cpp/local_interface_provider.h"
+#include "third_party/blink/public/common/tokens/tokens.h"
 #include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
-#include "third_party/blink/public/platform/web_security_origin.h"
 #include "third_party/blink/public/platform/web_string.h"
 #include "third_party/blink/public/web/web_autofill_client.h"
+#include "third_party/blink/public/web/web_document.h"
 #include "third_party/blink/public/web/web_element.h"
 #include "third_party/blink/public/web/web_form_control_element.h"
 #include "third_party/blink/public/web/web_frame_widget.h"
@@ -45,11 +47,13 @@
 #include "v8/include/v8-isolate.h"
 
 namespace blink {
-extern void (*g_refused_keys)(const WebSecurityOrigin&, const WebString&);
+extern void (*g_wanted_keys)(const WebString&);
 }
 
 namespace engine {
 namespace {
+
+constexpr size_t kMostTold = 1000;
 
 class PrintDelegate : public printing::PrintRenderFrameHelper::Delegate {
  public:
@@ -245,31 +249,24 @@ class Suggestions : public content::RenderFrameObserver,
   base::WeakPtrFactory<Suggestions> weak_{this};
 };
 
-class Refused : public content::RenderFrameVisitor {
- public:
-  explicit Refused(const blink::WebSecurityOrigin& origin) : origin_(origin) {}
-
-  static void Tell(const blink::WebSecurityOrigin& origin,
-                   const blink::WebString& name) {
-    if (name.Utf8() != "org.w3.clearkey") {
-      Refused refused(origin);
-      content::RenderFrame::ForEach(&refused);
-    }
+void Wants(const blink::WebString& name) {
+  static base::NoDestructor<std::set<blink::DocumentToken>> told;
+  const std::string wanted = name.Utf8();
+  blink::WebLocalFrame* page = blink::WebLocalFrame::FrameForCurrentContext();
+  if (!page || wanted == "org.w3.clearkey" || wanted == kHiddenKeys) {
+    return;
   }
-
- private:
-  bool Visit(content::RenderFrame* frame) override {
-    if (frame->GetWebFrame()->GetSecurityOrigin().IsSameOriginWith(origin_)) {
-      mojo::Remote<mojom::Refusals> refusals;
-      frame->GetBrowserInterfaceBroker().GetInterface(
-          refusals.BindNewPipeAndPassReceiver());
-      refusals->Refused();
-    }
-    return true;
+  if (told->size() > kMostTold) {
+    told->clear();
   }
-
-  const blink::WebSecurityOrigin origin_;
-};
+  content::RenderFrame* frame = content::RenderFrame::FromWebFrame(page);
+  if (frame && told->insert(page->GetDocument().Token()).second) {
+    mojo::Remote<mojom::Refusals> refusals;
+    frame->GetBrowserInterfaceBroker().GetInterface(
+        refusals.BindNewPipeAndPassReceiver());
+    refusals->Refused();
+  }
+}
 
 class Renderer : public AddonRenderer,
                  public service_manager::LocalInterfaceProvider {
@@ -277,7 +274,7 @@ class Renderer : public AddonRenderer,
   void RenderThreadStarted() override {
     spelling_ = std::make_unique<SpellCheck>(this);
     StartAddons();
-    blink::g_refused_keys = &Refused::Tell;
+    blink::g_wanted_keys = &Wants;
   }
 
   void RenderFrameCreated(content::RenderFrame* frame) override {

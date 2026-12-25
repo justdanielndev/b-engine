@@ -32,6 +32,7 @@
 namespace engine {
 namespace {
 
+constexpr size_t kLongest = 32768;
 constexpr size_t kMostHosts = 5;
 constexpr size_t kMostFolders = 4;
 
@@ -200,12 +201,17 @@ class Danger : public content::NavigationThrottle {
 }
 
 std::vector<std::string> Forms(const GURL& url) {
-  const std::string path = Escaped(Settled(Bare(url.GetPath())));
+  const std::string whole = std::string(url.GetPath());
+  const bool fits = whole.size() <= kLongest;
+  const std::string path = Escaped(
+      Settled(Bare(std::string_view(whole).substr(0, kLongest))));
   std::vector<std::string> paths;
-  if (url.has_query()) {
+  if (fits && url.has_query() && url.GetQuery().size() <= kLongest) {
     paths.push_back(base::StrCat({path, "?", Escaped(Bare(url.GetQuery()))}));
   }
-  paths.push_back(path);
+  if (fits) {
+    paths.push_back(path);
+  }
   size_t end = 0;
   for (size_t i = 0; i < kMostFolders && end != std::string::npos; ++i) {
     std::string folder = path.substr(0, end + 1);

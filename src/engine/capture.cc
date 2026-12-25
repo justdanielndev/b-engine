@@ -36,6 +36,7 @@ using blink::mojom::MediaStreamType;
 struct Running {
   EngineTab tab;
   uint32_t state;
+  EngineTab shared;
   base::RepeatingClosure stop;
 };
 
@@ -68,7 +69,7 @@ class Session : public content::MediaStreamUI {
                               const std::string& label,
                               std::vector<content::DesktopMediaID> screens,
                               StateChangeCallback change) override {
-    All()[id_] = {tab_, state_, std::move(stop)};
+    All()[id_] = {tab_, state_, shared_, std::move(stop)};
     Tell(tab_);
     Tell(shared_);
     return 0;
@@ -251,10 +252,10 @@ uint32_t Capturing(EngineTab tab) {
   return state;
 }
 
-void StopCapture(EngineTab tab) {
+void StopCapture(EngineTab tab, bool shown) {
   std::vector<base::RepeatingClosure> stops;
   for (const auto& [id, one] : All()) {
-    if (one.tab == tab && one.stop) {
+    if ((shown ? one.shared : one.tab) == tab && one.stop) {
       stops.push_back(one.stop);
     }
   }

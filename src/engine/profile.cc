@@ -33,6 +33,7 @@
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/storage_partition.h"
+#include "content/public/browser/storage_partition_config.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/zoom_level_delegate.h"
 #include "engine/addons.h"
@@ -99,6 +100,10 @@ bool IsHarmless(PermissionType type) {
   }
 }
 
+std::string SpaceOf(content::StoragePartition* partition) {
+  return partition->GetConfig().partition_name();
+}
+
 }
 
 Permissions::Permissions() = default;
@@ -106,7 +111,8 @@ Permissions::~Permissions() = default;
 
 PermissionStatus Permissions::Status(PermissionType type,
                                      const url::Origin& requester,
-                                     const url::Origin& embedder) const {
+                                     const url::Origin& embedder,
+                                     const std::string& space) const {
   if (IsHarmless(type)) {
     return PermissionStatus::GRANTED;
   }
@@ -115,7 +121,7 @@ PermissionStatus Permissions::Status(PermissionType type,
        requester != embedder)) {
     return PermissionStatus::DENIED;
   }
-  Key key(requester, type);
+  const Key key(space, requester, type);
   if (granted_.contains(key)) {
     return PermissionStatus::GRANTED;
   }
@@ -130,6 +136,7 @@ void Permissions::RequestPermissionsFromCurrentDocument(
   const url::Origin requester = frame->GetLastCommittedOrigin();
   const url::Origin embedder =
       frame->GetMainFrame()->GetLastCommittedOrigin();
+  const std::string space = SpaceOf(frame->GetStoragePartition());
   std::vector<PermissionType> types;
   std::string names;
   bool ask = false;
@@ -137,14 +144,15 @@ void Permissions::RequestPermissionsFromCurrentDocument(
     PermissionType type =
         blink::PermissionDescriptorToPermissionType(permission);
     types.push_back(type);
-    if (Status(type, requester, embedder) == PermissionStatus::ASK) {
+    if (Status(type, requester, embedder, space) == PermissionStatus::ASK) {
       ask = true;
       names += (names.empty() ? "" : ",") + blink::GetPermissionString(type);
     }
   }
   auto finish = base::BindOnce(
       [](base::WeakPtr<Permissions> self, std::vector<PermissionType> types,
-         url::Origin requester, url::Origin embedder, bool asked,
+         url::Origin requester, url::Origin embedder,
+         const std::string& space, bool asked,
          base::OnceCallback<void(const std::vector<PermissionResult>&)>
              callback,
          bool yes, const std::string& text) {
@@ -152,11 +160,11 @@ void Permissions::RequestPermissionsFromCurrentDocument(
         for (PermissionType type : types) {
           PermissionStatus status = PermissionStatus::DENIED;
           if (self) {
-            status = self->Status(type, requester, embedder);
+            status = self->Status(type, requester, embedder, space);
             if (asked && status == PermissionStatus::ASK) {
               if (yes || text != kLater) {
                 (yes ? self->granted_ : self->denied_)
-                    .emplace(requester, type);
+                    .emplace(space, requester, type);
               }
               status = yes ? PermissionStatus::GRANTED
                            : PermissionStatus::DENIED;
@@ -169,7 +177,7 @@ void Permissions::RequestPermissionsFromCurrentDocument(
         }
         std::move(callback).Run(results);
       },
-      weak_.GetWeakPtr(), types, requester, embedder, ask,
+      weak_.GetWeakPtr(), types, requester, embedder, space, ask,
       std::move(callback));
   EngineTab tab =
       Tab::IdOf(content::WebContents::FromRenderFrameHost(frame));
@@ -186,7 +194,8 @@ PermissionStatus Permissions::GetPermissionStatus(
     const GURL& requester,
     const GURL& embedder) {
   return Status(blink::PermissionDescriptorToPermissionType(permission),
-                url::Origin::Create(requester), url::Origin::Create(embedder));
+                url::Origin::Create(requester), url::Origin::Create(embedder),
+                std::string());
 }
 
 PermissionResult Permissions::GetPermissionResultForOriginWithoutContext(
@@ -195,7 +204,7 @@ PermissionResult Permissions::GetPermissionResultForOriginWithoutContext(
     const url::Origin& embedder) {
   return PermissionResult(
       Status(blink::PermissionDescriptorToPermissionType(permission),
-             requester, embedder));
+             requester, embedder, std::string()));
 }
 
 PermissionResult Permissions::GetPermissionResultForCurrentDocument(
@@ -205,7 +214,8 @@ PermissionResult Permissions::GetPermissionResultForCurrentDocument(
   return PermissionResult(
       Status(blink::PermissionDescriptorToPermissionType(permission),
              frame->GetLastCommittedOrigin(),
-             frame->GetMainFrame()->GetLastCommittedOrigin()));
+             frame->GetMainFrame()->GetLastCommittedOrigin(),
+             SpaceOf(frame->GetStoragePartition())));
 }
 
 PermissionResult Permissions::GetPermissionResultForWorker(
@@ -215,15 +225,18 @@ PermissionResult Permissions::GetPermissionResultForWorker(
   url::Origin origin = url::Origin::Create(worker);
   return PermissionResult(
       Status(blink::PermissionDescriptorToPermissionType(permission), origin,
-             origin));
+             origin, SpaceOf(process->GetStoragePartition())));
 }
 
 void Permissions::ResetPermission(PermissionType permission,
                                   const GURL& requester,
                                   const GURL& embedder) {
-  Key key(url::Origin::Create(requester), permission);
-  granted_.erase(key);
-  denied_.erase(key);
+  const url::Origin origin = url::Origin::Create(requester);
+  const auto same = [&](const Key& key) {
+    return std::get<1>(key) == origin && std::get<2>(key) == permission;
+  };
+  std::erase_if(granted_, same);
+  std::erase_if(denied_, same);
 }
 
 Downloads::Downloads() = default;

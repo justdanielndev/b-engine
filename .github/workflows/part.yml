@@ -37,6 +37,8 @@ jobs:
           key: source-${{ hashFiles('CHROMIUM_VERSION', '*.py', 'files.txt.gz', 'tools.txt', 'src/**') }}
       - if: steps.source.outputs.cache-hit != 'true'
         run: python3 fetch.py work
+      - if: steps.source.outputs.cache-hit == 'true'
+        run: python3 fetch.py work again
       - if: steps.source.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
