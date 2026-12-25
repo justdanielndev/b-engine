@@ -911,7 +911,12 @@ void Tab::Refuse() {
 void Tab::Guard(const GURL& url) {
   using Policy = blink::mojom::WebRtcIpHandlingPolicy;
   const bool secret = contents_->GetBrowserContext()->IsOffTheRecord();
-  Policy policy = Routes::Get().Has(url, secret)
+  const GURL here = contents_->GetPrimaryMainFrame()
+                        ->GetLastCommittedOrigin()
+                        .GetTupleOrPrecursorTupleIfOpaque()
+                        .GetURL();
+  Policy policy = Routes::Get().Has(url, secret) ||
+                          Routes::Get().Has(here, secret)
                       ? Policy::kDisableNonProxiedUdp
                   : secret ? Policy::kDefaultPublicInterfaceOnly
                            : Policy::kDefault;
@@ -1194,10 +1199,17 @@ void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
     Forget(std::exchange(waiting_, 0));
   }
   const std::vector<std::string> shield = Shield::Mark(handle);
+  if (handle->HasCommitted() && !handle->IsSameDocument() &&
+      (handle->IsInPrimaryMainFrame() ||
+       std::ranges::contains(shield, "capture")) &&
+      Hidden()) {
+    StopCapture(id_, true);
+  }
   if (!handle->IsInPrimaryMainFrame() || !handle->HasCommitted() ||
       handle->IsSameDocument()) {
     return;
   }
+  Guard(handle->GetURL());
   ahead_.Arrived();
   LeaveQuestions(id_);
   locked_ = Addons::Relocks(handle);

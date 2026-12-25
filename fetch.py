@@ -21,6 +21,7 @@ WORK = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else 'work')
 SRC = os.path.join(WORK, 'src')
 DEPOT = os.path.join(WORK, 'depot_tools')
 STATE = os.path.join(SRC, 'out', 'fetched.json')
+MARKS = os.path.join(SRC, 'fetched.json')
 GOOGLE = 'https://chromium.googlesource.com/'
 OLD = 1577836800
 
@@ -240,6 +241,30 @@ def write(path, text):
         f.write(text)
 
 
+def save(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + '.new', 'w') as f:
+        json.dump(data, f)
+    os.replace(path + '.new', path)
+
+
+def compare(marks):
+    try:
+        before = json.load(open(STATE))
+    except (FileNotFoundError, ValueError):
+        before = {}
+    start = int(time.time())
+    now = {}
+    for name, mark in marks.items():
+        old = before.get(name)
+        old, when = old if isinstance(old, list) else (old, OLD)
+        if before and old != mark:
+            when = start
+        settle(os.path.join(SRC, name), when)
+        now[name] = [mark, when]
+    save(STATE, now)
+
+
 def main():
     version = open(os.path.join(HERE, 'CHROMIUM_VERSION')).read().strip()
     wanted = set(gzip.open(os.path.join(HERE, 'files.txt.gz'), 'rt').read()
@@ -251,10 +276,6 @@ def main():
                         GOOGLE + 'chromium/tools/depot_tools.git', DEPOT],
                        check=True)
     os.environ.update(DEPOT_TOOLS_UPDATE='0', DEPOT_TOOLS_METRICS='0')
-    try:
-        before = json.load(open(STATE))
-    except FileNotFoundError:
-        before = {}
 
     shutil.rmtree(os.path.join(SRC, '.git'), ignore_errors=True)
     open_repo(SRC, GOOGLE + 'chromium/src.git', f'refs/tags/{version}',
@@ -318,21 +339,14 @@ def main():
     for name in [*GENERATED, *profiles, *cuts.apply(SRC)]:
         with open(os.path.join(SRC, name), 'rb') as f:
             now[name] = hashlib.sha256(f.read()).hexdigest()
-    start = int(time.time())
-    for name, mark in now.items():
-        old = before.get(name)
-        old, when = old if isinstance(old, list) else (old, OLD)
-        if before and old != mark:
-            when = start
-        settle(os.path.join(SRC, name), when)
-        now[name] = [mark, when]
-
-    os.makedirs(os.path.dirname(STATE), exist_ok=True)
-    with open(STATE, 'w') as f:
-        json.dump(now, f)
+    save(MARKS, now)
+    compare(now)
     if lost := (wanted - now.keys()) | (tools - chosen.keys()):
         raise SystemExit('\n'.join(sorted(lost)))
 
 
 if __name__ == '__main__':
-    main()
+    if sys.argv[2:] == ['again']:
+        compare(json.load(open(MARKS)))
+    else:
+        main()

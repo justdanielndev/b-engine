@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/auto_reset.h"
 #include "base/check.h"
 #include "base/containers/span.h"
 #include "base/containers/to_vector.h"
@@ -68,6 +69,11 @@ void Drop(base::FunctionRef<bool(const Question&)> match, bool tell) {
   }
 }
 
+}
+
+bool& Asking() {
+  static bool asking = false;
+  return asking;
 }
 
 bool SetHost(const EngineHost* host) {
@@ -166,6 +172,7 @@ EngineRequest Ask(EngineTab tab,
     return request;
   }
   Questions().emplace(request, Question{tab, question, std::move(answer), {}});
+  base::AutoReset<bool> asking(&Asking(), true);
   Host().ask(tab, request, question, Text(site), Text(detail));
   return request;
 }
@@ -207,6 +214,16 @@ void LeaveQuestions(EngineTab tab) {
 
 void EngineAnswer(EngineRequest request, bool yes, EngineText text) {
   CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  if (engine::Asking()) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(
+            [](EngineRequest request, bool yes, const std::string& text) {
+              EngineAnswer(request, yes, engine::Text(text));
+            },
+            request, yes, std::string(engine::View(text))));
+    return;
+  }
   auto found = engine::Questions().find(request);
   if (found != engine::Questions().end() && found->second.answer) {
     auto node = engine::Questions().extract(found);

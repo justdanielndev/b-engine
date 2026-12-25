@@ -36,6 +36,7 @@ class Routes {
   bool Site(const GURL& site, int seconds);
   bool Privately(std::string_view resolver, bool routed);
   bool Has(const GURL& url, bool secret) const;
+  bool Asks(bool secret) const;
   bool Covers(content::RenderFrameHost* frame) const;
   bool Knows(const std::string& host) const;
   bool Owns(const net::AuthChallengeInfo& challenge) const;

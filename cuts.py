@@ -536,20 +536,15 @@ void WebRequestEventRouter::ResolvePendingTarget(
     ],
     'third_party/blink/renderer/platform/media/'
     'web_encrypted_media_client_impl.cc': [
-        ('void WebEncryptedMediaClientImpl::OnConfigSelected(\n',
-         'extern void (*g_refused_keys)('
-         'const WebSecurityOrigin&, const WebString&);\n'
-         'void (*g_refused_keys)('
-         'const WebSecurityOrigin&, const WebString&) = nullptr;\n\n'
-         'void WebEncryptedMediaClientImpl::OnConfigSelected(\n'),
-        ('      request.RequestNotSupported('
-         'kUnsupportedKeySystemOrConfigMessage);\n',
-         '      if (g_refused_keys) {\n'
-         '        g_refused_keys(request.GetSecurityOrigin(), '
-         'request.KeySystem());\n'
-         '      }\n'
-         '      request.RequestNotSupported('
-         'kUnsupportedKeySystemOrConfigMessage);\n'),
+        ('void WebEncryptedMediaClientImpl::RequestMediaKeySystemAccess(\n'
+         '    WebEncryptedMediaRequest request) {\n',
+         'extern void (*g_wanted_keys)(const WebString&);\n'
+         'void (*g_wanted_keys)(const WebString&) = nullptr;\n\n'
+         'void WebEncryptedMediaClientImpl::RequestMediaKeySystemAccess(\n'
+         '    WebEncryptedMediaRequest request) {\n'
+         '  if (g_wanted_keys) {\n'
+         '    g_wanted_keys(request.KeySystem());\n'
+         '  }\n'),
     ],
     'third_party/blink/renderer/modules/mediasource/media_source.cc': [
         ('#include "base/feature_list.h"\n',
@@ -833,8 +828,11 @@ void WebRequestEventRouter::ResolvePendingTarget(
          'proxy_retry_info, url,\n',
          '  if (ApplyProxyConfigToProxyInfo(proxy_config_->rules, '
          'proxy_retry_info,\n'
-         '                                  PageOf(url, '
-         'network_anonymization_key),\n'),
+         '                                  '
+         'proxy_config_->rules.reverse_bypass\n'
+         '                                      ? PageOf(url, '
+         'network_anonymization_key)\n'
+         '                                      : url,\n'),
         ('#include "net/base/proxy_server.h"\n',
          '#include "net/base/proxy_server.h"\n'
          '#include "net/base/schemeful_site.h"\n'),
@@ -843,7 +841,54 @@ void WebRequestEventRouter::ResolvePendingTarget(
          '#include "net/base/net_errors.h"\n'
          '#include "net/base/network_anonymization_key.h"\n'),
     ],
+    'net/dns/host_resolver.h': [
+        ('    bool check_ipv6_on_wifi = true;\n',
+         '    bool check_ipv6_on_wifi = true;\n\n'
+         '    bool local_names = true;\n'),
+    ],
+    'net/dns/host_resolver_manager.h': [
+        ('  bool check_ipv6_on_wifi_;\n',
+         '  bool check_ipv6_on_wifi_;\n  bool local_names_ = true;\n'),
+    ],
+    'services/network/p2p/socket_manager.cc': [
+        ('#include "net/base/port_util.h"\n',
+         '#include "net/base/port_util.h"\n'
+         '#include "net/base/proxy_delegate.h"\n'),
+        ('#include "net/log/net_log_with_source.h"\n',
+         '#include "net/log/net_log_with_source.h"\n'
+         '#include "net/proxy_resolution/proxy_info.h"\n'
+         '#include "net/proxy_resolution/proxy_retry_info.h"\n'),
+        ('    mojom::P2PSocketManager::GetHostAddressCallback callback) {\n',
+         '    mojom::P2PSocketManager::GetHostAddressCallback callback) {\n'
+         '  if (net::ProxyDelegate* ways = '
+         'url_request_context_->proxy_delegate()) {\n'
+         '    net::ProxyInfo way;\n'
+         '    way.UseDirect();\n'
+         '    ways->OnResolveProxy(GURL("https://" + host_name),\n'
+         '                         network_anonymization_key_, "GET",\n'
+         '                         net::ProxyRetryInfoMap(), &way);\n'
+         '    if (!way.is_direct()) {\n'
+         '      std::move(callback).Run(net::IPAddressList());\n'
+         '      return;\n'
+         '    }\n'
+         '  }\n'),
+    ],
     'net/dns/host_resolver_manager.cc': [
+        ('  PrioritizedDispatcher::Limits job_limits = '
+         'GetDispatcherLimits(options);\n',
+         '  local_names_ = options.local_names;\n'
+         '  PrioritizedDispatcher::Limits job_limits = '
+         'GetDispatcherLimits(options);\n'),
+        ('      if ((job_key.flags & HOST_RESOLVER_CANONNAME) && '
+         'has_address_type) {\n',
+         '      if ((job_key.flags & HOST_RESOLVER_CANONNAME) && '
+         'has_address_type &&\n'
+         '          local_names_) {\n'),
+        ('      } else if (!ResemblesMulticastDNSName('
+         'job_key.host.GetHostname())) {\n',
+         '      } else if (!local_names_ ||\n'
+         '                 !ResemblesMulticastDNSName('
+         'job_key.host.GetHostname())) {\n'),
         ('  std::optional<HostCache::Entry> resolved =\n'
          '      ServeLocalhost(job_key.host.GetHostname(), '
          'job_key.query_types,\n',
@@ -918,6 +963,7 @@ void WebRequestEventRouter::ResolvePendingTarget(
          '      options.insecure_dns_mode = '
          'net::InsecureDnsMode::kEnabledBuiltIn;\n'
          '      options.additional_types_via_insecure_dns_enabled = false;\n'
+         '      options.local_names = false;\n'
          '      options.dns_config_overrides.dns_over_https_config = '
          '*resolver;\n'
          '      options.dns_config_overrides.secure_dns_mode =\n'

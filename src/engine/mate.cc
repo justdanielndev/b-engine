@@ -390,7 +390,7 @@ void Mate::DispatchProtocolMessage(content::DevToolsAgentHost* host,
 
 content::RenderFrameHost* Mate::Frame(const std::string& on) {
   content::RenderFrameHost* found = nullptr;
-  char letter = 'a';
+  int letter = 'a';
   web_contents()->GetPrimaryMainFrame()->ForEachRenderFrameHost(
       [&](content::RenderFrameHost* frame) {
         if (!Open(frame)) {
@@ -686,12 +686,9 @@ void Mate::Reach(base::DictValue at) {
       return;
     }
     Press("left", 1);
-    if (tasks_.front().what.FindBool("add").value_or(false)) {
-      Type();
-      return;
-    }
+    const bool add = tasks_.front().what.FindBool("add").value_or(false);
     frame->ExecuteJavaScriptInIsolatedWorld(
-        Code(kClear, "I", on),
+        Code(add ? "return 1;" : kClear, "I", on),
         base::BindOnce(
             [](base::WeakPtr<Mate> self, base::Value value) {
               if (self) {
@@ -721,6 +718,11 @@ void Mate::Press(const std::string& button, int count) {
 }
 
 void Mate::Type() {
+  content::RenderFrameHost* focused = web_contents()->GetFocusedFrame();
+  if (focused && Shut(focused)) {
+    Refuse("private");
+    return;
+  }
   const std::string text = Text("text");
   const std::u16string wide = base::UTF8ToUTF16(text);
   if (text.empty()) {

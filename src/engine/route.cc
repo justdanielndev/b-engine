@@ -28,8 +28,10 @@
 #include "engine/engine.h"
 #include "engine/host.h"
 #include "engine/tab.h"
+#include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "mojo/public/cpp/bindings/receiver.h"
 #include "mojo/public/cpp/bindings/remote.h"
+#include "net/base/host_port_pair.h"
 #include "net/base/net_errors.h"
 #include "net/base/network_anonymization_key.h"
 #include "net/base/proxy_string_util.h"
@@ -54,6 +56,7 @@ constexpr base::TimeDelta kKept = base::Minutes(10);
 constexpr base::TimeDelta kFade = base::Minutes(1);
 constexpr size_t kMostAnswers = 200;
 constexpr size_t kMostAddresses = 8;
+constexpr uint16_t kNowhere = 9;
 
 std::string& Others() {
   static base::NoDestructor<std::string> others;
@@ -112,6 +115,9 @@ class Names : public content::NavigationThrottle,
             url,
             handle->GetWebContents()->GetBrowserContext()->IsOffTheRecord()) ||
         (!cut_ && (!IsMissing(error) || Others().empty() ||
+                   Routes::Get().Asks(handle->GetWebContents()
+                                          ->GetBrowserContext()
+                                          ->IsOffTheRecord()) ||
                    Routes::Get().Knows(url.GetHost())))) {
       return PROCEED;
     }
@@ -255,7 +261,6 @@ bool Routes::Server(std::string_view server,
     }
   }
   if (!server_.is_valid()) {
-    secret_ = false;
     sites_.clear();
     timer_.Stop();
   }
@@ -296,6 +301,10 @@ bool Routes::Privately(std::string_view resolver, bool routed) {
 
 bool Routes::Has(const GURL& url, bool secret) const {
   return (secret && secret_) || sites_.contains(SiteOf(url));
+}
+
+bool Routes::Asks(bool secret) const {
+  return secret && !resolver_.empty();
 }
 
 bool Routes::Covers(content::RenderFrameHost* frame) const {
@@ -347,11 +356,21 @@ void Routes::Fade() {
 network::mojom::CustomProxyConfigPtr Routes::Config(bool secret) {
   auto config = network::mojom::CustomProxyConfig::New();
   const bool all = secret && secret_;
-  if (server_.is_valid() && (all || !sites_.empty())) {
+  if (all || (server_.is_valid() && !sites_.empty())) {
     config->rules.type = net::ProxyConfig::ProxyRules::Type::PROXY_LIST;
-    config->rules.single_proxies.SetSingleProxyServer(server_);
+    config->rules.single_proxies.SetSingleProxyServer(
+        server_.is_valid()
+            ? server_
+            : net::ProxyServer(net::ProxyServer::SCHEME_SOCKS5,
+                               net::HostPortPair("127.0.0.1", kNowhere)));
     config->rules.reverse_bypass = !all;
-    if (!all) {
+    if (all) {
+      config->rules.bypass_rules.AddRulesToSubtractImplicit();
+      for (const char* home :
+           {"localhost", "*.localhost", "127.0.0.1/8", "[::1]"}) {
+        config->rules.bypass_rules.AddRuleFromString(home);
+      }
+    } else {
       for (const auto& [name, stay] : sites_) {
         config->rules.bypass_rules.AddRuleFromString(name);
       }
@@ -361,9 +380,9 @@ network::mojom::CustomProxyConfigPtr Routes::Config(bool secret) {
     if (!token_.empty()) {
       config->connect_tunnel_headers.SetHeader("Proxy-Authorization", token_);
     }
-    if (!login_.empty()) {
-      config->connect_tunnel_headers.SetHeader("Kept-Login", login_);
-    }
+  }
+  if (!login_.empty()) {
+    config->connect_tunnel_headers.SetHeader("Kept-Login", login_);
   }
   std::string names;
   for (const auto& [host, answer] : answers_) {
@@ -392,11 +411,13 @@ void Routes::Send(base::OnceClosure done) {
                                   std::move(done));
   for (auto& client : clients_) {
     client->OnCustomProxyConfigUpdated(
-        Config(false), base::ScopedClosureRunner(all).Release());
+        Config(false), mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                           base::OnceClosure(all)));
   }
   for (auto& client : private_) {
     client->OnCustomProxyConfigUpdated(
-        Config(true), base::ScopedClosureRunner(all).Release());
+        Config(true), mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                          base::OnceClosure(all)));
   }
   std::vector<EngineTab> tabs;
   Tab::ForEach(base::BindRepeating(

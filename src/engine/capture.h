@@ -14,7 +14,7 @@ class WebContents;
 namespace engine {
 
 uint32_t Capturing(EngineTab tab);
-void StopCapture(EngineTab tab);
+void StopCapture(EngineTab tab, bool shown = false);
 void Capture(EngineTab tab,
              content::WebContents* contents,
              const content::MediaStreamRequest& request,
