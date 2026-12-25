@@ -868,6 +868,16 @@ namespace blink {
          '    UpdateVolumeMultiplier();\n'
          '  }\n'),
     ],
+    'content/browser/storage_partition_impl.cc': [
+        ('      context_params->file_paths->shared_dictionary_directory =\n'
+         '          partition_path_.Append('
+         'FILE_PATH_LITERAL("Shared Dictionary"));\n',
+         '      const base::FilePath own =\n'
+         '          context_params->file_paths->data_directory.path();\n'
+         '      context_params->file_paths->shared_dictionary_directory =\n'
+         '          (own.empty() ? partition_path_ : own.DirName())\n'
+         '              .Append(FILE_PATH_LITERAL("Shared Dictionary"));\n'),
+    ],
     'content/browser/browser_main_loop.cc': [
         ('    RegisterContentWebUIConfigs();\n', ''),
     ],
