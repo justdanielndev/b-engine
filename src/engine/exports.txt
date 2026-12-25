@@ -95,3 +95,4 @@ _EngineVisited
 _EngineVolume
 _EngineZoom
 _EngineAskAgain
+_EngineSweep

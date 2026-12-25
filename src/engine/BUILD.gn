@@ -204,6 +204,7 @@ source_set("library") {
     "screen.mm",
     "sealed.cc",
     "sealed.h",
+    "sealed_blobs.cc",
     "sealed_files.cc",
     "sealed_files.h",
     "secure.cc",

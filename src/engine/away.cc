@@ -114,17 +114,21 @@ void WatchAway(content::NavigationThrottleRegistry& registry) {
 bool EngineAway(EngineText sites) {
   CHECK_CURRENTLY_ON(content::BrowserThread::UI);
   std::set<std::string, std::less<>> next;
+  bool whole = true;
   for (std::string_view one :
        base::SplitStringPiece(engine::View(sites), " \n",
                               base::TRIM_WHITESPACE,
                               base::SPLIT_WANT_NONEMPTY)) {
     const GURL url("https://" + std::string(one) + "/");
-    if (!url.is_valid() || url.GetHost() != one ||
-        next.size() >= engine::kMostSites) {
-      return false;
+    if (url.is_valid() && url.GetHost() == one &&
+        next.size() < engine::kMostSites) {
+      next.emplace(one);
+    } else {
+      whole = false;
     }
-    next.emplace(one);
   }
-  engine::Sites() = std::move(next);
-  return true;
+  if (whole || !next.empty()) {
+    engine::Sites() = std::move(next);
+  }
+  return whole;
 }
