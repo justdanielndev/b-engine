@@ -135,7 +135,7 @@ if(k){line+=' ['+id(e)+' '+k+' "'+name(e)+'"'+state(e,k)+'] ';if(!/^(link|button
 else if(t==='IMG'){if(e.alt&&shown(e))line+=' (picture: '+clip(e.alt,60)+') '}else if(t==='IFRAME'||t==='VIDEO'||t==='CANVAS'){if(shown(e))line+=' ('+t.toLowerCase()+(e.title?': '+clip(e.title,60):'')+') '}else if(!dull.test(t))each(e,x=>walk(x,pointer));
 if(block)flush(/^H[1-6]$/.test(t)?'#'.repeat(+t[1])+' ':t==='LI'?'- ':'')};
 const run=b=>{base=b;known=new WeakMap;sheets=null;out=[];line='';size=0;walk(document.body||document.documentElement,false);flush();return out};
-const root=document.documentElement,night=/dark/.test(getComputedStyle(root).colorScheme)&&(!/light/.test(getComputedStyle(root).colorScheme)||matchMedia('(prefers-color-scheme:dark)').matches),day=[255,255,255];
+const root=document.documentElement,own=getComputedStyle(root).colorScheme,hue=own==='normal'?document.querySelector('meta[name="color-scheme" i]')?.content||'':own,night=/dark/.test(hue)&&(!/light/.test(hue)||matchMedia('(prefers-color-scheme:dark)').matches),day=[255,255,255];
 const lines=run(night?[18,18,18]:day);if(!sheets)gather();
 const kids=[];for(let i=0;i<window.length;i++){const e=panes.find(x=>x.contentWindow===window[i]);if(!e||!shown(e)){kids.push('x');continue}const b=about(e).bgs;kids.push(b&&b.length===1&&b[0]===base?'b':b&&b.every(q=>bright(q)<.18)?'d':'l')}
 const bare=self!==parent&&![root,document.body].some(e=>e&&(tone(getComputedStyle(e).backgroundColor)[3]>=.5||getComputedStyle(e).backgroundImage!=='none'));
