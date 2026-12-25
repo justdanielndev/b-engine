@@ -234,10 +234,17 @@ void EngineAnswer(EngineRequest request, bool yes, EngineText text) {
 
 void EngineReply(EngineRequest request, EngineText key, EngineText data) {
   CHECK_CURRENTLY_ON(content::BrowserThread::UI);
-  auto found = engine::Questions().find(request);
-  if (found != engine::Questions().end() && found->second.reply) {
-    auto node = engine::Questions().extract(found);
-    std::move(node.mapped().reply)
-        .Run(engine::Bytes(key), engine::Bytes(data));
-  }
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](EngineRequest request, std::vector<uint8_t> key,
+             std::vector<uint8_t> data) {
+            auto found = engine::Questions().find(request);
+            if (found != engine::Questions().end() && found->second.reply) {
+              auto node = engine::Questions().extract(found);
+              std::move(node.mapped().reply)
+                  .Run(std::move(key), std::move(data));
+            }
+          },
+          request, engine::Bytes(key), engine::Bytes(data)));
 }
