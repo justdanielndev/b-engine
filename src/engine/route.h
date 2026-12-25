@@ -20,6 +20,7 @@ class GURL;
 
 namespace content {
 class NavigationThrottleRegistry;
+class RenderFrameHost;
 }
 
 namespace engine {
@@ -28,12 +29,14 @@ class Routes {
  public:
   static Routes& Get();
 
-  void Add(network::mojom::NetworkContextParams* params);
+  void Add(network::mojom::NetworkContextParams* params, bool secret);
   bool Server(std::string_view server,
               std::string_view user,
               std::string_view password);
   bool Site(const GURL& site, int seconds);
-  bool Has(const GURL& url) const;
+  bool Privately(std::string_view resolver, bool routed);
+  bool Has(const GURL& url, bool secret) const;
+  bool Covers(content::RenderFrameHost* frame) const;
   bool Knows(const std::string& host) const;
   bool Owns(const net::AuthChallengeInfo& challenge) const;
   const std::optional<net::AuthCredentials>& Login() const { return known_; }
@@ -52,7 +55,7 @@ class Routes {
     base::TimeTicks until;
   };
 
-  network::mojom::CustomProxyConfigPtr Config();
+  network::mojom::CustomProxyConfigPtr Config(bool secret);
   void Send(base::OnceClosure done);
   void Look();
   void Fade();
@@ -63,7 +66,10 @@ class Routes {
   std::optional<net::AuthCredentials> known_;
   std::map<std::string, Stay> sites_;
   std::map<std::string, Answer> answers_;
+  bool secret_ = false;
+  std::string resolver_;
   mojo::RemoteSet<network::mojom::CustomProxyConfigClient> clients_;
+  mojo::RemoteSet<network::mojom::CustomProxyConfigClient> private_;
   base::RepeatingTimer timer_;
   base::RepeatingTimer fading_;
 };

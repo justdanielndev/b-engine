@@ -84,6 +84,7 @@
 #include "third_party/blink/public/common/page/page_zoom.h"
 #include "third_party/blink/public/common/page_state/page_state.h"
 #include "third_party/blink/public/common/page_state/page_state_serialization.h"
+#include "third_party/blink/public/common/renderer_preferences/renderer_preferences.h"
 #include "third_party/blink/public/mojom/choosers/file_chooser.mojom.h"
 #include "third_party/blink/public/mojom/context_menu/context_menu.mojom.h"
 #include "third_party/blink/public/mojom/favicon/favicon_url.mojom.h"
@@ -91,6 +92,7 @@
 #include "third_party/blink/public/mojom/frame/media_player_action.mojom.h"
 #include "third_party/blink/public/mojom/input/pointer_lock_result.mojom.h"
 #include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
+#include "third_party/blink/public/mojom/peerconnection/webrtc_ip_handling_policy.mojom.h"
 #include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/gfx/codec/png_codec.h"
@@ -509,6 +511,7 @@ Tab::Tab(EngineTab id, std::unique_ptr<content::WebContents> contents)
     MediaSessionCreated(session);
   }
   Client::Get()->Apply(contents_.get());
+  Guard(GURL());
 }
 
 Tab::~Tab() {
@@ -678,7 +681,8 @@ uint32_t Tab::State() {
   set(contents_->HasPictureInPictureVideo(), EngineIsFloating);
   set(Mate::Of(contents_.get()), EngineIsJoined);
   set(reopens_, EngineCanReopen);
-  set(Routes::Get().Has(contents_->GetVisibleURL()), EngineIsRouted);
+  set(Routes::Get().Has(contents_->GetVisibleURL(),
+                        contents_->GetBrowserContext()->IsOffTheRecord()), EngineIsRouted);
   state |= Capturing(id_);
   if (content::NavigationEntry* entry = history.GetVisibleEntry()) {
     const content::SSLStatus& ssl = entry->GetSSL();
@@ -877,7 +881,27 @@ bool Tab::TakeShot(base::OnceClosure resume) {
   return true;
 }
 
+void Tab::Guard(const GURL& url) {
+  using Policy = blink::mojom::WebRtcIpHandlingPolicy;
+  const bool secret = contents_->GetBrowserContext()->IsOffTheRecord();
+  const Policy policy = Routes::Get().Has(url, secret)
+                            ? Policy::kDisableNonProxiedUdp
+                        : secret ? Policy::kDefaultPublicInterfaceOnly
+                                 : Policy::kDefault;
+  blink::RendererPreferences* preferences = contents_->GetMutableRendererPrefs();
+  if (preferences->webrtc_ip_handling_policy != policy) {
+    preferences->webrtc_ip_handling_policy = policy;
+    contents_->SyncRendererPrefs();
+  }
+}
+
 void Tab::DidStartNavigation(content::NavigationHandle* handle) {
+  if (handle->IsInPrimaryMainFrame() && !handle->IsSameDocument() &&
+      Routes::Get().Has(
+          handle->GetURL(),
+          contents_->GetBrowserContext()->IsOffTheRecord())) {
+    Guard(handle->GetURL());
+  }
   if (KeepsShots() && handle->IsInPrimaryMainFrame() &&
       !handle->IsSameDocument() &&
       handle->GetReloadType() == content::ReloadType::NONE) {
@@ -1103,6 +1127,9 @@ Visited* Tab::Visits() {
 void Tab::ReadyToCommitNavigation(content::NavigationHandle* handle) {
   if (Visited* visited = Visits()) {
     visited->Committing(handle);
+  }
+  if (handle->IsInPrimaryMainFrame() && !handle->IsSameDocument()) {
+    Guard(handle->GetURL());
   }
 }
 

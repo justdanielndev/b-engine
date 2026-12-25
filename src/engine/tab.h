@@ -72,6 +72,7 @@ class Tab : public content::WebContentsDelegate,
   void Image(const GURL& url, int size, void* context, EngineImageDone done);
   bool SavePage(const base::FilePath& file);
   bool Hidden() const;
+  void Guard(const GURL& url);
   void Changed(uint32_t changes);
   bool locked() const { return locked_; }
 

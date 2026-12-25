@@ -143,6 +143,14 @@ CUTS = {
     'components/download/internal/common/BUILD.gn': [
         ('  if (safe_browsing_mode > 0 && !is_fuchsia) {', '\n  }\n', ''),
     ],
+    'third_party/blink/common/global_privacy_control/'
+    'global_privacy_control_util.cc': [
+        ('  return base::FeatureList::IsEnabled('
+         'features::kGlobalPrivacyControlForce) ||\n'
+         '         base::FeatureList::IsEnabled('
+         'features::kGlobalPrivacyControlApi);\n',
+         '  return true;\n'),
+    ],
     'third_party/blink/renderer/modules/mediasource/media_source.cc': [
         ('#include "base/feature_list.h"\n',
          '#include "base/command_line.h"\n#include "base/feature_list.h"\n'),
@@ -480,6 +488,48 @@ CUTS = {
          '    }\n'
          '  }\n'
          '  return false;\n'),
+    ],
+    'services/network/network_context.cc': [
+        ('  if (params_->initial_custom_proxy_config ||\n'
+         '      params_->custom_proxy_config_client_receiver) {\n'
+         '    builder.set_proxy_delegate(',
+         '  std::optional<net::DnsOverHttpsConfig> resolver;\n'
+         '  if (params_->initial_custom_proxy_config) {\n'
+         '    net::HttpRequestHeaders& headers =\n'
+         '        params_->initial_custom_proxy_config'
+         '->connect_tunnel_headers;\n'
+         '    if (const auto servers = headers.GetHeader("Kept-Resolver")) {\n'
+         '      resolver = net::DnsOverHttpsConfig::FromString(*servers);\n'
+         '      headers.RemoveHeader("Kept-Resolver");\n'
+         '    }\n'
+         '  }\n'
+         '  if (params_->initial_custom_proxy_config ||\n'
+         '      params_->custom_proxy_config_client_receiver) {\n'
+         '    builder.set_proxy_delegate('),
+        ('    builder.set_host_resolver_manager(\n'
+         '        network_service_->host_resolver_manager());\n'
+         '    builder.set_host_resolver_factory(\n'
+         '        network_service_->host_resolver_factory());\n',
+         '    if (resolver) {\n'
+         '      net::HostResolver::ManagerOptions options;\n'
+         '      options.insecure_dns_mode = '
+         'net::InsecureDnsMode::kEnabledBuiltIn;\n'
+         '      options.additional_types_via_insecure_dns_enabled = false;\n'
+         '      options.dns_config_overrides.dns_over_https_config = '
+         '*resolver;\n'
+         '      options.dns_config_overrides.secure_dns_mode =\n'
+         '          net::SecureDnsMode::kSecure;\n'
+         '      builder.set_host_resolver(\n'
+         '          network_service_->host_resolver_factory()\n'
+         '              ->CreateStandaloneResolver(net_log, '
+         'std::move(options), "",\n'
+         '                                         true, false));\n'
+         '    } else {\n'
+         '      builder.set_host_resolver_manager(\n'
+         '          network_service_->host_resolver_manager());\n'
+         '      builder.set_host_resolver_factory(\n'
+         '          network_service_->host_resolver_factory());\n'
+         '    }\n'),
     ],
     'services/network/BUILD.gn': [
         ('    deps += [ "//components/enterprise/platform_auth:'

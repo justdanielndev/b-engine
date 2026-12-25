@@ -459,6 +459,7 @@ ENGINE_EXPORT bool EngineDanger(EngineText marks);
 ENGINE_EXPORT bool EngineRoute(EngineText server,
                                EngineText user,
                                EngineText password);
+ENGINE_EXPORT bool EnginePrivately(EngineText resolver, bool routed);
 ENGINE_EXPORT bool EngineRouteSite(EngineText site, int32_t seconds);
 ENGINE_EXPORT bool EngineAskOthers(EngineText servers);
 ENGINE_EXPORT bool EngineResolver(EngineText address);
