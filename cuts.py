@@ -1056,6 +1056,8 @@ void WebRequestEventRouter::ResolvePendingTarget(
     'storage/browser/quota/quota_temporary_storage_evictor.cc': [
         ('kDiskSpaceShortageAllowanceRatio = 0.5;',
          'kDiskSpaceShortageAllowanceRatio = 1e6;'),
+        ('kUsageRatioToStartEviction = 0.7;',
+         'kUsageRatioToStartEviction = 1e6;'),
     ],
     'components/services/storage/dom_storage/db_status.h': [
         ('  bool IsCorruption() const;\n',

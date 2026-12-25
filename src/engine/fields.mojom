@@ -32,3 +32,7 @@ interface Copies {
   Echo(string what);
   Fill(int32 field, string value);
 };
+
+interface Peek {
+  Look() => (bool secret, array<gfx.mojom.Rect> covers, gfx.mojom.PointF? at);
+};

@@ -83,6 +83,7 @@ _EngineServeEnd
 _EngineServeStart
 _EngineSet
 _EngineShot
+_EngineSnap
 _EngineStyle
 _EngineTidy
 _EngineUnpack

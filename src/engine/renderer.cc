@@ -37,6 +37,7 @@
 #include "content/public/renderer/render_frame_observer.h"
 #include "engine/addons_page.h"
 #include "engine/copies.h"
+#include "engine/peek.h"
 #include "engine/fields.mojom.h"
 #include "engine/hidden.h"
 #include "engine/hidden.mojom.h"
@@ -587,6 +588,7 @@ class Renderer : public AddonRenderer,
     new Known(frame);
     new Edits(frame);
     AddCopies(frame);
+    AddPeek(frame);
     new printing::PrintRenderFrameHelper(frame,
                                          std::make_unique<PrintDelegate>());
   }
