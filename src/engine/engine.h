@@ -499,6 +499,9 @@ ENGINE_EXPORT void EngineSnap(EngineTab tab,
                               double changed,
                               void* _Nullable context,
                               EngineSnapDone _Nonnull done);
+ENGINE_EXPORT void EngineAbout(EngineTab tab,
+                               void* _Nullable context,
+                               EngineTextDone _Nonnull done);
 ENGINE_EXPORT void EngineImage(EngineTab tab,
                                EngineText address,
                                int32_t size,

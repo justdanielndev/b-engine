@@ -9,6 +9,10 @@ class WebContents;
 
 namespace engine {
 
+void WatchArrivals(content::WebContents* contents);
+void About(content::WebContents* contents,
+           void* context,
+           EngineTextDone done);
 void Snap(content::WebContents* contents,
           EngineTab tab,
           int width,

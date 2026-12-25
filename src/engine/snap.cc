@@ -16,16 +16,20 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/values.h"
 #include "components/viz/common/frame_sinks/copy_output_result.h"
 #include "content/public/browser/browser_context.h"
+#include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/reload_type.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
 #include "engine/capture.h"
 #include "engine/fields.mojom.h"
@@ -41,6 +45,7 @@
 #include "third_party/skia/include/core/SkImage.h"
 #include "third_party/skia/include/core/SkPaint.h"
 #include "third_party/skia/include/core/SkRect.h"
+#include "ui/base/page_transition_types.h"
 #include "ui/gfx/geometry/point_f.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/size.h"
@@ -54,11 +59,156 @@ constexpr int kTile = 32;
 constexpr int kMostWide = 4096;
 constexpr float kEdge = 2;
 
-struct Seen {
+struct Sight {
   bool secret = true;
+  bool typed = false;
   std::vector<gfx::Rect> covers;
   std::optional<gfx::PointF> at;
 };
+
+void LookInside(content::WebContents* contents,
+                base::OnceCallback<void(std::vector<Sight>)> done) {
+  std::vector<content::RenderFrameHost*> frames;
+  contents->GetPrimaryMainFrame()->ForEachRenderFrameHost(
+      [&frames](content::RenderFrameHost* frame) {
+        if (frame->IsActive() && frame->IsRenderFrameLive()) {
+          frames.push_back(frame);
+        }
+      });
+  const auto each =
+      base::BarrierCallback<Sight>(frames.size(), std::move(done));
+  for (content::RenderFrameHost* frame : frames) {
+    mojo::AssociatedRemote<mojom::Peek> peek;
+    frame->GetRemoteAssociatedInterfaces()->GetInterface(&peek);
+    mojom::Peek* raw = peek.get();
+    raw->Look(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+        base::BindOnce(
+            [](mojo::AssociatedRemote<mojom::Peek> peek,
+               content::WeakDocumentPtr page,
+               base::OnceCallback<void(Sight)> done, mojom::SeenPtr seen) {
+              content::RenderFrameHost* frame =
+                  page.AsRenderFrameHostIfValid();
+              content::RenderWidgetHostView* view =
+                  frame ? frame->GetView() : nullptr;
+              Sight sight;
+              if (seen && view) {
+                sight.secret = seen->secret;
+                sight.typed = seen->typed;
+                for (gfx::Rect one : seen->covers) {
+                  one.set_origin(
+                      view->TransformPointToRootCoordSpace(one.origin()));
+                  sight.covers.push_back(one);
+                }
+                if (!frame->GetParentOrOuterDocument()) {
+                  sight.at = seen->at;
+                }
+              }
+              std::move(done).Run(std::move(sight));
+            },
+            std::move(peek), frame->GetWeakDocumentPtr(), each),
+        nullptr));
+  }
+}
+
+class Arrival : public content::WebContentsUserData<Arrival>,
+                public content::WebContentsObserver {
+ public:
+  const std::string& how() const { return how_; }
+  const std::string& words() const { return words_; }
+
+ private:
+  friend class content::WebContentsUserData<Arrival>;
+
+  explicit Arrival(content::WebContents* contents)
+      : content::WebContentsUserData<Arrival>(*contents),
+        content::WebContentsObserver(contents) {}
+
+  static std::string HowOf(content::NavigationHandle* handle) {
+    const ui::PageTransition way = handle->GetPageTransition();
+    if (way & ui::PAGE_TRANSITION_FORWARD_BACK) {
+      return "back";
+    }
+    if (handle->GetReloadType() != content::ReloadType::NONE) {
+      return "reload";
+    }
+    if (handle->IsFormSubmission() || handle->IsPost()) {
+      return "form";
+    }
+    if (!handle->IsRendererInitiated()) {
+      return ui::PageTransitionCoreTypeIs(way, ui::PAGE_TRANSITION_LINK)
+                 ? "link"
+                 : "typed";
+    }
+    return handle->WasInitiatedByLinkClick() ? "link"
+           : handle->HasUserGesture()        ? "button"
+                                             : "script";
+  }
+
+  static void Give(const std::string& words,
+                   std::string& how,
+                   std::string& to) {
+    to = words;
+    if (!words.empty() && how == "button") {
+      how = "link";
+    }
+  }
+
+  void DidStartNavigation(content::NavigationHandle* handle) override {
+    if (!handle->IsInPrimaryMainFrame()) {
+      return;
+    }
+    next_ = handle->GetNavigationId();
+    next_how_ = HowOf(handle);
+    next_words_.clear();
+    if (next_how_ == "back" || next_how_ == "reload" ||
+        next_how_ == "typed" || !handle->GetInitiatorFrameToken()) {
+      return;
+    }
+    content::RenderFrameHost* from = content::RenderFrameHost::FromFrameToken(
+        content::GlobalRenderFrameHostToken(handle->GetInitiatorProcessId(),
+                                            *handle->GetInitiatorFrameToken()));
+    if (!from || !from->IsRenderFrameLive()) {
+      return;
+    }
+    mojo::AssociatedRemote<mojom::Peek> peek;
+    from->GetRemoteAssociatedInterfaces()->GetInterface(&peek);
+    mojom::Peek* raw = peek.get();
+    raw->Pressed(base::BindOnce(
+        [](mojo::AssociatedRemote<mojom::Peek> peek,
+           base::WeakPtr<Arrival> self, int64_t navigation,
+           const std::string& words) {
+          if (self && self->next_ == navigation) {
+            Give(words, self->next_how_, self->next_words_);
+          }
+          if (self && self->now_ == navigation) {
+            Give(words, self->how_, self->words_);
+          }
+        },
+        std::move(peek), weak_.GetWeakPtr(), next_));
+  }
+
+  void DidFinishNavigation(content::NavigationHandle* handle) override {
+    if (handle->IsInPrimaryMainFrame() && handle->HasCommitted() &&
+        handle->GetNavigationId() == next_ &&
+        (!handle->IsSameDocument() || handle->HasUserGesture())) {
+      now_ = next_;
+      how_ = next_how_;
+      words_ = next_words_;
+    }
+  }
+
+  int64_t next_ = 0;
+  int64_t now_ = 0;
+  std::string how_;
+  std::string words_;
+  std::string next_how_;
+  std::string next_words_;
+  base::WeakPtrFactory<Arrival> weak_{this};
+
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+};
+
+WEB_CONTENTS_USER_DATA_KEY_IMPL(Arrival);
 
 class Before : public content::WebContentsUserData<Before> {
  public:
@@ -176,55 +326,15 @@ class Taking : public base::RefCounted<Taking> {
       End(why);
       return;
     }
-    std::vector<content::RenderFrameHost*> frames;
-    contents_->GetPrimaryMainFrame()->ForEachRenderFrameHost(
-        [&frames](content::RenderFrameHost* frame) {
-          if (frame->IsActive() && frame->IsRenderFrameLive()) {
-            frames.push_back(frame);
-          }
-        });
-    const auto each = base::BarrierCallback<Seen>(
-        frames.size(),
-        base::BindOnce(&Taking::Looked, this, std::move(next)));
-    for (content::RenderFrameHost* frame : frames) {
-      mojo::AssociatedRemote<mojom::Peek> peek;
-      frame->GetRemoteAssociatedInterfaces()->GetInterface(&peek);
-      mojom::Peek* raw = peek.get();
-      raw->Look(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
-          base::BindOnce(
-              [](mojo::AssociatedRemote<mojom::Peek> peek,
-                 content::WeakDocumentPtr page,
-                 base::OnceCallback<void(Seen)> done, bool secret,
-                 const std::vector<gfx::Rect>& covers,
-                 const std::optional<gfx::PointF>& at) {
-                content::RenderFrameHost* frame =
-                    page.AsRenderFrameHostIfValid();
-                content::RenderWidgetHostView* view =
-                    frame ? frame->GetView() : nullptr;
-                Seen seen;
-                seen.secret = secret || !view;
-                for (gfx::Rect one : covers) {
-                  if (view) {
-                    one.set_origin(
-                        view->TransformPointToRootCoordSpace(one.origin()));
-                    seen.covers.push_back(one);
-                  }
-                }
-                if (frame && !frame->GetParentOrOuterDocument()) {
-                  seen.at = at;
-                }
-                std::move(done).Run(std::move(seen));
-              },
-              std::move(peek), frame->GetWeakDocumentPtr(), each),
-          true, std::vector<gfx::Rect>(), std::nullopt));
-    }
+    LookInside(contents_.get(),
+               base::BindOnce(&Taking::Looked, this, std::move(next)));
   }
 
-  void Looked(base::OnceClosure next, std::vector<Seen> all) {
+  void Looked(base::OnceClosure next, std::vector<Sight> all) {
     if (ended_) {
       return;
     }
-    for (const Seen& one : all) {
+    for (const Sight& one : all) {
       if (one.secret) {
         End("secret");
         return;
@@ -350,6 +460,61 @@ void Snap(content::WebContents* contents,
       ->Start();
 }
 
+void WatchArrivals(content::WebContents* contents) {
+  Arrival::CreateForWebContents(contents);
+}
+
+void About(content::WebContents* contents,
+           void* context,
+           EngineTextDone done) {
+  auto once = base::MakeRefCounted<base::RefCountedData<bool>>(false);
+  LookInside(
+      contents,
+      base::BindOnce(
+          [](base::WeakPtr<content::WebContents> contents,
+             scoped_refptr<base::RefCountedData<bool>> once, void* context,
+             EngineTextDone done, std::vector<Sight> all) {
+            if (std::exchange(once->data, true)) {
+              return;
+            }
+            bool secret = all.empty();
+            bool typed = false;
+            gfx::PointF at;
+            for (const Sight& one : all) {
+              secret |= one.secret;
+              typed |= one.typed;
+              at = one.at.value_or(at);
+            }
+            const Arrival* arrival =
+                contents ? Arrival::FromWebContents(contents.get()) : nullptr;
+            const std::string text =
+                base::WriteJson(
+                    base::DictValue()
+                        .Set("secret", secret)
+                        .Set("typed", typed)
+                        .Set("x", at.x())
+                        .Set("y", at.y())
+                        .Set("how", arrival ? arrival->how() : std::string())
+                        .Set("words",
+                             arrival ? arrival->words() : std::string()))
+                    .value_or(std::string());
+            done(context, Text(text));
+          },
+          contents->GetWeakPtr(), once, base::Unretained(context),
+          base::Unretained(done)));
+  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](scoped_refptr<base::RefCountedData<bool>> once, void* context,
+             EngineTextDone done) {
+            if (!std::exchange(once->data, true)) {
+              done(context, Text(std::string_view()));
+            }
+          },
+          once, base::Unretained(context), base::Unretained(done)),
+      kLongest);
+}
+
 }
 
 void EngineSnap(EngineTab tab,
@@ -363,4 +528,13 @@ void EngineSnap(EngineTab tab,
     return;
   }
   engine::Snap(found->web_contents(), tab, width, changed, context, done);
+}
+
+void EngineAbout(EngineTab tab, void* context, EngineTextDone done) {
+  engine::Tab* found = engine::Tab::Find(tab);
+  if (!found) {
+    done(context, engine::Text(std::string_view()));
+    return;
+  }
+  engine::About(found->web_contents(), context, done);
 }

@@ -226,10 +226,15 @@ class Suggestions : public content::RenderFrameObserver,
 
   void DidReceiveLeftMouseDownOrGestureTapInNode(
       const blink::WebNode& node) override {
+    NotePress(render_frame(), node);
     if (!node.IsNull() && node.IsElementNode() &&
         node.To<blink::WebElement>().IsEditable()) {
       AddonRenderer::Stir(render_frame(), true);
     }
+  }
+
+  void ContentEditableDidChange(const blink::WebElement& element) override {
+    NoteEdit(render_frame(), element);
   }
 
   void Look() { AddonRenderer::Stir(render_frame(), false); }
