@@ -1027,6 +1027,75 @@ void WebRequestEventRouter::ResolvePendingTarget(
          '  }\n'
          '  prefetch_url_loader_service_context_->CreatePrefetchLoaderAndStart(\n'),
     ],
+    'storage/browser/quota/quota_temporary_storage_evictor.cc': [
+        ('kDiskSpaceShortageAllowanceRatio = 0.5;',
+         'kDiskSpaceShortageAllowanceRatio = 1e6;'),
+    ],
+    'components/services/storage/dom_storage/db_status.cc': [
+        ('  return type_ == Type::kCorruption;\n',
+         '  return type_ == Type::kCorruption ||\n'
+         '         (database_engine_code_ &&\n'
+         '          ((*database_engine_code_ & 0xff) == 11 ||\n'
+         '           (*database_engine_code_ & 0xff) == 26));\n'),
+    ],
+    'components/services/storage/dom_storage/local_storage_impl.cc': [
+        ('  if (!outcome.open_status.ok()) {\n',
+         '  if (!in_memory_ && !outcome.open_status.ok() &&\n'
+         '      !outcome.open_status.IsCorruption()) {\n'
+         '    database_.reset();\n'
+         '    InitiateConnection(true);\n'
+         '    return;\n'
+         '  }\n'
+         '  if (!outcome.open_status.ok()) {\n'),
+        ('  if (commit_error_count_ > kCommitErrorThreshold) {\n',
+         '  if (commit_error_count_ > kCommitErrorThreshold &&\n'
+         '      status.IsCorruption()) {\n'),
+    ],
+    'components/services/storage/dom_storage/session_storage_impl.cc': [
+        ('  if (!outcome.open_status.ok()) {\n',
+         '  if (!in_memory_ && !outcome.open_status.ok() &&\n'
+         '      !outcome.open_status.IsCorruption()) {\n'
+         '    database_.reset();\n'
+         '    InitiateConnection(true);\n'
+         '    return;\n'
+         '  }\n'
+         '  if (!outcome.open_status.ok()) {\n'),
+        ('  if (commit_error_count_ > kCommitErrorThreshold) {\n',
+         '  if (commit_error_count_ > kCommitErrorThreshold &&\n'
+         '      status.IsCorruption()) {\n'),
+    ],
+    'components/services/storage/service_worker/service_worker_database.h': [
+        ('  State state_;\n', '  State state_;\n  Status why_ = Status::kOk;\n'),
+    ],
+    'components/services/storage/service_worker/service_worker_database.cc': [
+        ('  state_ = DATABASE_STATE_DISABLED;\n',
+         '  if (status != Status::kOk) {\n'
+         '    why_ = status;\n'
+         '  }\n'
+         '  state_ = DATABASE_STATE_DISABLED;\n'),
+        ('  Disable(FROM_HERE, Status::kOk);\n\n  if (IsDatabaseInMemory()) {\n',
+         '  Disable(FROM_HERE, Status::kOk);\n\n'
+         '  if (why_ == Status::kErrorIOError && !IsDatabaseInMemory()) {\n'
+         '    return why_;\n'
+         '  }\n'
+         '  if (IsDatabaseInMemory()) {\n'),
+    ],
+    'net/extras/sqlite/sqlite_persistent_store_backend_base.h': [
+        ('  bool corruption_detected_ = false;\n',
+         '  bool corruption_detected_ = false;\n  bool no_room_ = false;\n'),
+    ],
+    'net/extras/sqlite/sqlite_persistent_store_backend_base.cc': [
+        ('  if (db_ && db_->is_open())\n    db_->Raze();\n',
+         '  if (db_ && db_->is_open() && !no_room_) {\n'
+         '    db_->Raze();\n'
+         '  }\n'),
+        ('  if (!sql::IsErrorCatastrophic(error))\n    return;\n',
+         '  const int kind = error & 0xff;\n'
+         '  no_room_ |= kind == 8 || kind == 10 || kind == 13 || kind == 14;\n'
+         '  if (!sql::IsErrorCatastrophic(error)) {\n'
+         '    return;\n'
+         '  }\n'),
+    ],
     'net/http/http_cache_transaction.cc': [
         ('bool HttpCache::Transaction::MaybeRejectBasedOnEntryInMemoryData(\n'
          '    uint8_t in_memory_info) {\n',

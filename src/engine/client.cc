@@ -65,6 +65,7 @@
 #include "engine/passkey.h"
 #include "engine/print.h"
 #include "engine/profile.h"
+#include "engine/room.h"
 #include "engine/route.h"
 #include "engine/safety.h"
 #include "engine/saver.h"
@@ -195,16 +196,19 @@ class GivenKey : public os_crypt_async::KeyProvider {
 class Parts : public content::BrowserMainParts {
  public:
   int PostCreateThreads() override {
+    MakeRoom();
     Client::Get()->Start();
     return content::RESULT_CODE_NORMAL_EXIT;
   }
 
   void WillRunMainMessageLoop(std::unique_ptr<base::RunLoop>& loop) override {
     Quit() = loop->QuitClosure();
+    WatchRoom();
     Host().ready();
   }
 
   void PostMainMessageLoopRun() override {
+    LeaveRoom();
     Tab::CloseAll();
     Client::Get()->Stop();
   }
