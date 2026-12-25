@@ -201,7 +201,7 @@ class Parts : public content::BrowserMainParts {
  public:
   int PostCreateThreads() override {
     MakeRoom();
-    SealCode();
+    SealDisk();
     Client::Get()->Start();
     return content::RESULT_CODE_NORMAL_EXIT;
   }

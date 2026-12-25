@@ -48,6 +48,7 @@
 #include "engine/engine.h"
 #include "engine/host.h"
 #include "engine/sealed.h"
+#include "engine/sealed_files.h"
 #include "engine/renderer.h"
 #include "engine/tab.h"
 #include "engine/trust.h"
@@ -216,6 +217,7 @@ class Main : public content::ContentMainDelegate {
  public:
   std::optional<int> BasicStartupComplete() override {
     base::StatisticsRecorder::SetRecordChecker(std::make_unique<NoStats>());
+    OfferSeal();
     base::CommandLine* line = base::CommandLine::ForCurrentProcess();
     const bool child = line->HasSwitch(switches::kProcessType);
     if (!child) {
