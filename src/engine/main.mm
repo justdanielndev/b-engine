@@ -361,6 +361,14 @@ void GiveShot(void* context, EngineShotDone done, const SkBitmap& bitmap) {
   done(context, image.get());
 }
 
+void GiveSnap(void* context,
+              EngineSnapDone done,
+              const SkBitmap& bitmap,
+              const std::string& about) {
+  base::apple::ScopedCFTypeRef<CGImageRef> image(SkCreateCGImageRef(bitmap));
+  done(context, image.get(), Text(about));
+}
+
 std::unique_ptr<content::EyeDropper> MakeDropper(
     content::EyeDropperListener* listener) {
   return std::make_unique<Dropper>(listener);

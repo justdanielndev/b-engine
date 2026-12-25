@@ -491,6 +491,14 @@ ENGINE_EXPORT void EnginePicture(EngineTab tab,
                                  int32_t width,
                                  void* _Nullable context,
                                  EngineImageDone _Nonnull done);
+typedef void (*EngineSnapDone)(void* _Nullable context,
+                               void* _Nullable image,
+                               EngineText about);
+ENGINE_EXPORT void EngineSnap(EngineTab tab,
+                              int32_t width,
+                              double changed,
+                              void* _Nullable context,
+                              EngineSnapDone _Nonnull done);
 ENGINE_EXPORT void EngineImage(EngineTab tab,
                                EngineText address,
                                int32_t size,

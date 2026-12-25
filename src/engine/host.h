@@ -69,6 +69,10 @@ bool PassKey(const input::NativeWebKeyboardEvent& event);
 void ShowView(content::WebContents* contents);
 void DropView(content::WebContents* contents);
 void GiveShot(void* context, EngineShotDone done, const SkBitmap& bitmap);
+void GiveSnap(void* context,
+              EngineSnapDone done,
+              const SkBitmap& bitmap,
+              const std::string& about);
 bool ChipPlaysAv1();
 std::unique_ptr<content::EyeDropper> MakeDropper(
     content::EyeDropperListener* listener);
