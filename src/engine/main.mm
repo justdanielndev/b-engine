@@ -15,6 +15,7 @@
 #include "base/base_switches.h"
 #include "base/command_line.h"
 #include "base/features.h"
+#include "base/mac/scoped_sending_event.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/ref_counted_memory.h"
 #include "base/memory/weak_ptr.h"
@@ -58,7 +59,7 @@
 #include "ui/gfx/image/image.h"
 
 @interface EngineApplication
-    : NSApplication <CrAppProtocol, NativeEventProcessor>
+    : NSApplication <CrAppControlProtocol, NativeEventProcessor>
 @end
 
 @implementation EngineApplication {
@@ -69,6 +70,10 @@
 
 - (BOOL)isHandlingSendEvent {
   return _handling;
+}
+
+- (void)setHandlingSendEvent:(BOOL)handling {
+  _handling = handling;
 }
 
 - (void)sendEvent:(NSEvent*)event {

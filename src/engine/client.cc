@@ -96,6 +96,10 @@ namespace {
 
 constexpr base::TimeDelta kSweep = base::Minutes(3);
 
+base::FilePath Web() {
+  return Folder().Append("Web");
+}
+
 Client* g_client = nullptr;
 
 base::OnceClosure& Quit() {
@@ -261,6 +265,7 @@ void Client::Start() {
       FROM_HERE,
       {base::MayBlock(), base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
       base::GetDeletePathRecursivelyCallback(Folder().Append("Shared")));
+  base::CreateDirectory(Web());
   std::vector<std::pair<os_crypt_async::OSCryptAsync::Precedence,
                         std::unique_ptr<os_crypt_async::KeyProvider>>>
       keys;
@@ -385,11 +390,9 @@ void Client::ConfigureNetworkContextParams(
   if (in_memory || context->IsOffTheRecord()) {
     return;
   }
-  const base::FilePath path =
-      context->GetPath().Append(relative_partition_path);
+  const base::FilePath path = Web().Append(relative_partition_path);
   params->file_paths = network::mojom::NetworkContextFilePaths::New();
   params->file_paths->data_directory = path.Append("Network");
-  params->file_paths->unsandboxed_data_path = path;
   params->file_paths->http_cache_directory = path.Append("Cache");
   params->file_paths->cookie_database_name = base::FilePath("Cookies");
   params->file_paths->http_server_properties_file_name =
@@ -404,7 +407,7 @@ void Client::ConfigureNetworkContextParams(
 }
 
 std::vector<base::FilePath> Client::GetNetworkContextsParentDirectory() {
-  return {Folder()};
+  return {Web()};
 }
 
 base::FilePath Client::GetSandboxedStorageServiceDataDirectory() {
