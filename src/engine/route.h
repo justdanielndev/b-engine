@@ -2,6 +2,7 @@
 #define ENGINE_ROUTE_H_
 
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -10,6 +11,7 @@
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "mojo/public/cpp/bindings/remote_set.h"
+#include "net/base/auth.h"
 #include "net/base/ip_address.h"
 #include "net/base/proxy_server.h"
 #include "services/network/public/mojom/network_context.mojom.h"
@@ -33,6 +35,8 @@ class Routes {
   bool Site(const GURL& site, int seconds);
   bool Has(const GURL& url) const;
   bool Knows(const std::string& host) const;
+  bool Owns(const net::AuthChallengeInfo& challenge) const;
+  const std::optional<net::AuthCredentials>& Login() const { return known_; }
   void Learn(const std::string& host,
              std::vector<net::IPAddress> addresses,
              base::OnceClosure done);
@@ -54,6 +58,7 @@ class Routes {
   net::ProxyServer server_;
   std::string login_;
   std::string token_;
+  std::optional<net::AuthCredentials> known_;
   std::map<std::string, Stay> sites_;
   std::map<std::string, Answer> answers_;
   mojo::RemoteSet<network::mojom::CustomProxyConfigClient> clients_;

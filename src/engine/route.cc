@@ -14,6 +14,7 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/navigation_handle.h"
@@ -223,6 +224,7 @@ bool Routes::Server(std::string_view server,
   server_ = next;
   login_.clear();
   token_.clear();
+  known_.reset();
   if (!user.empty() && server_.is_valid()) {
     if (server_.is_socks()) {
       const std::string message = base::StrCat(
@@ -233,6 +235,7 @@ bool Routes::Server(std::string_view server,
     } else {
       token_ = base::StrCat(
           {"Basic ", base::Base64Encode(base::StrCat({user, ":", password}))});
+      known_.emplace(base::UTF8ToUTF16(user), base::UTF8ToUTF16(password));
     }
   }
   if (!server_.is_valid()) {
@@ -318,6 +321,12 @@ network::mojom::CustomProxyConfigPtr Routes::Config() {
     config->connect_tunnel_headers.SetHeader("Kept-Names", names);
   }
   return config;
+}
+
+bool Routes::Owns(const net::AuthChallengeInfo& challenge) const {
+  return challenge.is_proxy && known_ && server_.is_valid() &&
+         challenge.challenger.host() == server_.GetHost() &&
+         challenge.challenger.port() == server_.GetPort();
 }
 
 void Routes::Send(base::OnceClosure done) {
