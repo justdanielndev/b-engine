@@ -541,6 +541,17 @@ namespace blink {
          '                    GURL("https://space.invalid/"), '
          'partition_config);\n'),
     ],
+    'content/browser/preloading/prefetch/prefetch_service.cc': [
+        ('  if (delegate_ && !delegate_->IsOriginOutsideRetryAfterWindow('
+         'params.url)) {\n',
+         '  if (params.request().IsCrossSiteRequest('
+         'url::Origin::Create(params.url))) {\n'
+         '    return std::move(params).Finish('
+         'PreloadingEligibility::kCrossOrigin);\n'
+         '  }\n\n'
+         '  if (delegate_ && !delegate_->IsOriginOutsideRetryAfterWindow('
+         'params.url)) {\n'),
+    ],
     'content/browser/media/session/media_session_impl.cc': [
         ('  ducking_volume_multiplier_ = std::clamp(multiplier, 0.0, 1.0);\n',
          '  ducking_volume_multiplier_ = std::clamp(multiplier, 0.0, 1.0);\n'

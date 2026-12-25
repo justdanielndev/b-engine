@@ -150,6 +150,10 @@ class Tab : public content::WebContentsDelegate,
                            bool final_update) override;
   void ReadyToCommitNavigation(content::NavigationHandle* handle) override;
   void DidFinishNavigation(content::NavigationHandle* handle) override;
+  void OnCookiesAccessed(content::NavigationHandle* handle,
+                         const content::CookieAccessDetails& details) override;
+  void OnCookiesAccessed(content::RenderFrameHost* frame,
+                         const content::CookieAccessDetails& details) override;
   void MediaSessionCreated(content::MediaSession* session) override;
   void LoadProgressChanged(double progress) override;
   void OnCapabilityTypesChanged(content::WebContentsCapabilityType type,
@@ -191,6 +195,8 @@ class Tab : public content::WebContentsDelegate,
   bool leaving_ = false;
   bool left_ = false;
   bool locked_ = false;
+  bool reopens_ = false;
+  int64_t dropped_ = 0;
   int problem_ = 0;
   std::string shield_;
   std::string badge_;

@@ -65,6 +65,7 @@ typedef enum : uint32_t {
   EngineIsShared = 1 << 14,
   EngineIsFloating = 1 << 15,
   EngineIsJoined = 1 << 16,
+  EngineCanReopen = 1 << 17,
 } EngineState;
 
 typedef enum : uint32_t {
@@ -340,7 +341,9 @@ ENGINE_EXPORT bool EngineLoad(EngineTab tab, EngineText address);
 ENGINE_EXPORT size_t EngineTidy(EngineText address,
                                 char* _Nullable out,
                                 size_t room);
-ENGINE_EXPORT void EngineExpect(EngineTab tab, EngineText address, bool load);
+ENGINE_EXPORT void EngineExpect(EngineTab tab,
+                                EngineText address,
+                                int32_t times);
 ENGINE_EXPORT void EngineDo(EngineTab tab, EngineAction action);
 ENGINE_EXPORT void EngineGo(EngineTab tab, int32_t steps);
 ENGINE_EXPORT bool EngineRestore(EngineTab tab, EngineText history);

@@ -103,7 +103,7 @@ constexpr char kOn[] =
     "WebContentsDiscard,HideDelegatedFrameHostMac,AdjustGpuProcessPriority,"
     "KeepHostResolverJobAliveForCache,DnsTaskAllowPartialAddressResults,"
     "EarlyCookieLoadOnPreconnect,PrioritizeMainFrameNavigationNetworkResponse,"
-    "ParallelDownloading,BatterySaverModeAlignWakeUps";
+    "BatterySaverModeAlignWakeUps";
 
 constexpr char kWeb[] =
     "AOMAriaRelationshipPropertiesAriaOwns,AccessKeyLabel,"

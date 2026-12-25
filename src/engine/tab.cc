@@ -19,6 +19,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool.h"
+#include "base/time/time.h"
 #include "base/values.h"
 #include "components/input/native_web_keyboard_event.h"
 #include "components/printing/browser/print_composite_client.h"
@@ -26,6 +27,7 @@
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/context_menu_params.h"
+#include "content/public/browser/cookie_access_details.h"
 #include "content/public/browser/document_picture_in_picture_window_controller.h"
 #include "content/public/browser/eye_dropper.h"
 #include "content/public/browser/file_select_listener.h"
@@ -107,6 +109,15 @@ std::string SiteOf(content::RenderFrameHost* frame) {
 constexpr int kWorld = content::ISOLATED_WORLD_ID_CONTENT_END + 1;
 constexpr size_t kMostPlaces = 512;
 constexpr size_t kMostPages = 50;
+constexpr int32_t kTimes = 3;
+
+bool Drops(const content::CookieAccessDetails& details) {
+  return details.type == content::CookieAccessDetails::Type::kChange &&
+         std::ranges::any_of(details.cookie_access_result_list,
+                             [](const net::CookieWithAccessResult& one) {
+                               return one.cookie.IsExpired(base::Time::Now());
+                             });
+}
 
 struct Script {
   std::u16string code;
@@ -581,6 +592,7 @@ uint32_t Tab::State() {
   set(contents_->IsBeingCaptured(), EngineIsShared);
   set(contents_->HasPictureInPictureVideo(), EngineIsFloating);
   set(Mate::Of(contents_.get()), EngineIsJoined);
+  set(reopens_, EngineCanReopen);
   state |= Capturing(id_);
   if (content::NavigationEntry* entry = history.GetVisibleEntry()) {
     const content::SSLStatus& ssl = entry->GetSSL();
@@ -918,6 +930,24 @@ void Tab::ReadyToCommitNavigation(content::NavigationHandle* handle) {
   }
 }
 
+void Tab::OnCookiesAccessed(content::NavigationHandle* handle,
+                            const content::CookieAccessDetails& details) {
+  if (handle->IsInPrimaryMainFrame() && Drops(details)) {
+    dropped_ = handle->GetNavigationId();
+  }
+}
+
+void Tab::OnCookiesAccessed(content::RenderFrameHost* frame,
+                            const content::CookieAccessDetails& details) {
+  if (frame->IsInPrimaryMainFrame() &&
+      details.source ==
+          content::CookieAccessDetails::Source::kNavigation &&
+      Drops(details)) {
+    reopens_ = false;
+    Changed(EngineAddress);
+  }
+}
+
 void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
   if (Visited* visited = Visits()) {
     visited->Committed(handle);
@@ -933,6 +963,12 @@ void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
   LeaveQuestions(id_);
   locked_ = false;
   problem_ = handle->IsErrorPage() ? handle->GetNetErrorCode() : 0;
+  reopens_ = !handle->IsErrorPage() && !handle->IsPost() &&
+             handle->GetRedirectChain().size() < 2 &&
+             dropped_ != handle->GetNavigationId() &&
+             handle->GetResponseHeaders() &&
+             handle->GetResponseHeaders()->response_code() == 200 &&
+             !contents_->GetBrowserContext()->IsOffTheRecord();
   shield_.clear();
   if (!handle->IsSameOrigin()) {
     ShowBadge(std::string());
@@ -1441,9 +1477,9 @@ bool EngineLoad(EngineTab tab, EngineText address) {
   return found && found->Load(engine::View(address));
 }
 
-void EngineExpect(EngineTab tab, EngineText address, bool load) {
+void EngineExpect(EngineTab tab, EngineText address, int32_t times) {
   if (engine::Tab* found = engine::Tab::Find(tab)) {
-    found->Expect(engine::View(address), load);
+    found->Expect(engine::View(address), times >= engine::kTimes);
   }
 }
 

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <map>
 #include <set>
 #include <string_view>
 #include <utility>
@@ -30,6 +31,8 @@
 #include "engine/tab.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
+#include "third_party/icu/source/common/unicode/uchar.h"
+#include "third_party/icu/source/common/unicode/utf16.h"
 #include "url/gurl.h"
 
 namespace engine {
@@ -38,6 +41,7 @@ namespace {
 constexpr int kWorld = content::ISOLATED_WORLD_ID_CONTENT_END + 2;
 constexpr size_t kMostFrames = 26;
 constexpr size_t kMostNew = 6000;
+constexpr size_t kLongestTitle = 200;
 constexpr base::TimeDelta kQuiet = base::Milliseconds(1500);
 constexpr base::TimeDelta kPatience = base::Seconds(10);
 constexpr base::TimeDelta kLongest = base::Seconds(5);
@@ -47,34 +51,101 @@ constexpr char kStart[] = R"(
 const S=self.S||=(()=>{const s={n:0,m:0,of:new WeakMap,el:new Map};
 new MutationObserver(()=>s.m++).observe(document,{subtree:true,childList:true,attributes:true,characterData:true});return s})();
 const secret=e=>e.type==='password'||/(^|\s)(cc-|current-password|new-password|one-time-code)/.test(e.getAttribute?.('autocomplete')||'')||/^(cvc|cvv|card.?number|cc.?num)/i.test(e.name||'');
-const clip=(s,n)=>{s=(s||'').replace(/\s+/g,' ').trim();return s.length>n?s.slice(0,n)+'\u2026':s};
+const plain=s=>(s||'').replace(/(?![\u200c\u200d])\p{Cf}|[\ufe00-\ufe0e\u{e0100}-\u{e01ef}\u115f\u1160\u3164\uffa0]/gu,'').replace(/\s+/g,' ');
+const clip=(s,n)=>{s=plain(s).trim();return s.length>n?s.slice(0,n)+'\u2026':s};
 )";
 
 constexpr char kLook[] = R"(
+const up=n=>{if(n.assignedSlot)return n.assignedSlot;const p=n.parentNode;return !p||p.nodeType===9?null:p.nodeType===11?p.host||null:p};
+const tones=new Map;let pen;
+const tone=s=>{let v=tones.get(s);if(v)return v;const m=/^rgba?\(([^)]+)\)$/.exec(s);if(m){const q=m[1].split(/[ ,\/]+/).map(Number);v=[q[0],q[1],q[2],q[3]??1]}
+else{pen||=new OffscreenCanvas(1,1).getContext('2d',{willReadFrequently:true});pen.clearRect(0,0,1,1);pen.fillStyle='#000';pen.fillStyle=s;pen.fillRect(0,0,1,1);const d=pen.getImageData(0,0,1,1).data;v=[d[0],d[1],d[2],d[3]/255]}
+tones.set(s,v);return v};
+const stops=s=>[...s.matchAll(/(?:rgba?|color|oklch|oklab|lab|lch|hsla?)\([^()]*\)/g)].slice(0,12).map(m=>tone(m[0]));
+const mix=(a,b)=>[0,1,2].map(i=>a[i]*a[3]+b[i]*(1-a[3]));
+const bright=c=>{const f=x=>{x/=255;return x<=.04045?x/12.92:((x+.055)/1.055)**2.4};return .2126*f(c[0])+.7152*f(c[1])+.0722*f(c[2])};
+const apart=(a,b)=>{const x=bright(a),y=bright(b);return(Math.max(x,y)+.05)/(Math.min(x,y)+.05)>=1.2||[0,1,2].some(i=>Math.abs(a[i]-b[i])>=60)};
+const blends={multiply:(a,b)=>a*b/255,screen:(a,b)=>255-(255-a)*(255-b)/255,darken:Math.min,lighten:Math.max};
+const cut=(a,b)=>!a?b:!b?a:{l:Math.max(a.l,b.l),t:Math.max(a.t,b.t),r:Math.min(a.r,b.r),b:Math.min(a.b,b.b)};
+const box=r=>({l:r.left,t:r.top,r:r.right,b:r.bottom}),none={l:0,t:0,r:0,b:0};
+const D=document.scrollingElement||document.documentElement,rtl=getComputedStyle(D).direction==='rtl';
+const reach={l:(rtl?Math.min(0,D.clientWidth-D.scrollWidth):0)-scrollX,t:-scrollY,r:(rtl?D.clientWidth:D.scrollWidth)-scrollX,b:D.scrollHeight-scrollY},pane={l:0,t:0,r:innerWidth,b:innerHeight};
+const part=(v,n)=>v.endsWith('%')?parseFloat(v)*n/100:parseFloat(v)||0;
+const shape=(s,r)=>{const m=/^(inset|circle|ellipse|polygon|rect|xywh)\((.*)\)/.exec(s);if(!m)return null;const w=r.width,h=r.height,a=m[2];
+if(m[1]==='inset'){const q=a.split(' round ')[0].trim().split(/\s+/),t=q[0],x=q[1]??t,b=q[2]??t,l=q[3]??x;return{l:r.left+part(l,w),t:r.top+part(t,h),r:r.right-part(x,w),b:r.bottom-part(b,h)}}
+if(m[1]==='circle'||m[1]==='ellipse'){const q=a.split(' at ')[0].trim().split(/\s+/);return/^[\d.]/.test(q[0])&&part(q[0],Math.min(w,h))<3?none:null}
+if(m[1]==='polygon'){const q=a.replace(/^(nonzero|evenodd),\s*/,'').split(',').map(p=>p.trim().split(/\s+/));if(a.includes('calc'))return null;const x=q.map(p=>part(p[0],w)),y=q.map(p=>part(p[1]||'0',h));return{l:r.left+Math.min(...x),t:r.top+Math.min(...y),r:r.left+Math.max(...x),b:r.top+Math.max(...y)}}return null};
+let base,known;
+const about=e=>{let c=known.get(e);if(c)return c;const p=up(e),u=p?about(p):{op:1,bgs:[base]},s=getComputedStyle(e),flat=s.display==='contents';
+c={s,p,dead:!!(u.dead||u.shut||s.display==='none'||(!flat&&!e.checkVisibility())||(p?.tagName==='DETAILS'&&!p.open&&e!==[...p.children].find(x=>x.tagName==='SUMMARY'))),op:u.op,bgs:u.bgs,clip:u.clip,hard:u.hard,abs:u.abs,far:u.far,fix:u.fix,pin:u.pin,roll:u.roll,blend:u.blend};known.set(e,c);if(c.dead||flat)return c;
+c.op*=+s.opacity;c.shut=s.contentVisibility==='hidden'||(e.tagName==='DETAILS'&&!e.open);if(s.mixBlendMode!=='normal')c.blend=s.mixBlendMode;
+const f=s.filter;if(f!=='none'){const o=/opacity\(([\d.]+)\)/.exec(f);if(o)c.op*=+o[1];if(/contrast\(0(\.0\d*)?\)/.test(f)||+(/blur\(([\d.]+)px/.exec(f)?.[1]||0)>=8)c.op=0}
+if(s.maskImage!=='none'&&!s.maskImage.includes('url(')){const q=stops(s.maskImage);if(q.length&&q.every(x=>x[3]<.1))c.op=0}
+const at=s.position,moved=s.transform!=='none'||f!=='none'||s.perspective!=='none'||s.scale!=='none'||s.rotate!=='none'||s.translate!=='none';let own=at==='fixed'?u.far:at==='absolute'?u.abs:u.clip,r;
+if(at==='fixed'){c.pin=true;c.fix=true;c.roll=false}else if(at==='sticky')c.fix=true;
+const ox=s.overflowX,oy=s.overflowY;if((ox!=='visible'||oy!=='visible')&&s.display!=='inline'&&e!==document.body&&e!==document.documentElement&&e.tagName!=='TEXTAREA'&&e.tagName!=='INPUT'){r=e.getBoundingClientRect();
+const roll=/auto|scroll/,rx=roll.test(ox),ry=roll.test(oy),me=box(r);if(rx||ry){const seen=cut(own,me);if(seen.r-seen.l<8||seen.b-seen.t<8)own=none;else{c.roll=true;const x=s.direction==='rtl'?r.right-e.scrollWidth-e.scrollLeft:r.left-e.scrollLeft,y=r.top-e.scrollTop;
+own=cut({l:rx?-1e9:own?.l??-1e9,r:rx?1e9:own?.r??1e9,t:ry?-1e9:own?.t??-1e9,b:ry?1e9:own?.b??1e9},{l:rx?x:r.left,r:rx?x+Math.max(e.scrollWidth,r.width):r.right,t:ry?y:r.top,b:ry?y+Math.max(e.scrollHeight,r.height):r.bottom})}}
+else own=cut(own,{l:ox==='visible'?-1e9:r.left,r:ox==='visible'?1e9:r.right,t:oy==='visible'?-1e9:r.top,b:oy==='visible'?1e9:r.bottom})}
+if(s.clip!=='auto'&&(at==='absolute'||at==='fixed')){r||=e.getBoundingClientRect();const q=/rect\((.*)\)/.exec(s.clip)?.[1].split(/[ ,]+/);if(q)c.hard=cut(c.hard,{t:q[0]==='auto'?-1e9:r.top+parseFloat(q[0]),r:q[1]==='auto'?1e9:r.left+parseFloat(q[1]),b:q[2]==='auto'?1e9:r.top+parseFloat(q[2]),l:q[3]==='auto'?-1e9:r.left+parseFloat(q[3])})}
+if(s.clipPath!=='none'){r||=e.getBoundingClientRect();const q=shape(s.clipPath,r);if(q)c.hard=cut(c.hard,q)}
+c.clip=own;if(at!=='static'||moved)c.abs=own;if(moved)c.far=own;
+const g=tone(s.backgroundColor),im=s.backgroundImage;c.cloth=/text/.test(s.backgroundClip||s.webkitBackgroundClip||'');let b=c.bgs;
+if(!c.cloth){if(g[3]>=.95)b=[g.slice(0,3)];else if(g[3]>0&&b)b=b.map(x=>mix(g,x));if(im!=='none'){if(/url\(|image-set|paint\(|element\(/.test(im))b=null;else{const q=stops(im);if(q.length&&b)b=q.flatMap(x=>b.slice(0,6).map(y=>mix(x,y)))}}c.bgs=b}
+return c};
+const inks=c=>{if(c.inks)return c.inks;const s=c.s,o=[];if(s.visibility==='visible'&&c.op>=.1){const add=k=>{const a=k[3]*c.op;if(a>=.08)o.push([k[0],k[1],k[2],a])};add(tone(s.webkitTextFillColor||s.color));if(parseFloat(s.webkitTextStrokeWidth)>0)add(tone(s.webkitTextStrokeColor));if(s.textShadow!=='none')stops(s.textShadow).forEach(add);if(c.cloth){if(/url\(/.test(s.backgroundImage))o.push(null);else stops(s.backgroundImage).forEach(add);add(tone(s.backgroundColor))}}return c.inks=o};
+const reads=(c,bgs)=>{const k=inks(c),f=blends[c.blend];return k.length>0&&(!bgs||k.some(i=>!i||bgs.some(b=>apart(mix(f?[f(i[0],b[0]),f(i[1],b[1]),f(i[2],b[2]),i[3]]:i,b),b))))};
+let sheets,panes;
+const gather=()=>{sheets=[];panes=[];const go=n=>{for(const e of n.children){const c=about(e);if(c.dead)continue;const t=e.tagName;if(/^(IFRAME|FRAME|OBJECT)$/.test(t)&&e.contentWindow)panes.push(e);
+if(c.op>=.1&&c.s.display!=='contents'){const s=c.s,g=tone(s.backgroundColor),im=s.backgroundImage,art=/^(IMG|VIDEO|CANVAS|IFRAME|svg)$/.test(t)&&(t!=='IMG'||(e.complete&&e.naturalWidth>0));
+if(s.visibility==='visible'&&(art||g[3]>=.2||(im!=='none'&&!c.cloth))){const r=cut(cut(box(e.getBoundingClientRect()),c.hard),c.p?about(c.p).clip:null);if(r.r-r.l>=4&&r.b-r.t>=4)sheets.push({e,r,solid:t==='IMG'||t==='VIDEO'||g[3]*c.op>=.9,bgs:art||/url\(/.test(im)?null:im!=='none'?stops(im).map(x=>mix(x,g[3]>=.2?g:base)):[mix(g,base)],fix:c.fix,full:c.pin&&r.l<=innerWidth*.03&&r.t<=innerHeight*.03&&r.r>=innerWidth*.97&&r.b>=innerHeight*.97})}
+if(s.position!=='static')for(const w of['::before','::after']){const q=getComputedStyle(e,w);if(q.content==='none'||q.content==='normal'||!/absolute|fixed/.test(q.position)||+q.opacity<.9||q.visibility!=='visible')continue;const h=tone(q.backgroundColor);if(h[3]<.9)continue;const r=e.getBoundingClientRect(),x=r.left+e.clientLeft+(parseFloat(q.left)||0),y=r.top+e.clientTop+(parseFloat(q.top)||0);sheets.push({e,part:w,z:q.zIndex==='auto'?0:+q.zIndex,r:cut({l:x,t:y,r:x+(parseFloat(q.width)||0),b:y+(parseFloat(q.height)||0)},c.clip),solid:true,bgs:[h.slice(0,3)],fix:c.fix})}}
+if(e.shadowRoot)go(e.shadowRoot);go(e)}};go(document)};
+const level=p=>{let v=-.5;for(const n of p){const s=about(n).s,z=s.zIndex;if(z!=='auto'&&(s.position!=='static'||/flex|grid/.test(about(n).p?about(about(n).p).s.display:'')))return +z;if(+s.opacity<1||s.transform!=='none'||s.filter!=='none'||s.isolation==='isolate'||s.mixBlendMode!=='normal')return 0;if(s.position!=='static')v=0}return v};
+const above=(p,e,n)=>{const a=[],b=[];for(let x=e;x;x=about(x).p)a.push(x);let x=p.e;while(x&&!a.includes(x)){b.unshift(x);x=about(x).p}const i=a.indexOf(x);if(i<0)return false;const w=a.slice(0,i).reverse(),lw=level(w);let lb=level(b);if(p.part){lb=b.length&&lb!==-.5?lb:p.z}if(lb!==lw)return lb>lw;
+if(p.part&&!b.length)return p.part==='::after';const m=w[0]||n;return b[0]?!!(m.compareDocumentPosition(b[0])&4):false};
+const edge=c=>c.pin?pane:c.roll?null:reach;
+const holds=(a,b)=>a.l<=b.l+1&&a.t<=b.t+1&&a.r>=b.r-1&&a.b>=b.b-1;
+const sight=(e,c,q,n,ink)=>{const room=cut(cut(c.clip,c.hard),edge(c)),w=q.r-q.l,h=q.b-q.t;if(ink?h<5||w<=0:w<4||h<4)return false;const v=cut(room,q);if(v.r-v.l<Math.min(3,w*.5)||v.b-v.t<Math.max(3,h*.35))return false;
+if(!sheets)gather();const x=(v.l+v.r)/2,y=(v.t+v.b)/2;let bgs=c.bgs;for(const p of sheets){const r=p.r;if(x<r.l||x>r.r||y<r.t||y>r.b)continue;if(p.e===e&&!p.part)continue;let up_=false;if(!p.part)for(let a=c.p;a;a=about(a).p)if(a===p.e){up_=true;break}if(up_)continue;
+if(above(p,e,n)){if(p.solid&&(!p.fix||c.fix||p.full)&&holds(r,v))return false}else if(!p.part||p.e!==e)bgs=p.bgs}
+return !ink||reads(c,bgs)};
+const dull=/^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT|HEAD|LINK|META|SELECT|OPTION|TEXTAREA|TITLE)$/i;
+const words=(n,e)=>{const d=n.data;if(!d.trim())return d?' ':'';const c=about(e);if(c.dead||c.shut||!inks(c).length)return'';const r=document.createRange();r.selectNodeContents(n);const q=[...r.getClientRects()].map(box);if(!q.length)return'';const g=q.slice(0,300).map(x=>sight(e,c,x,n,true));if(!g.includes(true))return'';if(!g.includes(false)&&q.every(x=>holds(cut(cut(c.clip,c.hard),edge(c)),{l:x.l+2,r:x.r-2,t:x.t+(x.b-x.t)*.3,b:x.b-(x.b-x.t)*.3})))return d;
+let o='',i=0,k=0;for(const w of d.match(/\s+|\S{1,12}/g)){if(!w.trim())o+=' ';else if(k++<3000){r.setStart(n,i);r.setEnd(n,i+w.length);if([...r.getClientRects()].some(x=>sight(e,c,box(x),n,true)))o+=w}i+=w.length}return o};
+const each=(e,f)=>{for(const x of (e.shadowRoot||e).childNodes)if(x.tagName==='SLOT')for(const y of x.assignedNodes().length?x.assignedNodes():x.childNodes)f(y);else f(x)};
+const says=(e,n=400)=>{let o='';const go=x=>{if(o.length>n)return;if(x.nodeType===3){const p=up(x);if(p)o+=words(x,p);return}if(x.nodeType!==1||dull.test(x.tagName)||about(x).dead)return;const b=!/^(inline|contents|ruby)/.test(about(x).s.display)||x.tagName==='BR';if(b)o+=' ';each(x,go);if(b)o+=' '};each(e,go);return plain(o).trim()};
+const shown=e=>{const c=about(e);return!c.dead&&c.op>=.1&&c.s.visibility==='visible'&&[...e.getClientRects()].some(r=>sight(e,{...c,clip:c.p?about(c.p).clip:null},box(r),e,false))};
 const id=e=>{let i=S.of.get(e);if(!i){i=P+ ++S.n;S.of.set(e,i);S.el.set(i,new WeakRef(e))}return i};
-const by=e=>(e.getAttribute('aria-labelledby')||'').split(/\s+/).filter(Boolean).map(i=>e.getRootNode().getElementById?.(i)?.textContent||'').join(' ');
-const name=e=>clip(by(e)||e.getAttribute('aria-label')||[...(e.labels||[])].map(l=>e.tagName==='SELECT'?l.innerText.replace(e.innerText,''):l.innerText).join(' ')||(/^(INPUT|SELECT|TEXTAREA)$/.test(e.tagName)?(/^(submit|button|reset)$/.test(e.type)?e.value:''):e.innerText)||e.getAttribute('alt')||e.querySelector?.('img[alt]')?.alt||e.getAttribute('title')||e.getAttribute('placeholder')||e.querySelector?.('svg title')?.textContent||e.getAttribute('name')||'',90);
+const by=e=>(e.getAttribute('aria-labelledby')||'').split(/\s+/).filter(Boolean).map(i=>e.getRootNode().getElementById?.(i)).filter(Boolean).map(x=>says(x)).join(' ');
+const tags=e=>[...(e.labels||[])].map(l=>says(l)).join(' ').trim();
+const name=e=>{const f=/^(INPUT|SELECT|TEXTAREA)$/.test(e.tagName);return clip((f?/^(submit|button|reset)$/.test(e.type)?e.value:tags(e):says(e))||by(e),90)||clip(e.getAttribute('aria-label')||e.getAttribute('alt')||e.querySelector?.('img[alt]')?.alt||e.getAttribute('placeholder')||e.getAttribute('title')||e.querySelector?.('svg title')?.textContent||e.getAttribute('name')||'',60)};
 const ROLE=/^(button|link|checkbox|radio|switch|tab|menuitem|menuitemcheckbox|menuitemradio|option|combobox|textbox|searchbox|slider|spinbutton|treeitem)$/;
 const kind=e=>{const r=e.getAttribute('role');if(r&&ROLE.test(r))return r;const t=e.tagName;if(t==='A')return e.hasAttribute('href')?'link':'';if(t==='BUTTON'||t==='SUMMARY')return 'button';if(t==='SELECT')return 'select';if(t==='TEXTAREA')return 'textbox';
 if(t==='INPUT')return e.type==='hidden'?'':/^(submit|button|reset|image|file)$/.test(e.type)?(e.type==='file'?'file':'button'):/^(checkbox|radio)$/.test(e.type)?e.type:e.type==='range'?'slider':'textbox';
 if(e.isContentEditable&&!e.parentElement?.isContentEditable)return 'textbox';if(e.hasAttribute('onclick')||(e.tabIndex>=0&&e.hasAttribute('tabindex')))return 'button';return ''};
 const state=(e,k)=>{let s='';if(k==='link'){try{const u=new URL(e.href);s+=' \u2192 '+clip(u.origin===location.origin?u.pathname+u.search+u.hash:u.host+u.pathname,80)}catch{}}
-if(secret(e))s+=e.value?' (filled, hidden)':' (empty, for a person)';else if(k==='textbox')s+=' = "'+clip(e.value??e.innerText,120)+'"';else if(k==='select')s+=' = "'+clip(e.selectedOptions?.[0]?.text,60)+'" of '+[...(e.options||[])].slice(0,20).map(o=>clip(o.text,30)).join(' | ');else if(k==='slider')s+=' = '+(e.value??e.getAttribute('aria-valuenow'));
+if(secret(e))s+=e.value?' (filled, hidden)':' (empty, for a person)';else if(k==='textbox')s+=/^(INPUT|TEXTAREA)$/.test(e.tagName)&&e.value&&!reads(about(e),about(e).bgs)?' = (not readable)':' = "'+clip(e.value??says(e),120)+'"';else if(k==='select')s+=' = "'+clip(e.selectedOptions?.[0]?.text,60)+'" of '+[...(e.options||[])].slice(0,20).map(o=>clip(o.text,30)).join(' | ');else if(k==='slider')s+=' = '+(e.value??e.getAttribute('aria-valuenow'));
 if(e.checked||e.getAttribute('aria-checked')==='true'||e.getAttribute('aria-selected')==='true')s+=' (on)';if(e.disabled||e.getAttribute('aria-disabled')==='true')s+=' (off limits)';const x=e.getAttribute('aria-expanded');if(x)s+=x==='true'?' (open)':' (closed)';if(e.matches?.(':user-invalid'))s+=' (not valid)';return s};
-const out=[];let line='',size=0;const flush=(a='')=>{const t=line.replace(/\s+/g,' ').trim();line='';if(t){out.push(a+t);size+=t.length}};
-const walk=(e,pointer)=>{if(size>40000)return;if(e.nodeType===3){line+=e.data;return}if(e.nodeType!==1)return;const t=e.tagName;if(/^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT|HEAD|LINK|META)$/i.test(t)||!e.checkVisibility({opacityProperty:true,visibilityProperty:true}))return;
-const c=getComputedStyle(e),block=!/^(inline|contents|none|ruby)/.test(c.display)||t==='BR',k=kind(e)||(c.cursor==='pointer'&&!pointer&&e.childElementCount<8&&clip(e.innerText,2)?'button':'');if(block)flush();
-if(k){line+=' ['+id(e)+' '+k+' "'+name(e)+'"'+state(e,k)+'] ';if(!/^(link|button|tab|menuitem|option)$/.test(k)||e.querySelector('input,select,textarea,button,a[href]'))for(const x of e.children)if(kind(x)||x.querySelector('input,select,textarea,button,a[href]'))walk(x,true)}
-else if(t==='IMG'){if(e.alt)line+=' (picture: '+clip(e.alt,80)+') '}else if(t==='IFRAME'||t==='VIDEO'||t==='CANVAS')line+=' ('+t.toLowerCase()+(e.title?': '+clip(e.title,60):'')+') ';
-else for(const x of (e.shadowRoot||e).childNodes)if(x.tagName==='SLOT')for(const y of x.assignedNodes().length?x.assignedNodes():x.childNodes)walk(y,pointer);else walk(x,pointer);
+let out,line,size;const flush=(a='')=>{const t=plain(line).trim();line='';if(t){out.push(a+t);size+=t.length}};
+const inner='input,select,textarea,button,a[href]';
+const walk=(e,pointer)=>{if(size>40000)return;if(e.nodeType===3){const p=up(e);if(p)line+=words(e,p);return}if(e.nodeType!==1)return;const t=e.tagName;if(/^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT|HEAD|LINK|META)$/i.test(t))return;const c=about(e);if(c.dead)return;
+const d=c.s,block=!/^(inline|contents|none|ruby)/.test(d.display)||t==='BR';let k=kind(e)||(d.cursor==='pointer'&&!pointer&&e.childElementCount<8&&says(e,2)?'button':'');if(k&&!(/^(checkbox|radio|switch|file)$/.test(k)?shown(e)||tags(e):shown(e)||(!/^(INPUT|SELECT|TEXTAREA)$/.test(t)&&says(e,2))))k='';if(block)flush();
+if(k){line+=' ['+id(e)+' '+k+' "'+name(e)+'"'+state(e,k)+'] ';if(!/^(link|button|tab|menuitem|option)$/.test(k)||e.querySelector(inner))for(const x of e.children)if(kind(x)||x.querySelector(inner))walk(x,true)}
+else if(t==='IMG'){if(e.alt&&shown(e))line+=' (picture: '+clip(e.alt,60)+') '}else if(t==='IFRAME'||t==='VIDEO'||t==='CANVAS'){if(shown(e))line+=' ('+t.toLowerCase()+(e.title?': '+clip(e.title,60):'')+') '}else if(!dull.test(t))each(e,x=>walk(x,pointer));
 if(block)flush(/^H[1-6]$/.test(t)?'#'.repeat(+t[1])+' ':t==='LI'?'- ':'')};
-walk(document.body||document.documentElement,false);flush();return out;
+const run=b=>{base=b;known=new WeakMap;sheets=null;out=[];line='';size=0;walk(document.body||document.documentElement,false);flush();return out};
+const root=document.documentElement,night=/dark/.test(getComputedStyle(root).colorScheme)&&(!/light/.test(getComputedStyle(root).colorScheme)||matchMedia('(prefers-color-scheme:dark)').matches),day=[255,255,255];
+const lines=run(night?[18,18,18]:day);if(!sheets)gather();
+const kids=[];for(let i=0;i<window.length;i++){const e=panes.find(x=>x.contentWindow===window[i]);if(!e||!shown(e)){kids.push('x');continue}const b=about(e).bgs;kids.push(b&&b.length===1&&b[0]===base?'b':b&&b.every(q=>bright(q)<.18)?'d':'l')}
+const bare=self!==parent&&![root,document.body].some(e=>e&&(tone(getComputedStyle(e).backgroundColor)[3]>=.5||getComputedStyle(e).backgroundImage!=='none'));
+return{lines,dark:bare&&!night?run([0,0,0]):null,kids:kids.join('')};
 )";
 
 constexpr char kFind[] = R"(
 const e=S.el.get(I)?.deref();if(!e||!e.isConnected)return{gone:true};e.scrollIntoView({block:'center',inline:'center',behavior:'instant'});
 const inside=(a,b)=>{for(let n=b;n;n=n.parentNode||n.host)if(n===a)return true;return false};const at=(x,y)=>{let h=document.elementFromPoint(x,y);while(h?.shadowRoot){const d=h.shadowRoot.elementFromPoint(x,y);if(!d||d===h)break;h=d}return h};
-let spot,over;for(const r of e.getClientRects()){if(r.width<2||r.height<2)continue;for(const[a,b]of[[.5,.5],[.25,.5],[.75,.5],[.5,.25],[.5,.75],[.1,.5]]){const x=r.left+r.width*a,y=r.top+r.height*b,h=at(x,y);if(h&&(inside(e,h)||inside(h,e)&&!h.contains(e)||[...(e.labels||[])].some(l=>inside(l,h)))){spot=[x,y];break}over=over||h}if(spot)break}
+let spot,over;for(const q of[e,...(e.labels||[])]){for(const r of q.getClientRects()){if(r.width<2||r.height<2)continue;for(const[a,b]of[[.5,.5],[.25,.5],[.75,.5],[.5,.25],[.5,.75],[.1,.5]]){const x=r.left+r.width*a,y=r.top+r.height*b,h=at(x,y);if(h&&(inside(e,h)||inside(h,e)&&!h.contains(e)||[...(e.labels||[])].some(l=>inside(l,h)))){spot=[x,y];break}over=over||h}if(spot)break}if(spot)break}
 let x=0,y=0,w=self;try{while(w!==w.parent&&w.frameElement){const f=w.frameElement,r=f.getBoundingClientRect(),c=w.parent.getComputedStyle(f);x+=r.left+f.clientLeft+parseFloat(c.paddingLeft);y+=r.top+f.clientTop+parseFloat(c.paddingTop);w=w.parent}}catch{}
 const text=/^(INPUT|TEXTAREA)$/.test(e.tagName)||e.isContentEditable;return{x:spot?spot[0]+x:0,y:spot?spot[1]+y:0,hit:!!spot,over:over?clip((over.innerText||over.tagName),60):'',secret:secret(e),text,disabled:!!e.disabled,tag:e.tagName};
 )";
@@ -124,8 +195,83 @@ std::u16string Code(std::string_view body,
                                          "})()"}));
 }
 
+std::string Plain(std::u16string_view text) {
+  std::u16string kept;
+  for (size_t i = 0; i < text.size() && kept.size() < kLongestTitle;) {
+    UChar32 letter;
+    const size_t from = i;
+    U16_NEXT(text.data(), i, text.size(), letter);
+    const bool joins = letter == 0x200C || letter == 0x200D;
+    const bool odd = (letter >= 0xFE00 && letter <= 0xFE0E) ||
+                     (letter >= 0xE0100 && letter <= 0xE01EF) ||
+                     letter == 0x115F || letter == 0x1160 ||
+                     letter == 0x3164 || letter == 0xFFA0;
+    if (joins || (!odd && u_charType(letter) != U_FORMAT_CHAR)) {
+      kept.append(text.substr(from, i - from));
+    }
+  }
+  return base::UTF16ToUTF8(base::CollapseWhitespace(kept, true));
+}
+
 std::string Written(const base::DictValue& value) {
   return base::WriteJson(value).value_or("{}");
+}
+
+struct Part {
+  size_t index = 0;
+  std::vector<std::string> lines;
+  std::vector<std::string> dark;
+  std::string kids;
+};
+
+struct Place {
+  size_t parent = 0;
+  size_t order = 0;
+  size_t kids = 0;
+};
+
+std::vector<std::string> Strings(const base::ListValue* list) {
+  std::vector<std::string> strings;
+  if (list) {
+    for (const base::Value& one : *list) {
+      if (one.is_string()) {
+        strings.push_back(one.GetString());
+      }
+    }
+  }
+  return strings;
+}
+
+std::vector<std::string> Joined(std::vector<Part> parts,
+                                const std::vector<Place>& places,
+                                const std::vector<std::string>& sites) {
+  std::ranges::sort(parts, {}, &Part::index);
+  std::vector<char> look(parts.size(), 'x');
+  std::vector<std::string> lines;
+  for (size_t i = 0; i < parts.size(); ++i) {
+    if (!i) {
+      look[i] = 'l';
+    } else if (places[i].parent < i && look[places[i].parent] != 'x') {
+      const Part& above = parts[places[i].parent];
+      if (above.kids.size() == places[places[i].parent].kids) {
+        look[i] = above.kids[places[i].order];
+      }
+      if (look[i] == 'b') {
+        look[i] = look[places[i].parent];
+      }
+    }
+    if (look[i] == 'x') {
+      continue;
+    }
+    std::vector<std::string>& from =
+        look[i] == 'd' && !parts[i].dark.empty() ? parts[i].dark
+                                                 : parts[i].lines;
+    if (i && !from.empty()) {
+      lines.push_back("--- inside " + sites[i].substr(0, 160));
+    }
+    std::ranges::move(from, std::back_inserter(lines));
+  }
+  return lines;
 }
 
 }
@@ -237,53 +383,55 @@ content::RenderFrameHost* Mate::Frame(const std::string& on) {
 
 void Mate::See(Seen seen) {
   std::vector<content::RenderFrameHost*> frames;
+  std::vector<Place> places;
+  std::vector<std::string> sites;
+  std::map<content::RenderFrameHost*, size_t> known;
   web_contents()->GetPrimaryMainFrame()->ForEachRenderFrameHost(
       [&](content::RenderFrameHost* frame) {
+        Place place{kMostFrames, 0, 0};
+        const auto parent = known.find(frame->GetParent());
+        if (parent != known.end()) {
+          place.parent = parent->second;
+          place.order = places[parent->second].kids++;
+        }
         if (frames.size() < kMostFrames) {
+          known[frame] = frames.size();
           frames.push_back(frame);
+          places.push_back(place);
+          sites.push_back(frame->GetLastCommittedURL().spec());
         }
       });
-  using Part = std::pair<size_t, std::vector<std::string>>;
   auto all = base::BarrierCallback<Part>(
       frames.size(),
       base::BindOnce(
-          [](Seen seen, std::vector<Part> parts) {
-            std::ranges::sort(parts, {}, &Part::first);
-            std::vector<std::string> lines;
-            for (Part& part : parts) {
-              std::ranges::move(part.second, std::back_inserter(lines));
-            }
-            std::move(seen).Run(std::move(lines));
+          [](Seen seen, std::vector<Place> places,
+             std::vector<std::string> sites, std::vector<Part> parts) {
+            std::move(seen).Run(Joined(std::move(parts), places, sites));
           },
-          std::move(seen)));
+          std::move(seen), std::move(places), std::move(sites)));
   for (size_t i = 0; i < frames.size(); ++i) {
-    const std::string site = frames[i]->GetLastCommittedURL().spec();
     if (!frames[i]->IsRenderFrameLive()) {
-      all.Run({i, {}});
+      all.Run(Part{.index = i});
       continue;
     }
     auto heard = base::BindRepeating(
         [](base::RepeatingCallback<void(Part)> all, size_t i,
-           const std::string& site,
            scoped_refptr<base::RefCountedData<bool>> given,
            base::Value value) {
           if (std::exchange(given->data, true)) {
             return;
           }
-          std::vector<std::string> lines;
-          if (value.is_list()) {
-            for (const base::Value& line : value.GetList()) {
-              if (line.is_string()) {
-                lines.push_back(line.GetString());
-              }
+          Part part{.index = i};
+          if (const base::DictValue* page = value.GetIfDict()) {
+            part.lines = Strings(page->FindList("lines"));
+            part.dark = Strings(page->FindList("dark"));
+            if (const std::string* kids = page->FindString("kids")) {
+              part.kids = *kids;
             }
           }
-          if (i && !lines.empty()) {
-            lines.insert(lines.begin(), "--- inside " + site.substr(0, 160));
-          }
-          all.Run({i, std::move(lines)});
+          all.Run(std::move(part));
         },
-        all, i, site, base::MakeRefCounted<base::RefCountedData<bool>>(false));
+        all, i, base::MakeRefCounted<base::RefCountedData<bool>>(false));
     frames[i]->ExecuteJavaScriptInIsolatedWorld(
         Code(kLook, "P", std::string(1, static_cast<char>('a' + i))), heard,
         kWorld);
@@ -300,7 +448,7 @@ void Mate::Look(Done done) {
           return;
         }
         const std::string text = base::StrCat(
-            {base::UTF16ToUTF8(self->web_contents()->GetTitle()), "\n",
+            {Plain(self->web_contents()->GetTitle()), "\n",
              self->web_contents()->GetVisibleURL().spec(), "\n",
              base::JoinString(lines, "\n")});
         self->before_ = std::move(lines);
@@ -670,7 +818,7 @@ void Mate::Settled(std::vector<std::string> lines) {
   base::DictValue result;
   result.Set("ok", true);
   result.Set("address", web_contents()->GetVisibleURL().spec());
-  result.Set("title", web_contents()->GetTitle());
+  result.Set("title", Plain(web_contents()->GetTitle()));
   result.Set("new", std::move(fresh));
   result.Set("gone", static_cast<int>(old.size()));
   if (more) {
