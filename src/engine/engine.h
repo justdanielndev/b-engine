@@ -532,6 +532,8 @@ ENGINE_EXPORT void EngineAddAddon(EngineText folder,
 ENGINE_EXPORT bool EngineDropAddon(EngineText id);
 ENGINE_EXPORT bool EngineRestAddon(EngineText id);
 ENGINE_EXPORT bool EngineAddonWaits(EngineText id, bool on);
+ENGINE_EXPORT bool EngineAddonOff(EngineText id, EngineText sites);
+ENGINE_EXPORT bool EngineAddonReach(EngineText id, EngineText hosts);
 ENGINE_EXPORT size_t EngineAddons(char* _Nullable out, size_t room);
 ENGINE_EXPORT size_t EngineReadAddon(EngineText id,
                                      EngineTab tab,

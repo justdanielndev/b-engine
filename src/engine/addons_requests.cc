@@ -18,12 +18,16 @@
 #include "content/public/browser/render_process_host.h"
 #include "engine/addons.h"
 #include "engine/addons_inside.h"
+#include "engine/fence.h"
 #include "extensions/browser/api/web_request/web_request_api.h"
 #include "extensions/browser/network_permissions_updater.h"
+#include "extensions/common/constants.h"
+#include "net/base/net_errors.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include "net/http/http_response_headers.h"
 #include "services/network/public/cpp/url_loader_factory_builder.h"
 #include "services/network/public/mojom/cors_origin_pattern.mojom.h"
+#include "services/network/public/mojom/web_transport.mojom.h"
 #include "url/url_constants.h"
 
 namespace engine {
@@ -189,8 +193,10 @@ bool AddonClient::WillInterceptWebSocket(content::RenderFrameHost* frame,
                                          BrowserContext* context) {
   extensions::WebRequestAPI* requests =
       frame ? Requests(frame->GetBrowserContext()) : nullptr;
-  return requests && !IsCovering(frame) &&
-         requests->MayHaveProxiesForFrame(frame);
+  return (frame && frame->GetLastCommittedOrigin().scheme() ==
+                       extensions::kExtensionScheme) ||
+         (requests && !IsCovering(frame) &&
+          requests->MayHaveProxiesForFrame(frame));
 }
 
 void AddonClient::CreateWebSocket(
@@ -201,8 +207,16 @@ void AddonClient::CreateWebSocket(
     const std::optional<std::string>& user_agent,
     mojo::PendingRemote<network::mojom::WebSocketHandshakeClient> client,
     WebSocketOptions options) {
-  Requests(frame->GetBrowserContext())
-      ->ProxyWebSocket(frame, std::move(factory), url, site, user_agent,
+  if (!MayReach(frame->GetLastCommittedOrigin(), url)) {
+    return;
+  }
+  extensions::WebRequestAPI* requests = Requests(frame->GetBrowserContext());
+  if (!requests || !requests->MayHaveProxiesForFrame(frame)) {
+    std::move(factory).Run(url, {}, std::move(client), mojo::NullRemote(),
+                           std::move(options.header_client));
+    return;
+  }
+  requests->ProxyWebSocket(frame, std::move(factory), url, site, user_agent,
                        std::move(client), std::move(options.header_client));
 }
 
@@ -213,6 +227,14 @@ void AddonClient::WillCreateWebTransport(
     const url::Origin& initiator,
     mojo::PendingRemote<network::mojom::WebTransportHandshakeClient> client,
     WillCreateWebTransportCallback callback) {
+  if (!MayReach(initiator, url)) {
+    std::move(callback).Run(
+        std::move(client),
+        network::mojom::WebTransportError::New(
+            net::ERR_BLOCKED_BY_CLIENT, quic::QUIC_INTERNAL_ERROR,
+            "blocked", false));
+    return;
+  }
   content::RenderProcessHost* host =
       content::RenderProcessHost::FromID(process);
   content::RenderFrameHost* frame =
