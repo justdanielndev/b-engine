@@ -1,11 +1,16 @@
 #include "engine/addons_page.h"
 
 #include <memory>
+#include <set>
+#include <string>
 #include <utility>
+#include <vector>
 
 #include "base/command_line.h"
 #include "base/containers/fixed_flat_map.h"
+#include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
+#include "base/task/single_thread_task_runner.h"
 #include "chrome/renderer/extensions/api/extension_hooks_delegate.h"
 #include "chrome/renderer/extensions/api/tabs_hooks_delegate.h"
 #include "content/public/common/isolated_world_ids.h"
@@ -15,6 +20,7 @@
 #include "content/public/renderer/worker_thread.h"
 #include "engine/addons.mojom.h"
 #include "engine/addons_common.h"
+#include "engine/fields.mojom.h"
 #include "engine/grit/addons_resources.h"
 #include "extensions/common/constants.h"
 #include "extensions/common/extension.h"
@@ -28,15 +34,20 @@
 #include "extensions/renderer/native_extension_bindings_system.h"
 #include "extensions/renderer/renderer_extension_registry.h"
 #include "extensions/renderer/resource_bundle_source_map.h"
+#include "extensions/renderer/script_injection_manager.h"
 #include "mojo/public/cpp/bindings/associated_receiver_set.h"
+#include "mojo/public/cpp/bindings/remote.h"
 #include "services/service_manager/public/cpp/binder_registry.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_registry.h"
 #include "third_party/blink/public/common/security/protocol_handler_security_level.h"
 #include "third_party/blink/public/common/tokens/tokens.h"
+#include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
 #include "third_party/blink/public/platform/web_content_security_policy_struct.h"
 #include "third_party/blink/public/platform/web_security_origin.h"
 #include "third_party/blink/public/platform/web_string.h"
 #include "third_party/blink/public/platform/web_url.h"
+#include "third_party/blink/public/web/web_document.h"
+#include "third_party/blink/public/web/web_element.h"
 #include "third_party/blink/public/web/web_frame.h"
 #include "third_party/blink/public/web/web_local_frame.h"
 #include "third_party/blink/public/web/web_security_policy.h"
@@ -91,6 +102,8 @@ class Pages : public extensions::ExtensionsRendererClient {
   }
   bool MayRunIn(content::RenderFrame* frame) const override;
   void WillRunIn(content::RenderFrame* frame) override;
+  bool MustWait(content::RenderFrame* frame,
+                const std::string& id) const override;
 };
 
 class Binder : public content::RenderFrameObserver,
@@ -107,12 +120,29 @@ class Binder : public content::RenderFrameObserver,
       const Binder* above = Get(
           content::RenderFrame::FromWebFrame(parent->ToWebLocalFrame()));
       covered_ = next_ = above && above->covered_;
+      if (above && !above->awake_) {
+        waits_ = next_waits_ = above->waits_;
+      }
     }
   }
 
   service_manager::BinderRegistry* registry() { return &registry_; }
   bool covered() const { return covered_; }
   void Touch() { touched_ = true; }
+  bool MustWait(const std::string& id) const {
+    return !awake_ && waits_.contains(id);
+  }
+  bool sleeps() const { return !awake_ && !waits_.empty(); }
+
+  void Rouse() {
+    if (!fields_) {
+      render_frame()->GetBrowserInterfaceBroker().GetInterface(
+          fields_.BindNewPipeAndPassReceiver());
+    }
+    fields_->Woke();
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&Binder::Wake, weak_.GetWeakPtr()));
+  }
 
  private:
   void Bind(mojo::PendingAssociatedReceiver<mojom::Cover> receiver) {
@@ -125,7 +155,23 @@ class Binder : public content::RenderFrameObserver,
     std::move(done).Run(touched_);
   }
 
+  void Wait(const std::vector<std::string>& addons) override {
+    next_waits_ = {addons.begin(), addons.end()};
+  }
+
+  void Wake() override {
+    if (std::exchange(awake_, true) || waits_.empty()) {
+      return;
+    }
+    if (extensions::Dispatcher* all =
+            extensions::ExtensionsRendererClient::Get()->dispatcher()) {
+      all->script_injection_manager()->Wake(render_frame());
+    }
+  }
+
   void DidCreateNewDocument() override {
+    waits_ = std::exchange(next_waits_, {});
+    awake_ = false;
     covered_ = next_;
     touched_ = false;
   }
@@ -138,16 +184,26 @@ class Binder : public content::RenderFrameObserver,
     registry_.TryBindInterface(name, pipe);
   }
 
+  std::set<std::string> waits_;
+  std::set<std::string> next_waits_;
+  bool awake_ = false;
   bool covered_ = false;
   bool next_ = false;
   bool touched_ = false;
   mojo::AssociatedReceiverSet<mojom::Cover> receivers_;
   service_manager::BinderRegistry registry_;
+  mojo::Remote<mojom::Fields> fields_;
+  base::WeakPtrFactory<Binder> weak_{this};
 };
 
 bool Pages::MayRunIn(content::RenderFrame* frame) const {
   const Binder* binder = Binder::Get(frame);
   return binder && !binder->covered();
+}
+
+bool Pages::MustWait(content::RenderFrame* frame, const std::string& id) const {
+  const Binder* binder = Binder::Get(frame);
+  return binder && binder->MustWait(id);
 }
 
 void Pages::WillRunIn(content::RenderFrame* frame) {
@@ -174,6 +230,23 @@ void AddonRenderer::StartAddons() {
   pages->RenderThreadStarted();
   blink::WebSecurityPolicy::RegisterURLSchemeAsExtension(
       blink::WebString::FromAscii(extensions::kExtensionScheme));
+}
+
+void AddonRenderer::Stir(content::RenderFrame* frame, bool clicked) {
+  Binder* binder = g_on ? Binder::Get(frame) : nullptr;
+  if (!binder || !binder->sleeps()) {
+    return;
+  }
+  if (!clicked) {
+    blink::WebLocalFrame* web = frame->GetWebFrame();
+    if (web->IsCrossOriginToOutermostMainFrame() ||
+        web->GetDocument()
+            .QuerySelector(blink::WebString::FromAscii("input[type=password]"))
+            .IsNull()) {
+      return;
+    }
+  }
+  binder->Rouse();
 }
 
 void AddonRenderer::AddFrame(content::RenderFrame* frame) {

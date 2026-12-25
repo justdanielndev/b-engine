@@ -2,4 +2,6 @@ module engine.mojom;
 
 interface Cover {
   Set(bool on) => (bool touched);
+  Wait(array<string> addons);
+  Wake();
 };
