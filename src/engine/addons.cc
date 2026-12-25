@@ -30,7 +30,7 @@
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/sync/model/string_ordinal.h"
 #include "components/user_prefs/user_prefs.h"
-#include "components/value_store/value_store_factory_impl.h"
+#include "components/value_store/value_store_factory.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/child_process_security_policy.h"
@@ -59,6 +59,7 @@
 #include "engine/fence.h"
 #include "engine/host.h"
 #include "engine/pane.h"
+#include "engine/sealed.h"
 #include "engine/tab.h"
 #include "extensions/browser/api/cookies/cookies_api_delegate.h"
 #include "extensions/browser/api/declarative_net_request/web_contents_helper.h"
@@ -770,8 +771,7 @@ class System : public extensions::ExtensionSystem {
   explicit System(BrowserContext* context)
       : context_(context),
         installs_(context),
-        stores_(base::MakeRefCounted<value_store::ValueStoreFactoryImpl>(
-            context->GetPath())),
+        stores_(MakeStores(context->GetPath())),
         state_(context,
                stores_,
                extensions::StateStore::BackendType::STATE,

@@ -103,6 +103,19 @@ ExtensionsBrowserClient::CreateUpdateClientConfigurator(
          '  virtual ~PermissionsData();\n\n'
          '  const ExtensionId& extension_id() const { return extension_id_; }\n'),
     ],
+    'content/public/browser/generated_code_cache_settings.h': [
+        ('namespace content {\n',
+         'namespace net {\nclass CacheEncryptionDelegate;\n}\n\n'
+         'namespace content {\n\n'
+         'inline net::CacheEncryptionDelegate* (*g_seal_code)() = nullptr;\n'),
+    ],
+    'content/browser/code_cache/generated_code_cache.cc': [
+        ('      /*cache_encryption_delegate=*/nullptr,\n',
+         '      g_seal_code ? g_seal_code() : nullptr,\n'),
+        ('#include "content/browser/code_cache/generated_code_cache.h"\n',
+         '#include "content/browser/code_cache/generated_code_cache.h"\n\n'
+         '#include "content/public/browser/generated_code_cache_settings.h"\n'),
+    ],
     'extensions/browser/scripting_utils.cc': [
         ('  ScriptExecutor* script_executor =\n'
          '      browser_client->GetScriptExecutorForTab(*web_contents);\n',
@@ -641,6 +654,22 @@ void WebRequestEventRouter::ResolvePendingTarget(
          '    return false;\n'
          '  }\n'),
     ],
+    'third_party/blink/renderer/core/css/style_engine.cc': [
+        ('  ScopedStyleResolver* font_rebuild_resolver = nullptr;\n\n'
+         '  ActiveSheetsChange change = CompareActiveStyleSheets(\n'
+         '      old_style_sheets, new_style_sheets, /*diffs=*/{}, changed_rule_sets);\n\n'
+         '  if (change == kNoActiveSheetsChanged) {\n'
+         '    return;\n'
+         '  }\n',
+         '  ScopedStyleResolver* font_rebuild_resolver = nullptr;\n\n'
+         '  ActiveSheetsChange change = CompareActiveStyleSheets(\n'
+         '      old_style_sheets, new_style_sheets, /*diffs=*/{}, changed_rule_sets);\n\n'
+         '  if (change == kNoActiveSheetsChanged) {\n'
+         '    return;\n'
+         '  }\n'
+         '  MarkAllElementsForStyleRecalc(StyleChangeReasonForTracing::Create(\n'
+         '      style_change_reason::kActiveStylesheetsUpdate));\n'),
+    ],
     'third_party/blink/renderer/core/canvas_interventions/noise_helper.h': [
         ('                             const int height);\n',
          '                             const int height);\n\n'
@@ -1067,7 +1096,8 @@ void WebRequestEventRouter::ResolvePendingTarget(
         ('bool DbStatus::IsCorruption() const {\n',
          'bool DbStatus::IsFull() const {\n'
          '  return database_engine_code_ ? (*database_engine_code_ & 0xff) == 13\n'
-         '                               : msg_.find("NO_SPACE") != std::string::npos;\n'
+         '                               : msg_.find("NO_SPACE") != std::string::npos ||\n'
+         '                                     msg_.find("::8)") != std::string::npos;\n'
          '}\n\n'
          'bool DbStatus::IsCorruption() const {\n'),
     ],
@@ -1099,7 +1129,8 @@ void WebRequestEventRouter::ResolvePendingTarget(
          'bool g_full = false;\n\n'
          'ServiceWorkerDatabase::Status LevelDBStatusToServiceWorkerDBStatus(\n'
          '    const leveldb::Status& status) {\n'
-         '  g_full |= status.ToString().find("NO_SPACE") != std::string::npos;\n'),
+         '  g_full |= status.ToString().find("NO_SPACE") != std::string::npos ||\n'
+         '            status.ToString().find("::8)") != std::string::npos;\n'),
         ('  Disable(FROM_HERE, Status::kOk);\n\n  if (IsDatabaseInMemory()) {\n',
          '  Disable(FROM_HERE, Status::kOk);\n\n'
          '  if (g_full && !IsDatabaseInMemory()) {\n'
@@ -1122,6 +1153,10 @@ void WebRequestEventRouter::ResolvePendingTarget(
          '  if (!sql::IsErrorCatastrophic(error)) {\n'
          '    return;\n'
          '  }\n'),
+    ],
+    'net/disk_cache/disk_cache.cc': [
+        ('  if (type_ == net::DISK_CACHE) {\n    InitEncryptionAndRun();\n',
+         '  if (cache_encryption_delegate_) {\n    InitEncryptionAndRun();\n'),
     ],
     'net/http/http_cache_transaction.cc': [
         ('bool HttpCache::Transaction::MaybeRejectBasedOnEntryInMemoryData(\n'

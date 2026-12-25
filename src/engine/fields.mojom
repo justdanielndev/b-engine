@@ -33,6 +33,14 @@ interface Copies {
   Fill(int32 field, string value);
 };
 
+struct Seen {
+  bool secret;
+  bool typed;
+  array<gfx.mojom.Rect> covers;
+  gfx.mojom.PointF? at;
+};
+
 interface Peek {
-  Look() => (bool secret, array<gfx.mojom.Rect> covers, gfx.mojom.PointF? at);
+  Look() => (Seen? seen);
+  Pressed() => (string words);
 };

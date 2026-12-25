@@ -78,6 +78,7 @@
 #include "engine/print.h"
 #include "engine/profile.h"
 #include "engine/shield.h"
+#include "engine/snap.h"
 #include "engine/tools.h"
 #include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "mojo/public/cpp/bindings/remote.h"
@@ -583,6 +584,7 @@ Tab::Tab(EngineTab id, std::unique_ptr<content::WebContents> contents)
       contents_(std::move(contents)) {
   contents_->SetDelegate(this);
   Addons::Attach(contents_.get());
+  WatchArrivals(contents_.get());
   Printer::Attach(contents_.get());
   if (content::MediaSession* session =
           content::MediaSession::GetIfExists(contents_.get())) {

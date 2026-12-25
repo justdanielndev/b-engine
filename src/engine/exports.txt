@@ -1,3 +1,4 @@
+_EngineAbout
 _EngineAct
 _EngineAddAddon
 _EngineAddScript

@@ -1,5 +1,6 @@
 #include "engine/peek.h"
 
+#include <algorithm>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -11,6 +12,7 @@
 #include "base/strings/string_util.h"
 #include "content/public/renderer/render_frame.h"
 #include "content/public/renderer/render_frame_observer.h"
+#include "content/public/renderer/render_frame_observer_tracker.h"
 #include "engine/fields.mojom.h"
 #include "mojo/public/cpp/bindings/associated_receiver_set.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_registry.h"
@@ -22,12 +24,16 @@
 #include "third_party/blink/public/web/web_form_element.h"
 #include "third_party/blink/public/web/web_frame_widget.h"
 #include "third_party/blink/public/web/web_local_frame.h"
+#include "third_party/blink/public/web/web_node.h"
 #include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/geometry/rect_f.h"
 
 namespace engine {
 namespace {
 
 constexpr size_t kMostCovers = 500;
+constexpr size_t kMostEdits = 20;
+constexpr size_t kMostWords = 200;
 
 bool IsSecret(const blink::WebFormControlElement& field) {
   if (field.FormControlTypeForAutofill() ==
@@ -66,15 +72,49 @@ bool TakesText(const blink::WebFormControlElement& field) {
   }
 }
 
-class Peek : public content::RenderFrameObserver, public mojom::Peek {
+class Peek : public content::RenderFrameObserver,
+             public content::RenderFrameObserverTracker<Peek>,
+             public mojom::Peek {
  public:
   explicit Peek(content::RenderFrame* frame)
-      : content::RenderFrameObserver(frame) {
+      : content::RenderFrameObserver(frame),
+        content::RenderFrameObserverTracker<Peek>(frame) {
     frame->GetAssociatedInterfaceRegistry()->AddInterface<mojom::Peek>(
         base::BindRepeating(&Peek::Bind, base::Unretained(this)));
   }
 
+  void Press(const blink::WebNode& node) {
+    pressed_.clear();
+    for (blink::WebNode at = node; !at.IsNull(); at = at.ParentOrShadowHostNode()) {
+      if (at.IsLink() && at.IsElementNode()) {
+        std::string words;
+        base::TruncateUTF8ToByteSize(
+            base::CollapseWhitespaceASCII(
+                at.To<blink::WebElement>().TextContentAbridged(kMostWords).Utf8(), true),
+            kMostWords, &words);
+        pressed_ = std::move(words);
+        return;
+      }
+    }
+  }
+
+  void Edit(const blink::WebElement& element) {
+    if (!std::ranges::contains(edits_, element) &&
+        edits_.size() < kMostEdits) {
+      edits_.push_back(element);
+    }
+  }
+
  private:
+  void DidCreateNewDocument() override {
+    pressed_.clear();
+    edits_.clear();
+  }
+
+  void Pressed(PressedCallback done) override {
+    std::move(done).Run(pressed_);
+  }
+
   void Bind(mojo::PendingAssociatedReceiver<mojom::Peek> receiver) {
     receivers_.Add(this, std::move(receiver));
   }
@@ -86,9 +126,10 @@ class Peek : public content::RenderFrameObserver, public mojom::Peek {
     blink::WebFrameWidget* widget = web->LocalRoot()->FrameWidget();
     const blink::WebDocument page = web->GetDocument();
     if (page.IsNull() || !widget) {
-      std::move(done).Run(true, {}, {});
+      std::move(done).Run(nullptr);
       return;
     }
+    auto seen = mojom::Seen::New();
     std::vector<blink::WebFormControlElement> fields =
         page.UnassociatedFormControls();
     for (const blink::WebFormElement& form : page.GetOutermostForms()) {
@@ -97,7 +138,7 @@ class Peek : public content::RenderFrameObserver, public mojom::Peek {
         fields.push_back(one);
       }
     }
-    std::vector<gfx::Rect> covers;
+    std::vector<gfx::Rect>& covers = seen->covers;
     const auto cover = [&](const blink::WebElement& one) {
       const gfx::Rect box =
           widget->BlinkSpaceToEnclosedDIPs(one.VisibleBoundsInWidget());
@@ -107,13 +148,14 @@ class Peek : public content::RenderFrameObserver, public mojom::Peek {
     };
     const blink::WebElement focused = page.FocusedElement();
     for (const blink::WebFormControlElement& one : fields) {
+      if (one.UserHasEditedTheField() && !one.Value().IsEmpty() &&
+          (TakesText(one) || IsSecret(one))) {
+        seen->typed = true;
+      }
       if (one.VisibleBoundsInWidget().IsEmpty()) {
         continue;
       }
-      if (IsSecret(one)) {
-        std::move(done).Run(true, {}, {});
-        return;
-      }
+      seen->secret |= IsSecret(one);
       if (TakesText(one) &&
           (one.UserHasEditedTheField() || one == focused)) {
         cover(one);
@@ -122,6 +164,14 @@ class Peek : public content::RenderFrameObserver, public mojom::Peek {
     if (!focused.IsNull() && focused.IsEditable() &&
         !focused.IsFormControlElement()) {
       cover(focused);
+    }
+    for (const blink::WebElement& one : edits_) {
+      if (!one.IsNull() && one.GetDocument() == page && one.IsConnected() &&
+          !base::TrimWhitespaceASCII(one.TextContentAbridged(kMostWords).Utf8(),
+                                     base::TRIM_ALL)
+               .empty()) {
+        seen->typed = true;
+      }
     }
     std::vector<blink::WebNode> roots = {page};
     for (size_t at = 0; at < roots.size() && covers.size() < kMostCovers;
@@ -137,10 +187,15 @@ class Peek : public content::RenderFrameObserver, public mojom::Peek {
         }
       }
     }
-    std::move(done).Run(covers.size() >= kMostCovers, std::move(covers),
-                        web->GetScrollOffset());
+    seen->secret |= covers.size() >= kMostCovers;
+    seen->at =
+        widget->BlinkSpaceToDIPs(gfx::RectF(web->GetScrollOffset(), gfx::SizeF()))
+            .origin();
+    std::move(done).Run(std::move(seen));
   }
 
+  std::string pressed_;
+  std::vector<blink::WebElement> edits_;
   mojo::AssociatedReceiverSet<mojom::Peek> receivers_;
 };
 
@@ -148,6 +203,18 @@ class Peek : public content::RenderFrameObserver, public mojom::Peek {
 
 void AddPeek(content::RenderFrame* frame) {
   new Peek(frame);
+}
+
+void NotePress(content::RenderFrame* frame, const blink::WebNode& node) {
+  if (Peek* peek = Peek::Get(frame)) {
+    peek->Press(node);
+  }
+}
+
+void NoteEdit(content::RenderFrame* frame, const blink::WebElement& element) {
+  if (Peek* peek = Peek::Get(frame)) {
+    peek->Edit(element);
+  }
 }
 
 }
