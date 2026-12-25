@@ -12,6 +12,7 @@
 #include "base/run_loop.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
@@ -424,7 +425,7 @@ void Client::ConfigureNetworkContextParams(
       ->content_settings[ContentSettingsType::COOKIES] =
       Allowed(cookie_sites_);
   proxy_->Add(params);
-  Routes::Get().Add(params);
+  Routes::Get().Add(params, context->IsOffTheRecord());
   params->split_auth_cache_by_network_anonymization_key = true;
   params->acam_preflight_spec_conformant = true;
   if (in_memory || context->IsOffTheRecord()) {
@@ -572,7 +573,10 @@ void Client::CreateThrottlesForNavigation(
   }
   WatchDanger(registry);
   WatchNames(registry);
-  if (secure_first_) {
+  if (secure_first_ || registry.GetNavigationHandle()
+                           .GetWebContents()
+                           ->GetBrowserContext()
+                           ->IsOffTheRecord()) {
     WatchNavigation(registry);
   }
 }
@@ -585,7 +589,11 @@ Client::WillCreateURLLoaderRequestInterceptors(
     bool keep_plain,
     scoped_refptr<base::SequencedTaskRunner> runner) {
   std::vector<std::unique_ptr<content::URLLoaderRequestInterceptor>> list;
-  if (secure_first_ && !keep_plain) {
+  content::WebContents* contents =
+      content::WebContents::FromFrameTreeNodeId(frame);
+  if ((secure_first_ ||
+       (contents && contents->GetBrowserContext()->IsOffTheRecord())) &&
+      !keep_plain) {
     list.push_back(Upgrade(navigation));
   }
   return list;
@@ -789,17 +797,30 @@ void Client::AppendExtraCommandLineSwitches(base::CommandLine* line,
   content::RenderProcessHost* host =
       content::RenderProcessHost::FromID(process);
   Mark(host, line);
-  if (disguise_ || (host && host->GetBrowserContext()->IsOffTheRecord())) {
+  if (!ChipPlaysAv1()) {
+    line->AppendSwitch("light-video");
+  }
+  const bool secret = host && host->GetBrowserContext()->IsOffTheRecord();
+  if (disguise_ || secret) {
     static const base::NoDestructor<std::string> seed(
         base::NumberToString(base::RandUint64()));
     line->AppendSwitchASCII("noise", *seed);
   }
+  std::vector<std::string> features;
   if (own_.contains(process)) {
-    const std::string before =
-        line->GetSwitchValueASCII(switches::kEnableBlinkFeatures);
-    line->AppendSwitchASCII(
-        switches::kEnableBlinkFeatures,
-        before.empty() ? kNext : base::StrCat({before, ",", kNext}));
+    features.push_back(kNext);
+  }
+  if (do_not_sell_ || secret) {
+    features.push_back("GlobalPrivacyControl");
+  }
+  if (!features.empty()) {
+    if (std::string before =
+            line->GetSwitchValueASCII(switches::kEnableBlinkFeatures);
+        !before.empty()) {
+      features.push_back(std::move(before));
+    }
+    line->AppendSwitchASCII(switches::kEnableBlinkFeatures,
+                            base::JoinString(features, ","));
   }
 }
 
@@ -997,14 +1018,14 @@ void Client::Rein() {
 }
 
 void Client::Apply(content::WebContents* contents) {
-  if (Addons::Serves(contents->GetBrowserContext())) {
-    contents->GetMutableRendererPrefs()->webrtc_ip_handling_policy =
-        blink::ToWebRTCIPHandlingPolicy(CallPaths());
-  }
   contents->GetMutableRendererPrefs()
-      ->is_global_privacy_control_setting_enabled = do_not_sell_;
+      ->is_global_privacy_control_setting_enabled =
+      do_not_sell_ || contents->GetBrowserContext()->IsOffTheRecord();
   contents->SyncRendererPrefs();
   contents->OnWebPreferencesChanged();
+  if (Tab* tab = Tab::Find(Tab::IdOf(contents))) {
+    tab->Guard(contents->GetVisibleURL());
+  }
 }
 
 void Client::GetEncryptor(GetEncryptorCallback callback) {

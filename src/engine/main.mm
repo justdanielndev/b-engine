@@ -1,4 +1,6 @@
 #import <Cocoa/Cocoa.h>
+#import <CoreMedia/CoreMedia.h>
+#import <VideoToolbox/VideoToolbox.h>
 
 #include <array>
 #include <cmath>
@@ -29,10 +31,12 @@
 #include "components/input/native_web_keyboard_event.h"
 #include "content/public/app/content_main.h"
 #include "content/public/app/content_main_delegate.h"
+#include "content/public/browser/browser_accessibility_state.h"
 #include "content/public/browser/eye_dropper.h"
 #include "content/public/browser/eye_dropper_listener.h"
 #include "content/public/browser/native_event_processor_mac.h"
 #include "content/public/browser/native_event_processor_observer_mac.h"
+#include "content/public/browser/scoped_accessibility_mode.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/content_client.h"
 #include "content/public/common/content_paths.h"
@@ -54,6 +58,7 @@
 #include "services/device/public/cpp/geolocation/system_geolocation_source_apple.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "third_party/skia/include/utils/mac/SkCGUtils.h"
+#include "ui/accessibility/ax_mode.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/resource/resource_bundle.h"
 #include "ui/display/screen.h"
@@ -66,7 +71,11 @@
 @implementation EngineApplication {
   base::ObserverList<content::NativeEventProcessorObserver>::Unchecked
       _observers;
+  std::unique_ptr<content::ScopedAccessibilityMode> _some;
+  std::unique_ptr<content::ScopedAccessibilityMode> _all;
   BOOL _handling;
+  BOOL _voice;
+  BOOL _wanted;
 }
 
 - (BOOL)isHandlingSendEvent {
@@ -95,6 +104,54 @@
 - (void)removeNativeEventProcessorObserver:
     (content::NativeEventProcessorObserver*)observer {
   _observers.RemoveObserver(observer);
+}
+
+- (void)observeValueForKeyPath:(NSString*)path
+                      ofObject:(id)object
+                        change:(NSDictionary*)change
+                       context:(void*)context {
+  if ([path isEqualToString:@"voiceOverEnabled"] &&
+      context == content::BrowserAccessibilityState::GetInstance()) {
+    _voice = base::apple::ObjCCast<NSNumber>(change[NSKeyValueChangeNewKey])
+                 .boolValue;
+    [self settle];
+    return;
+  }
+  [super observeValueForKeyPath:path
+                       ofObject:object
+                         change:change
+                        context:context];
+}
+
+- (void)settle {
+  if (!_voice && !_wanted) {
+    _all.reset();
+  } else if (auto* state = content::BrowserAccessibilityState::GetInstance();
+             state && !_all) {
+    _all = state->CreateScopedModeForProcess(ui::kAXModeComplete |
+                                             ui::AXMode::kFromPlatform |
+                                             ui::AXMode::kScreenReader);
+  }
+}
+
+- (void)accessibilitySetValue:(id)value forAttribute:(NSString*)attribute {
+  if ([attribute isEqualToString:@"AXEnhancedUserInterface"]) {
+    _wanted = [value boolValue];
+    [NSObject cancelPreviousPerformRequestsWithTarget:self
+                                             selector:@selector(settle)
+                                               object:nil];
+    [self performSelector:@selector(settle) withObject:nil afterDelay:2];
+  }
+  [super accessibilitySetValue:value forAttribute:attribute];
+}
+
+- (NSAccessibilityRole)accessibilityRole {
+  if (auto* state = content::BrowserAccessibilityState::GetInstance();
+      state && !_some && !_all) {
+    _some = state->CreateScopedModeForProcess(ui::kAXModeBasic |
+                                              ui::AXMode::kFromPlatform);
+  }
+  return [super accessibilityRole];
 }
 
 @end
@@ -290,6 +347,12 @@ class Dropper : public content::EyeDropper {
   base::WeakPtrFactory<Dropper> weak_{this};
 };
 
+}
+
+bool ChipPlaysAv1() {
+  static const bool plays =
+      VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1);
+  return plays;
 }
 
 void GiveShot(void* context, EngineShotDone done, const SkBitmap& bitmap) {

@@ -9,6 +9,7 @@
 #include "base/functional/callback_helpers.h"
 #include "base/json/json_writer.h"
 #include "base/no_destructor.h"
+#include "base/scoped_observation.h"
 #include "base/strings/stringprintf.h"
 #include "base/task/sequenced_task_runner.h"
 #include "content/public/browser/browser_context.h"
@@ -31,6 +32,7 @@
 #include "extensions/browser/extension_action_icon_factory.h"
 #include "extensions/browser/extension_action_manager.h"
 #include "extensions/browser/extension_registry.h"
+#include "extensions/browser/extension_registry_observer.h"
 #include "extensions/browser/icon_util.h"
 #include "extensions/browser/permissions/active_tab_permission_granter.h"
 #include "extensions/browser/view_type_utils.h"
@@ -56,6 +58,7 @@ using content::BrowserContext;
 using content::WebContents;
 using extensions::Extension;
 using extensions::ExtensionAction;
+using extensions::ExtensionId;
 using Action = Call::Action;
 
 constexpr gfx::Size kSmallest(25, 25);
@@ -107,19 +110,23 @@ bool IsBlank(const SkBitmap& bitmap) {
   return true;
 }
 
-class Picture : public extensions::ExtensionActionIconFactory::Observer {
+class Picture : public extensions::ExtensionActionIconFactory::Observer,
+                public extensions::ExtensionRegistryObserver {
  public:
-  Picture(const Extension* addon,
+  Picture(BrowserContext* browser,
+          const Extension* addon,
           ExtensionAction* button,
           int tab,
           int size,
           void* context,
           EngineImageDone done)
-      : tab_(tab),
+      : id_(addon->id()),
+        tab_(tab),
         size_(size),
         context_(context),
         done_(done),
         icons_(addon, button, this) {
+    watch_.Observe(extensions::ExtensionRegistry::Get(browser));
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(&Picture::Try, weak_.GetWeakPtr(), false));
     base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
@@ -129,6 +136,21 @@ class Picture : public extensions::ExtensionActionIconFactory::Observer {
 
  private:
   void OnIconUpdated() override { Try(false); }
+
+  void OnExtensionUnloaded(BrowserContext* browser,
+                           const Extension* addon,
+                           extensions::UnloadedExtensionReason reason) override {
+    if (addon->id() == id_) {
+      Gone();
+    }
+  }
+
+  void OnShutdown(extensions::ExtensionRegistry* registry) override { Gone(); }
+
+  void Gone() {
+    done_(context_, {});
+    delete this;
+  }
 
   void Try(bool last) {
     const gfx::Image image = icons_.GetIcon(tab_);
@@ -152,11 +174,15 @@ class Picture : public extensions::ExtensionActionIconFactory::Observer {
     delete this;
   }
 
+  const ExtensionId id_;
   const int tab_;
   const int size_;
   const raw_ptr<void> context_;
   const EngineImageDone done_;
   extensions::ExtensionActionIconFactory icons_;
+  base::ScopedObservation<extensions::ExtensionRegistry,
+                          extensions::ExtensionRegistryObserver>
+      watch_{this};
   base::WeakPtrFactory<Picture> weak_{this};
 };
 
@@ -625,7 +651,7 @@ void EngineAddonIcon(EngineText id,
     done(context, {});
     return;
   }
-  new engine::Picture(addon, button,
+  new engine::Picture(engine::Client::Get()->profile(false), addon, button,
                       found ? engine::NumberOf(found->web_contents())
                             : extensions::ExtensionAction::kDefaultTabId,
                       size, context, done);

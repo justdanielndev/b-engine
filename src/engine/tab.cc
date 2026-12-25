@@ -74,6 +74,7 @@
 #include "engine/media.h"
 #include "engine/print.h"
 #include "engine/profile.h"
+#include "engine/shield.h"
 #include "engine/tools.h"
 #include "net/base/net_errors.h"
 #include "net/cert/cert_status_flags.h"
@@ -85,6 +86,8 @@
 #include "third_party/blink/public/common/page/page_zoom.h"
 #include "third_party/blink/public/common/page_state/page_state.h"
 #include "third_party/blink/public/common/page_state/page_state_serialization.h"
+#include "third_party/blink/public/common/peerconnection/webrtc_ip_handling_policy.h"
+#include "third_party/blink/public/common/renderer_preferences/renderer_preferences.h"
 #include "third_party/blink/public/mojom/choosers/file_chooser.mojom.h"
 #include "third_party/blink/public/mojom/context_menu/context_menu.mojom.h"
 #include "third_party/blink/public/mojom/favicon/favicon_url.mojom.h"
@@ -92,6 +95,7 @@
 #include "third_party/blink/public/mojom/frame/media_player_action.mojom.h"
 #include "third_party/blink/public/mojom/input/pointer_lock_result.mojom.h"
 #include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
+#include "third_party/blink/public/mojom/peerconnection/webrtc_ip_handling_policy.mojom.h"
 #include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/gfx/codec/png_codec.h"
@@ -512,6 +516,7 @@ Tab::Tab(EngineTab id, std::unique_ptr<content::WebContents> contents)
     MediaSessionCreated(session);
   }
   Client::Get()->Apply(contents_.get());
+  Guard(GURL());
 }
 
 Tab::~Tab() {
@@ -682,7 +687,8 @@ uint32_t Tab::State() {
   set(Mate::Of(contents_.get()), EngineIsJoined);
   set(reopens_, EngineCanReopen);
   set(contents_->GetLastCommittedURL().SchemeIs(kAddonScheme), EngineIsAddon);
-  set(Routes::Get().Has(contents_->GetVisibleURL()), EngineIsRouted);
+  set(Routes::Get().Has(contents_->GetVisibleURL(),
+                        contents_->GetBrowserContext()->IsOffTheRecord()), EngineIsRouted);
   state |= Capturing(id_);
   if (content::NavigationEntry* entry = history.GetVisibleEntry()) {
     const content::SSLStatus& ssl = entry->GetSSL();
@@ -824,6 +830,10 @@ void Tab::Shot(void* context, EngineShotDone done) {
   GiveShot(context, done, std::exchange(shot_, SkBitmap()));
 }
 
+bool Tab::Hidden() const {
+  return Shield::HasInside(contents_->GetPrimaryMainFrame(), "capture");
+}
+
 bool Tab::KeepShot(base::OnceClosure resume) {
   if (!shot_.drawsNothing() && shot_of_ == contents_->GetLastCommittedURL() &&
       base::TimeTicks::Now() - shot_at_ < kFreshShot) {
@@ -855,7 +865,7 @@ bool Tab::TakeShot(base::OnceClosure resume) {
             if (std::exchange(once->data, true)) {
               return;
             }
-            if (tab && copied.has_value() &&
+            if (tab && copied.has_value() && !tab->Hidden() &&
                 tab->contents_->GetLastCommittedURL() == of) {
               tab->shot_ = copied->bitmap;
               tab->shot_of_ = of;
@@ -881,7 +891,30 @@ bool Tab::TakeShot(base::OnceClosure resume) {
   return true;
 }
 
+void Tab::Guard(const GURL& url) {
+  using Policy = blink::mojom::WebRtcIpHandlingPolicy;
+  const bool secret = contents_->GetBrowserContext()->IsOffTheRecord();
+  Policy policy = Routes::Get().Has(url, secret)
+                      ? Policy::kDisableNonProxiedUdp
+                  : secret ? Policy::kDefaultPublicInterfaceOnly
+                           : Policy::kDefault;
+  if (Addons::Serves(contents_->GetBrowserContext())) {
+    policy = std::max(policy, blink::ToWebRTCIPHandlingPolicy(CallPaths()));
+  }
+  blink::RendererPreferences* preferences = contents_->GetMutableRendererPrefs();
+  if (preferences->webrtc_ip_handling_policy != policy) {
+    preferences->webrtc_ip_handling_policy = policy;
+    contents_->SyncRendererPrefs();
+  }
+}
+
 void Tab::DidStartNavigation(content::NavigationHandle* handle) {
+  if (handle->IsInPrimaryMainFrame() && !handle->IsSameDocument() &&
+      Routes::Get().Has(
+          handle->GetURL(),
+          contents_->GetBrowserContext()->IsOffTheRecord())) {
+    Guard(handle->GetURL());
+  }
   if (KeepsShots() && handle->IsInPrimaryMainFrame() &&
       !handle->IsSameDocument() &&
       handle->GetReloadType() == content::ReloadType::NONE) {
@@ -1109,6 +1142,9 @@ void Tab::ReadyToCommitNavigation(content::NavigationHandle* handle) {
   if (Visited* visited = Visits()) {
     visited->Committing(handle);
   }
+  if (handle->IsInPrimaryMainFrame() && !handle->IsSameDocument()) {
+    Guard(handle->GetURL());
+  }
 }
 
 void Tab::DidFirstVisuallyNonEmptyPaint() {
@@ -1140,6 +1176,7 @@ void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
   if (handle->IsInPrimaryMainFrame() && !handle->IsSameDocument()) {
     Forget(std::exchange(waiting_, 0));
   }
+  const std::vector<std::string> shield = Shield::Mark(handle);
   if (!handle->IsInPrimaryMainFrame() || !handle->HasCommitted() ||
       handle->IsSameDocument()) {
     return;
@@ -1154,23 +1191,11 @@ void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
              handle->GetResponseHeaders() &&
              handle->GetResponseHeaders()->response_code() == 200 &&
              !contents_->GetBrowserContext()->IsOffTheRecord();
-  shield_.clear();
+  shield_ = base::JoinString(shield, ",");
   if (!handle->IsSameOrigin()) {
     ShowBadge(std::string());
   }
   const net::HttpResponseHeaders* headers = handle->GetResponseHeaders();
-  if (headers && handle->GetURL().SchemeIs(url::kHttpsScheme)) {
-    const std::string wanted =
-        headers->GetNormalizedHeader("Page-Shield").value_or(std::string());
-    for (std::string_view one :
-         base::SplitStringPiece(wanted, ",", base::TRIM_WHITESPACE,
-                                base::SPLIT_WANT_NONEMPTY)) {
-      if (one == "capture" || one == "tools" || one == "agents" ||
-          one == "addons") {
-        shield_ += (shield_.empty() ? "" : ",") + std::string(one);
-      }
-    }
-  }
   KeepGiven(handle);
   motion_ = headers ? Moving(headers->GetNormalizedHeader("Page-Motion")
                                  .value_or(std::string()))

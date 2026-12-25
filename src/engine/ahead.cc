@@ -17,7 +17,9 @@
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/web_contents.h"
+#include "engine/route.h"
 #include "engine/saver.h"
+#include "mojo/public/cpp/bindings/self_owned_receiver.h"
 #include "net/base/network_anonymization_key.h"
 #include "net/base/schemeful_site.h"
 #include "net/http/http_request_headers.h"
@@ -39,7 +41,8 @@ bool& Allowed() {
 }
 
 void Connect(content::RenderFrameHost* frame, const GURL& url) {
-  if (!AheadAllowed() || !frame || !url.SchemeIsHTTPOrHTTPS()) {
+  if (!AheadAllowed() || !frame || !url.SchemeIsHTTPOrHTTPS() ||
+      Routes::Get().Covers(frame)) {
     return;
   }
   frame->GetStoragePartition()->GetNetworkContext()->PreconnectSockets(
@@ -126,12 +129,38 @@ bool AheadAllowed() {
   return Allowed() && !Saving() && AddonsAllow(kLooksAhead);
 }
 
+class Hints : public network_hints::SimpleNetworkHintsHandlerImpl {
+ public:
+  explicit Hints(content::GlobalRenderFrameHostId frame)
+      : network_hints::SimpleNetworkHintsHandlerImpl(frame), frame_(frame) {}
+
+  void PrefetchDNS(const std::vector<url::SchemeHostPort>& hosts) override {
+    if (Open()) {
+      network_hints::SimpleNetworkHintsHandlerImpl::PrefetchDNS(hosts);
+    }
+  }
+
+  void Preconnect(const url::SchemeHostPort& host, bool signed_in) override {
+    if (Open()) {
+      network_hints::SimpleNetworkHintsHandlerImpl::Preconnect(host, signed_in);
+    }
+  }
+
+ private:
+  bool Open() const {
+    content::RenderFrameHost* frame = content::RenderFrameHost::FromID(frame_);
+    return frame && AheadAllowed() && !Routes::Get().Covers(frame);
+  }
+
+  const content::GlobalRenderFrameHostId frame_;
+};
+
 void BindHints(
     content::RenderFrameHost* frame,
     mojo::PendingReceiver<network_hints::mojom::NetworkHintsHandler> receiver) {
   if (AheadAllowed()) {
-    network_hints::SimpleNetworkHintsHandlerImpl::Create(frame,
-                                                         std::move(receiver));
+    mojo::MakeSelfOwnedReceiver(std::make_unique<Hints>(frame->GetGlobalId()),
+                                std::move(receiver));
   }
 }
 

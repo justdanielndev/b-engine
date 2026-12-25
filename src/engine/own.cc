@@ -1,6 +1,7 @@
 #include "engine/own.h"
 
 #include <algorithm>
+#include <deque>
 #include <set>
 #include <string>
 #include <string_view>
@@ -28,13 +29,19 @@ namespace content {
 extern bool (*g_related_pages)(NavigationHandle&,
                                const url::Origin&,
                                const url::Origin&);
-extern int64_t g_moving_page;
+extern void (*g_moving_page)(int64_t);
 }
 
 namespace engine {
 namespace {
 
 constexpr size_t kMostNames = 32;
+constexpr size_t kMostMovers = 64;
+
+std::deque<int64_t>& Movers() {
+  static base::NoDestructor<std::deque<int64_t>> movers;
+  return *movers;
+}
 
 std::set<net::SchemefulSite>& Sites() {
   static base::NoDestructor<std::set<net::SchemefulSite>> sites;
@@ -161,11 +168,17 @@ void KeepGiven(content::NavigationHandle* handle) {
 }
 
 bool MovesItself(int64_t navigation) {
-  return content::g_moving_page == navigation;
+  return std::ranges::contains(Movers(), navigation);
 }
 
 void SetUpOwn() {
   content::g_related_pages = &Related;
+  content::g_moving_page = [](int64_t navigation) {
+    Movers().push_back(navigation);
+    if (Movers().size() > kMostMovers) {
+      Movers().pop_front();
+    }
+  };
 }
 
 }

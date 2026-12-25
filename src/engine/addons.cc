@@ -27,6 +27,7 @@
 #include "components/value_store/value_store_factory_impl.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/browser_thread.h"
+#include "content/public/browser/child_process_security_policy.h"
 #include "content/public/browser/document_user_data.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_throttle_registry.h"
@@ -57,6 +58,7 @@
 #include "extensions/browser/api/storage/storage_frontend.h"
 #include "extensions/browser/api/web_request/extension_web_request_event_router.h"
 #include "extensions/browser/api/web_request/web_request_info.h"
+#include "extensions/common/api/web_request/web_request_resource_type.h"
 #include "extensions/browser/app_sorting.h"
 #include "extensions/browser/browser_context_lifetime_observer.h"
 #include "extensions/browser/browser_context_lifetime_tracker.h"
@@ -313,7 +315,7 @@ class Shown : public content::WebContentsObserver,
                       Relocks(handle);
       Cover(handle->GetRenderFrameHost(), on, base::DoNothing());
       Expecting(handle->GetRenderFrameHost(), on);
-      if (WantsCover(handle)) {
+      if (!parent && WantsCover(handle)) {
         AddSite(web_contents()->GetBrowserContext(), handle->GetURL(), true);
       }
     }
@@ -407,7 +409,8 @@ class Functions : public extensions::ExtensionsAPIClient {
   bool ShouldHideResponseHeader(const GURL& url,
                                 const std::string& name) const override {
     return base::EqualsCaseInsensitiveASCII(name, "page-shield") ||
-           (base::EqualsCaseInsensitiveASCII(name, "set-cookie") &&
+           ((base::EqualsCaseInsensitiveASCII(name, "set-cookie") ||
+             base::EqualsCaseInsensitiveASCII(name, "cookie")) &&
             IsCoveredSite(url));
   }
   bool ShouldHideBrowserNetworkRequest(
@@ -415,15 +418,26 @@ class Functions : public extensions::ExtensionsAPIClient {
       const extensions::WebRequestInfo& request) const override {
     content::RenderFrameHost* frame =
         content::RenderFrameHost::FromID(request.global_id);
-    return !Addons::Serves(context) || (frame && IsCovering(frame)) ||
-           IsCoveredSite(request.url);
+    if (!Addons::Serves(context) || (frame && IsCovering(frame))) {
+      return true;
+    }
+    return IsCoveredSite(request.url) &&
+           (request.web_request_type ==
+                extensions::WebRequestResourceType::MAIN_FRAME ||
+            !request.initiator ||
+            IsCoveredSite(request.initiator->GetURL()));
   }
-  void SawMainResponse(BrowserContext* context,
-                       const GURL& url,
-                       const net::HttpResponseHeaders& headers) override {
-    if (Addons::Serves(context) && IsShielded(url, &headers)) {
+  bool SawPage(BrowserContext* context,
+               const GURL& url,
+               const net::HttpResponseHeaders& headers,
+               bool main) override {
+    if (!Addons::Serves(context) || !IsShielded(url, &headers)) {
+      return false;
+    }
+    if (main && !headers.IsRedirect(nullptr)) {
       AddSite(context, url, true);
     }
+    return true;
   }
   void AddClosedSites(
       std::vector<network::mojom::CorsOriginPatternPtr>* list) override {
@@ -1075,6 +1089,8 @@ const Extension* Worker(BrowserContext* context, const GURL& scope) {
 
 void Addons::SetUp() {
   SetUpAddons();
+  content::ChildProcessSecurityPolicy::GetInstance()
+      ->RegisterWebSafeIsolatedScheme(extensions::kExtensionScheme);
   g_broker = new Broker;
   extensions::ExtensionsBrowserClient::Set(g_broker);
   SetUpServices();
