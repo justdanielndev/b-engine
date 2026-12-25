@@ -45,6 +45,7 @@ _EnginePasskeys
 _EnginePicture
 _EnginePressAddon
 _EnginePrint
+_EnginePrivately
 _EnginePush
 _EngineQuit
 _EngineRead

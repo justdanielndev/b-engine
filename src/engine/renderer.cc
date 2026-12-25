@@ -19,8 +19,10 @@
 #include "content/public/utility/utility_thread.h"
 #include "content/public/renderer/render_frame_observer.h"
 #include "engine/addons_page.h"
+#include "content/public/renderer/render_frame_visitor.h"
 #include "engine/fields.mojom.h"
 #include "engine/hidden.h"
+#include "engine/hidden.mojom.h"
 #include "gin/converter.h"
 #include "gin/dictionary.h"
 #include "media/base/eme_constants.h"
@@ -29,6 +31,7 @@
 #include "mojo/public/cpp/bindings/service_factory.h"
 #include "services/service_manager/public/cpp/local_interface_provider.h"
 #include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
+#include "third_party/blink/public/platform/web_security_origin.h"
 #include "third_party/blink/public/platform/web_string.h"
 #include "third_party/blink/public/web/web_autofill_client.h"
 #include "third_party/blink/public/web/web_element.h"
@@ -40,6 +43,10 @@
 #include "v8/include/v8-context.h"
 #include "v8/include/v8-function.h"
 #include "v8/include/v8-isolate.h"
+
+namespace blink {
+extern void (*g_refused_keys)(const WebSecurityOrigin&, const WebString&);
+}
 
 namespace engine {
 namespace {
@@ -238,12 +245,39 @@ class Suggestions : public content::RenderFrameObserver,
   base::WeakPtrFactory<Suggestions> weak_{this};
 };
 
+class Refused : public content::RenderFrameVisitor {
+ public:
+  explicit Refused(const blink::WebSecurityOrigin& origin) : origin_(origin) {}
+
+  static void Tell(const blink::WebSecurityOrigin& origin,
+                   const blink::WebString& name) {
+    if (name.Utf8() != "org.w3.clearkey") {
+      Refused refused(origin);
+      content::RenderFrame::ForEach(&refused);
+    }
+  }
+
+ private:
+  bool Visit(content::RenderFrame* frame) override {
+    if (frame->GetWebFrame()->GetSecurityOrigin().IsSameOriginWith(origin_)) {
+      mojo::Remote<mojom::Refusals> refusals;
+      frame->GetBrowserInterfaceBroker().GetInterface(
+          refusals.BindNewPipeAndPassReceiver());
+      refusals->Refused();
+    }
+    return true;
+  }
+
+  const blink::WebSecurityOrigin origin_;
+};
+
 class Renderer : public AddonRenderer,
                  public service_manager::LocalInterfaceProvider {
  public:
   void RenderThreadStarted() override {
     spelling_ = std::make_unique<SpellCheck>(this);
     StartAddons();
+    blink::g_refused_keys = &Refused::Tell;
   }
 
   void RenderFrameCreated(content::RenderFrame* frame) override {
