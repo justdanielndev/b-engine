@@ -1414,6 +1414,7 @@ bool Addons::Rest(BrowserContext* context, const std::string& id) {
 }
 
 bool Addons::Drop(BrowserContext* context, const std::string& id) {
+  SetPaned(id, false, false);
   return Serves(context) &&
          ExtensionRegistry::Get(context)->GetInstalledExtension(id) &&
          extensions::ExtensionRegistrar::Get(context)->UninstallExtension(

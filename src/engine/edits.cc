@@ -7,6 +7,7 @@
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/no_destructor.h"
+#include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "base/values.h"
 #include "content/public/browser/back_forward_cache.h"
@@ -40,6 +41,29 @@ std::map<std::string, std::string, std::less<>>& Styles() {
   static base::NoDestructor<std::map<std::string, std::string, std::less<>>>
       all;
   return *all;
+}
+
+std::set<std::string, std::less<>>& Freed() {
+  static base::NoDestructor<std::set<std::string, std::less<>>> all;
+  return *all;
+}
+
+bool IsFreed(const GURL& url) {
+  if (Freed().empty() || !url.SchemeIsHTTPOrHTTPS()) {
+    return false;
+  }
+  const std::string host = url.GetHost();
+  for (std::string_view rest = host; !rest.empty();) {
+    if (Freed().contains(rest)) {
+      return true;
+    }
+    const size_t dot = rest.find('.');
+    if (dot == std::string_view::npos) {
+      return false;
+    }
+    rest.remove_prefix(dot + 1);
+  }
+  return false;
 }
 
 bool& Used() {
@@ -88,7 +112,16 @@ void Tell(content::RenderFrameHost* frame,
 
 void Dress(content::NavigationHandle* handle) {
   if (handle->IsSameDocument() || handle->IsServedFromBackForwardCache() ||
-      handle->IsPrerenderedPageActivation() || !Used() ||
+      handle->IsPrerenderedPageActivation()) {
+    return;
+  }
+  content::RenderFrameHost* frame = handle->GetRenderFrameHost();
+  if (IsFreed(handle->GetURL()) && frame->IsRenderFrameLive()) {
+    mojo::AssociatedRemote<mojom::Edits> edits;
+    frame->GetRemoteAssociatedInterfaces()->GetInterface(&edits);
+    edits->Free();
+  }
+  if (!Used() ||
       handle->GetWebContents()->GetBrowserContext()->IsOffTheRecord()) {
     return;
   }
@@ -245,4 +278,22 @@ bool EnginePick(EngineTab tab, bool on) {
   CHECK_CURRENTLY_ON(content::BrowserThread::UI);
   engine::Tab* found = engine::Tab::Find(tab);
   return found && found->Pick(on);
+}
+
+bool EngineFree(EngineText sites) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  std::set<std::string, std::less<>> next;
+  for (std::string_view one :
+       base::SplitStringPiece(engine::View(sites), " \n",
+                              base::TRIM_WHITESPACE,
+                              base::SPLIT_WANT_NONEMPTY)) {
+    const GURL url("https://" + std::string(one) + "/");
+    if (!url.is_valid() || url.GetHost() != one ||
+        next.size() >= engine::kMostSites) {
+      return false;
+    }
+    next.emplace(one);
+  }
+  engine::Freed() = std::move(next);
+  return true;
 }

@@ -22,6 +22,7 @@ class ValueStoreFactory;
 namespace engine {
 
 bool Seals();
+bool KeyFits();
 std::array<uint8_t, 32> KeyFor(std::string_view what);
 mojo::PendingRemote<network::mojom::CacheEncryptionProvider> SealCache();
 void SealCode();

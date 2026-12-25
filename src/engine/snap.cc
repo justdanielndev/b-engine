@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "base/barrier_callback.h"
+#include "base/barrier_closure.h"
 #include "base/containers/span.h"
 #include "base/functional/bind.h"
 #include "base/hash/hash.h"
@@ -281,7 +282,7 @@ class Taking : public base::RefCounted<Taking> {
   void Start() {
     late_.Start(FROM_HERE, kLongest,
                 base::BindOnce(&Taking::End, this, "late"));
-    Look(base::BindOnce(&Taking::Copy, this));
+    Look(base::BindOnce(&Taking::Settle, this));
   }
 
  private:
@@ -334,6 +335,7 @@ class Taking : public base::RefCounted<Taking> {
     if (ended_) {
       return;
     }
+    covers_.clear();
     for (const Sight& one : all) {
       if (one.secret) {
         End("secret");
@@ -351,7 +353,30 @@ class Taking : public base::RefCounted<Taking> {
     std::move(next).Run();
   }
 
+  void Settle() {
+    std::vector<content::RenderFrameHost*> frames;
+    contents_->GetPrimaryMainFrame()->ForEachRenderFrameHost(
+        [&frames](content::RenderFrameHost* frame) {
+          if (frame->IsActive() && frame->IsRenderFrameLive()) {
+            frames.push_back(frame);
+          }
+        });
+    const auto each = base::BarrierClosure(
+        frames.size(), base::BindOnce(&Taking::Copy, this));
+    for (content::RenderFrameHost* frame : frames) {
+      frame->InsertVisualStateCallback(base::BindOnce(
+          [](base::RepeatingClosure done, bool drawn) { done.Run(); }, each));
+    }
+  }
+
   void Copy() {
+    if (ended_) {
+      return;
+    }
+    if (!contents_) {
+      End("gone");
+      return;
+    }
     content::RenderWidgetHostView* view = contents_->GetRenderWidgetHostView();
     size_ = view ? view->GetVisibleViewportSize() : gfx::Size();
     if (width_ <= 0 || size_.IsEmpty()) {
@@ -359,6 +384,7 @@ class Taking : public base::RefCounted<Taking> {
       return;
     }
     was_ = at_;
+    were_ = covers_;
     view->CopyFromSurface(
         gfx::Rect(),
         gfx::Size(width_,
@@ -381,7 +407,7 @@ class Taking : public base::RefCounted<Taking> {
   }
 
   void Give() {
-    if (at_ != was_) {
+    if (at_ != was_ || covers_ != were_) {
       End("moving");
       return;
     }
@@ -441,6 +467,7 @@ class Taking : public base::RefCounted<Taking> {
   const EngineSnapDone done_;
   bool ended_ = false;
   std::vector<gfx::Rect> covers_;
+  std::vector<gfx::Rect> were_;
   gfx::PointF at_;
   gfx::PointF was_;
   gfx::Size size_;

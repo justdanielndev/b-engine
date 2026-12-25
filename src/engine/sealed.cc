@@ -16,6 +16,7 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/synchronization/lock.h"
+#include "base/task/thread_pool.h"
 #include "base/values.h"
 #include "components/os_crypt/async/common/encryptor.h"
 #include "components/value_store/leveldb_value_store.h"
@@ -331,6 +332,24 @@ bool Seals() {
   return !FileKey().empty();
 }
 
+bool KeyFits() {
+  const base::FilePath file = Folder().Append("Check");
+  const std::string mine =
+      Seals() ? base::HexEncode(base::span(KeyFor("check")).first<16>())
+              : std::string();
+  if (base::PathExists(file)) {
+    std::string kept;
+    return base::ReadFileToString(file, &kept) && kept == mine;
+  }
+  if (!mine.empty()) {
+    const base::FilePath part = Folder().Append(".Check");
+    if (base::CreateDirectory(Folder()) && base::WriteFile(part, mine)) {
+      base::ReplaceFile(part, file, nullptr);
+    }
+  }
+  return true;
+}
+
 std::array<uint8_t, 32> KeyFor(std::string_view what) {
   return crypto::kdf::Hkdf<32>(crypto::hash::kSha256, FileKey(), {},
                                base::as_byte_span(what));
@@ -345,6 +364,11 @@ mojo::PendingRemote<network::mojom::CacheEncryptionProvider> SealCache() {
 
 void SealCode() {
   if (Seals()) {
+    for (const char* plain : {"Web/Cache", "Default/Code Cache"}) {
+      base::ThreadPool::PostTask(
+          FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
+          base::GetDeletePathRecursivelyCallback(Folder().Append(plain)));
+    }
     content::g_seal_code = []() -> net::CacheEncryptionDelegate* {
       static base::NoDestructor<CodeSeal> seal;
       return seal.get();
