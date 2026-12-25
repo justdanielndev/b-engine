@@ -60,6 +60,9 @@ class Addons {
                     const std::string& id,
                     bool on);
   static void Wake(content::RenderFrameHost* frame);
+  static bool KeepOff(content::BrowserContext* context,
+                      const std::string& id,
+                      std::string_view sites);
   static bool MayLeave(content::WebContents* contents);
   using Offer = base::OnceCallback<void(
       const std::optional<net::AuthCredentials>& credentials,

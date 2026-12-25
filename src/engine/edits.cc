@@ -21,6 +21,7 @@
 #include "engine/fields.mojom.h"
 #include "engine/host.h"
 #include "engine/tab.h"
+#include "extensions/common/constants.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
 #include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
@@ -47,7 +48,9 @@ bool& Used() {
 }
 
 std::string StyleFor(const GURL& url) {
-  if (!url.SchemeIsHTTPOrHTTPS() || Styles().empty()) {
+  if ((!url.SchemeIsHTTPOrHTTPS() &&
+       !url.SchemeIs(extensions::kExtensionScheme)) ||
+      Styles().empty()) {
     return std::string();
   }
   std::string whole;

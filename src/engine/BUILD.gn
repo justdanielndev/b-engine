@@ -148,6 +148,8 @@ source_set("library") {
     "devices.h",
     "edits.cc",
     "edits.h",
+    "fence.cc",
+    "fence.h",
     "engine.h",
     "fields.cc",
     "fields.h",

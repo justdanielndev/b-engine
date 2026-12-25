@@ -53,6 +53,7 @@
 #include "engine/chip.h"
 #include "engine/danger.h"
 #include "engine/devices.h"
+#include "engine/fence.h"
 #include "engine/fields.h"
 #include "engine/fonts.h"
 #include "engine/floating.h"
@@ -75,6 +76,7 @@
 #include "engine/tidy.h"
 #include "engine/tools.h"
 #include "engine/trust.h"
+#include "extensions/common/constants.h"
 #include "mojo/public/cpp/bindings/binder_map.h"
 #include "mojo/public/cpp/bindings/generic_pending_receiver.h"
 #include "mojo/public/cpp/bindings/remote_set.h"
@@ -718,6 +720,10 @@ void Client::WillCreateURLLoaderFactory(
                    content::WebContents::FromRenderFrameHost(frame))) {
     ServeTools(builder);
     return;
+  }
+  if (initiator.scheme() == extensions::kExtensionScheme &&
+      type != URLLoaderFactoryType::kNavigation) {
+    FenceIn(initiator, builder);
   }
   PassOn(context, frame, process, type, initiator, navigation, source, builder,
          headers, bypass_redirect_checks, runner);

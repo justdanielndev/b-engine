@@ -13,6 +13,8 @@
 #include "base/no_destructor.h"
 #include "base/one_shot_event.h"
 #include "base/process/kill.h"
+#include "base/strings/strcat.h"
+#include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
@@ -127,6 +129,7 @@
 #include "extensions/common/mojom/web_request_host.mojom.h"
 #include "extensions/common/permissions/permissions_data.h"
 #include "extensions/common/switches.h"
+#include "extensions/common/url_pattern.h"
 #include "extensions/common/url_pattern_set.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
@@ -1279,6 +1282,31 @@ bool Addons::Waits(BrowserContext* context, const std::string& id, bool on) {
   return true;
 }
 
+bool Addons::KeepOff(BrowserContext* context,
+                     const std::string& id,
+                     std::string_view sites) {
+  const Extension* addon = Serves(context) ? AddonNamed(context, id) : nullptr;
+  if (!addon) {
+    return false;
+  }
+  extensions::URLPatternSet off;
+  for (std::string_view one :
+       base::SplitStringPiece(sites, " \n", base::TRIM_WHITESPACE,
+                              base::SPLIT_WANT_NONEMPTY)) {
+    URLPattern pattern(URLPattern::SCHEME_HTTP | URLPattern::SCHEME_HTTPS);
+    const GURL url("https://" + std::string(one) + "/");
+    if (!url.is_valid() || url.GetHost() != one ||
+        pattern.Parse(base::StrCat({"*", "://", "*.", one, "/", "*"})) !=
+            URLPattern::ParseResult::kSuccess) {
+      return false;
+    }
+    off.AddPattern(pattern);
+  }
+  extensions::PermissionsUpdater(context).SetPolicyHostRestrictions(
+      addon, off, extensions::URLPatternSet());
+  return true;
+}
+
 void Addons::Wake(content::RenderFrameHost* frame) {
   if (Waited() && frame->IsRenderFrameLive()) {
     mojo::AssociatedRemote<mojom::Cover> cover;
@@ -1642,6 +1670,13 @@ bool EngineDropAddon(EngineText id) {
   CHECK_CURRENTLY_ON(content::BrowserThread::UI);
   return engine::Addons::Drop(engine::Client::Get()->profile(false),
                               std::string(engine::View(id)));
+}
+
+bool EngineAddonOff(EngineText id, EngineText sites) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  return engine::Addons::KeepOff(engine::Client::Get()->profile(false),
+                                 std::string(engine::View(id)),
+                                 engine::View(sites));
 }
 
 bool EngineAddonWaits(EngineText id, bool on) {
