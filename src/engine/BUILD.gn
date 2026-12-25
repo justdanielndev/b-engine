@@ -435,6 +435,4 @@ mac_framework_bundle("engine") {
     "-Wl,-exported_symbols_list," + rebase_path("exports.txt", root_build_dir),
   ]
   inputs = [ "exports.txt" ]
-  configs -= [ "//build/config/compiler:thinlto_optimize_default" ]
-  configs += [ "//build/config/compiler:thinlto_optimize_max" ]
 }

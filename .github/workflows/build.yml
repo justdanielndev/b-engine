@@ -3,7 +3,7 @@ on: workflow_dispatch
 permissions:
   checks: write
   contents: read
-concurrency: build
+concurrency: plain
 jobs:
   first:
     uses: ./.github/workflows/part.yml
