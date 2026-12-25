@@ -57,6 +57,7 @@
 #include "engine/host.h"
 #include "engine/keys.h"
 #include "engine/listen.h"
+#include "engine/media.h"
 #include "engine/own.h"
 #include "engine/passkey.h"
 #include "engine/print.h"
@@ -322,6 +323,7 @@ void Client::Start() {
   SetUpCertificates();
   Addons::SetUp();
   SetUpOwn();
+  SetUpMedia();
   base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
       FROM_HERE, base::BindOnce(&Client::Sweep, base::Unretained(this)),
       kSweep);

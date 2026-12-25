@@ -19,6 +19,8 @@ class WebContents;
 
 namespace engine {
 
+void SetUpMedia();
+
 class Media : public media_session::mojom::MediaSessionObserver {
  public:
   Media(content::MediaSession* session, base::RepeatingClosure changed);

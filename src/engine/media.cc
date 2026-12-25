@@ -5,15 +5,20 @@
 
 #include "base/containers/flat_map.h"
 #include "base/json/json_writer.h"
+#include "base/no_destructor.h"
 #include "base/time/time.h"
 #include "base/values.h"
+#include "content/public/browser/browser_context.h"
 #include "content/public/browser/media_session.h"
+#include "content/public/browser/media_session_client.h"
 #include "content/public/browser/picture_in_picture_window_controller.h"
 #include "content/public/browser/video_picture_in_picture_window_controller.h"
 #include "content/public/browser/web_contents.h"
 #include "services/media_session/public/cpp/media_image.h"
 #include "services/media_session/public/cpp/media_metadata.h"
 #include "services/media_session/public/cpp/media_position.h"
+#include "third_party/skia/include/core/SkBitmap.h"
+#include "third_party/skia/include/core/SkColor.h"
 
 namespace engine {
 
@@ -21,6 +26,33 @@ using media_session::mojom::MediaPlaybackState;
 using media_session::mojom::MediaSessionAction;
 using media_session::mojom::MediaSessionImageType;
 using media_session::mojom::MediaSessionInfo;
+
+namespace {
+
+constexpr int kPlainSize = 64;
+
+class Discreet : public content::MediaSessionClient {
+ public:
+  bool ShouldHideMetadata(content::BrowserContext* context) const override {
+    return context->IsOffTheRecord();
+  }
+  std::u16string GetTitlePlaceholder() const override { return u"\u2026"; }
+  std::u16string GetSourceTitlePlaceholder() const override { return {}; }
+  std::u16string GetArtistPlaceholder() const override { return {}; }
+  std::u16string GetAlbumPlaceholder() const override { return {}; }
+  SkBitmap GetThumbnailPlaceholder() const override {
+    SkBitmap plain;
+    plain.allocN32Pixels(kPlainSize, kPlainSize);
+    plain.eraseColor(SK_ColorDKGRAY);
+    return plain;
+  }
+};
+
+}
+
+void SetUpMedia() {
+  static base::NoDestructor<Discreet> discreet;
+}
 
 Media::Media(content::MediaSession* session, base::RepeatingClosure changed)
     : changed_(std::move(changed)) {
@@ -39,6 +71,7 @@ std::string Media::Read() const {
   base::DictValue text;
   text.Set("playing", info_->playback_state == MediaPlaybackState::kPlaying);
   text.Set("muted", info_->muted);
+  text.Set("discreet", info_->hide_metadata);
   text.Set("next", can(MediaSessionAction::kNextTrack));
   text.Set("previous", can(MediaSessionAction::kPreviousTrack));
   text.Set("seek", can(MediaSessionAction::kSeekTo));
