@@ -1057,52 +1057,51 @@ void WebRequestEventRouter::ResolvePendingTarget(
         ('kDiskSpaceShortageAllowanceRatio = 0.5;',
          'kDiskSpaceShortageAllowanceRatio = 1e6;'),
     ],
+    'components/services/storage/dom_storage/db_status.h': [
+        ('  bool IsCorruption() const;\n',
+         '  bool IsCorruption() const;\n  bool IsFull() const;\n'),
+    ],
     'components/services/storage/dom_storage/db_status.cc': [
-        ('  return type_ == Type::kCorruption;\n',
-         '  return type_ == Type::kCorruption ||\n'
-         '         (database_engine_code_ &&\n'
-         '          ((*database_engine_code_ & 0xff) == 11 ||\n'
-         '           (*database_engine_code_ & 0xff) == 26));\n'),
+        ('bool DbStatus::IsCorruption() const {\n',
+         'bool DbStatus::IsFull() const {\n'
+         '  return database_engine_code_ ? (*database_engine_code_ & 0xff) == 13\n'
+         '                               : msg_.find("NO_SPACE") != std::string::npos;\n'
+         '}\n\n'
+         'bool DbStatus::IsCorruption() const {\n'),
     ],
     'components/services/storage/dom_storage/local_storage_impl.cc': [
         ('  if (!outcome.open_status.ok()) {\n',
-         '  if (!in_memory_ && !outcome.open_status.ok() &&\n'
-         '      !outcome.open_status.IsCorruption()) {\n'
+         '  if (!in_memory_ && outcome.open_status.IsFull()) {\n'
          '    database_.reset();\n'
          '    InitiateConnection(true);\n'
          '    return;\n'
          '  }\n'
          '  if (!outcome.open_status.ok()) {\n'),
         ('  if (commit_error_count_ > kCommitErrorThreshold) {\n',
-         '  if (commit_error_count_ > kCommitErrorThreshold &&\n'
-         '      status.IsCorruption()) {\n'),
+         '  if (commit_error_count_ > kCommitErrorThreshold && !status.IsFull()) {\n'),
     ],
     'components/services/storage/dom_storage/session_storage_impl.cc': [
         ('  if (!outcome.open_status.ok()) {\n',
-         '  if (!in_memory_ && !outcome.open_status.ok() &&\n'
-         '      !outcome.open_status.IsCorruption()) {\n'
+         '  if (!in_memory_ && outcome.open_status.IsFull()) {\n'
          '    database_.reset();\n'
          '    InitiateConnection(true);\n'
          '    return;\n'
          '  }\n'
          '  if (!outcome.open_status.ok()) {\n'),
         ('  if (commit_error_count_ > kCommitErrorThreshold) {\n',
-         '  if (commit_error_count_ > kCommitErrorThreshold &&\n'
-         '      status.IsCorruption()) {\n'),
-    ],
-    'components/services/storage/service_worker/service_worker_database.h': [
-        ('  State state_;\n', '  State state_;\n  Status why_ = Status::kOk;\n'),
+         '  if (commit_error_count_ > kCommitErrorThreshold && !status.IsFull()) {\n'),
     ],
     'components/services/storage/service_worker/service_worker_database.cc': [
-        ('  state_ = DATABASE_STATE_DISABLED;\n',
-         '  if (status != Status::kOk) {\n'
-         '    why_ = status;\n'
-         '  }\n'
-         '  state_ = DATABASE_STATE_DISABLED;\n'),
+        ('ServiceWorkerDatabase::Status LevelDBStatusToServiceWorkerDBStatus(\n'
+         '    const leveldb::Status& status) {\n',
+         'bool g_full = false;\n\n'
+         'ServiceWorkerDatabase::Status LevelDBStatusToServiceWorkerDBStatus(\n'
+         '    const leveldb::Status& status) {\n'
+         '  g_full |= status.ToString().find("NO_SPACE") != std::string::npos;\n'),
         ('  Disable(FROM_HERE, Status::kOk);\n\n  if (IsDatabaseInMemory()) {\n',
          '  Disable(FROM_HERE, Status::kOk);\n\n'
-         '  if (why_ == Status::kErrorIOError && !IsDatabaseInMemory()) {\n'
-         '    return why_;\n'
+         '  if (g_full && !IsDatabaseInMemory()) {\n'
+         '    return Status::kErrorIOError;\n'
          '  }\n'
          '  if (IsDatabaseInMemory()) {\n'),
     ],
@@ -1117,7 +1116,7 @@ void WebRequestEventRouter::ResolvePendingTarget(
          '  }\n'),
         ('  if (!sql::IsErrorCatastrophic(error))\n    return;\n',
          '  const int kind = error & 0xff;\n'
-         '  no_room_ |= kind == 8 || kind == 10 || kind == 13 || kind == 14;\n'
+         '  no_room_ |= kind == 13;\n'
          '  if (!sql::IsErrorCatastrophic(error)) {\n'
          '    return;\n'
          '  }\n'),

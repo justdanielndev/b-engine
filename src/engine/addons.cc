@@ -1266,6 +1266,7 @@ bool Addons::MayLeave(content::WebContents* contents) {
 }
 
 void Addons::Hide(content::WebContents* contents) {
+  LeavePane(contents);
   if (Shown* shown = Shown::FromWebContents(contents)) {
     shown->CoverNow();
   }
@@ -1372,8 +1373,10 @@ bool Addons::Needs(const std::string& id, std::string_view words) {
   if (id.empty()) {
     return false;
   }
+  if (!SetPaned(id, fields && !text && !all, save)) {
+    return false;
+  }
   Waited() = true;
-  SetPaned(id, fields && !text && !all, save);
   if (all || !count) {
     Bounded().erase(id);
   } else {

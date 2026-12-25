@@ -8,7 +8,12 @@
 
 #include "content/public/browser/frame_tree_node_id.h"
 
+namespace base {
+class FilePath;
+}
+
 namespace content {
+class NavigationThrottleRegistry;
 class RenderFrameHost;
 class URLLoaderRequestInterceptor;
 class WebContents;
@@ -20,7 +25,7 @@ class Rect;
 
 namespace engine {
 
-void SetPaned(const std::string& id, bool on, bool save);
+bool SetPaned(const std::string& id, bool on, bool save);
 bool IsPaned(std::string_view id);
 bool AnyPaned();
 
@@ -30,6 +35,9 @@ content::WebContents* ForAddon(content::WebContents* contents,
                                std::string_view id);
 
 void StartPane(content::RenderFrameHost* frame);
+void LeavePane(content::WebContents* contents);
+void KeepPane(content::NavigationThrottleRegistry& registry);
+bool IsPanePartition(const base::FilePath& path);
 std::unique_ptr<content::URLLoaderRequestInterceptor> AnswerPane(
     content::FrameTreeNodeId frame);
 

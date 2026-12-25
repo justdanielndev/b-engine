@@ -67,6 +67,8 @@
 #include "engine/print.h"
 #include "engine/profile.h"
 #include "engine/room.h"
+#include "net/proxy_resolution/proxy_config.h"
+#include "net/traffic_annotation/network_traffic_annotation.h"
 #include "engine/route.h"
 #include "engine/safety.h"
 #include "engine/saver.h"
@@ -463,6 +465,14 @@ void Client::ConfigureNetworkContextParams(
   params->cookie_manager_params
       ->content_settings[ContentSettingsType::COOKIES] =
       Allowed(cookie_sites_);
+  if (IsPanePartition(relative_partition_path)) {
+    net::ProxyConfig nowhere;
+    nowhere.proxy_rules().ParseFromString("socks5://127.0.0.1:1");
+    nowhere.proxy_rules().bypass_rules.ParseFromString("<-loopback>");
+    params->initial_proxy_config = net::ProxyConfigWithAnnotation(
+        nowhere, MISSING_TRAFFIC_ANNOTATION);
+    return;
+  }
   proxy_->Add(params);
   Routes::Get().Add(params, context->IsOffTheRecord());
   params->split_auth_cache_by_network_anonymization_key = true;
@@ -613,6 +623,7 @@ void Client::CreateThrottlesForNavigation(
   Guard(registry);
   if (tidy_links_) {
     KeepTidy(registry);
+    KeepPane(registry);
   }
   WatchDanger(registry);
   WatchAway(registry);

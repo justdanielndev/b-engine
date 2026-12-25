@@ -17,6 +17,7 @@
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/web_contents.h"
+#include "engine/pane.h"
 #include "engine/route.h"
 #include "engine/saver.h"
 #include "mojo/public/cpp/bindings/self_owned_receiver.h"
@@ -149,7 +150,8 @@ class Hints : public network_hints::SimpleNetworkHintsHandlerImpl {
  private:
   bool Open() const {
     content::RenderFrameHost* frame = content::RenderFrameHost::FromID(frame_);
-    return frame && AheadAllowed() && !Routes::Get().Covers(frame);
+    return frame && AheadAllowed() && !Routes::Get().Covers(frame) &&
+           !IsPane(content::WebContents::FromRenderFrameHost(frame));
   }
 
   const content::GlobalRenderFrameHostId frame_;

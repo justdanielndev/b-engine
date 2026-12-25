@@ -44,7 +44,8 @@ const SKIP = new Set(['script', 'style', 'link', 'meta', 'noscript',
     'template', 'img', 'svg', 'video', 'audio', 'canvas', 'object', 'embed',
     'picture', 'source', 'iframe', 'head', 'title']);
 const FIELD = 'input,select,textarea,button';
-const ids = new WeakMap(), all = new Map(), seen = new WeakSet();
+const ids = new WeakMap(), all = new Map(), seen = new WeakSet(),
+    secrets = new WeakSet();
 let next = 1, last = '', timer = 0, cost = 5, shadows = new Map();
 const id = e => {
   let n = ids.get(e);
@@ -52,8 +53,21 @@ const id = e => {
   all.set(n, new WeakRef(e));
   return n;
 };
-const secret = e => e.type == 'password' ||
-    /password|cc-|one-time/.test(e.autocomplete || '');
+const secret = e => {
+  if (e.type == 'password' ||
+      /password|cc-|one-time/.test(e.autocomplete || '') ||
+      /pass|pwd|secret|token|pin$|otp|cvc|cvv/i.test(e.name + ' ' + e.id)) {
+    secrets.add(e);
+  }
+  return secrets.has(e);
+};
+const clear = e => {
+  let all = 1;
+  for (let at = e; at && all >= .5; at = up(at)) {
+    all *= +getComputedStyle(at).opacity;
+  }
+  return all >= .5;
+};
 const told = e => e.localName == 'select' || e.localName == 'input' &&
     ['text', 'email', 'tel', 'search'].includes(e.type) && !secret(e);
 const roots = () => {
@@ -72,19 +86,26 @@ const under = e => shadows.has(e) ? shadows.get(e).childNodes :
     e.childNodes;
 const up = e => e.assignedSlot || e.parentElement ||
     (e.getRootNode() instanceof ShadowRoot ? e.getRootNode().host : null);
+let long = new Map();
+const isLong = e => {
+  let is = long.get(e);
+  if (is === undefined) long.set(e, is = e.textContent.length > 2000);
+  return is;
+};
 const block = e => {
   for (let at = e; at; at = up(at)) if (at.localName == 'form') return at;
   if (e.form) return e.form;
   let best = e;
   for (let at = up(e), n = 0; at && at != document.body && n < 8;
        at = up(at), n++) {
-    if (at.textContent.length > 2000) break;
+    if (isLong(at)) break;
     best = at;
   }
   return best;
 };
 const describe = () => {
   let nodes = 0, words = 0;
+  long = new Map();
   const left = scrollX, top = scrollY;
   const box = e => {
     const r = e.getBoundingClientRect();
@@ -95,7 +116,9 @@ const describe = () => {
   const tree = e => {
     if (++nodes > 3000) return null;
     const tag = e.localName, one = {n: id(e), t: tag, b: box(e), a: {}, k: []};
-    if (!shown(e)) one.h = 1;
+    const field = e.matches(FIELD);
+    if (field) secret(e);
+    if (!shown(e) || field && !clear(e)) one.h = 1;
     for (const {name, value} of e.attributes) {
       if (value.length < 500 &&
           !/^(on.*|style|src.*|nonce|value|integrity|action|formaction|slot)$/i
@@ -104,7 +127,7 @@ const describe = () => {
       }
     }
     if (tag == 'form') one.a.action = e.getAttribute('action') || '';
-    if (e.matches(FIELD)) {
+    if (field) {
       if (e.disabled) one.d = 1;
       if (e.readOnly) one.r = 1;
       if (save && told(e)) one.v = e.value.slice(0, 500);
@@ -116,8 +139,10 @@ const describe = () => {
       }
       return one;
     }
+    if (tag == 'textarea' || e.isContentEditable) return one;
     for (const child of under(e)) {
       if (child.nodeType == 3) {
+        if (one.h) continue;
         const text = child.data.replace(/\s+/g, ' ');
         if (text.trim() && words < 20000) {
           words += text.length;
@@ -222,15 +247,35 @@ addEventListener('click', e => {
   const at = pick(e);
   const one = e.isTrusted && at.closest && at.closest(
       'button,[role=button],input[type=submit],input[type=button]');
-  if (one) give('click', one, block(one));
+  if (!one) return;
+  const form = block(one);
+  const sends = b => b.type == 'submit';
+  if (sends(one) || form.localName != 'form' ||
+      ![...form.elements].some(sends)) {
+    give('click', one, form);
+  }
 }, true);
 tell();
 return {
+  again: () => {
+    last = '';
+    tell();
+  },
   field: n => {
     const e = all.get(n) && all.get(n).deref();
-    return e && e.isConnected && !e.disabled && !e.readOnly &&
-        e.checkVisibility({opacityProperty: true, visibilityProperty: true}) ?
-        e : null;
+    if (!e || !e.isConnected || e.disabled || e.readOnly || !e.checkVisibility(
+            {opacityProperty: true, visibilityProperty: true}) || !clear(e)) {
+      return null;
+    }
+    const r = e.getBoundingClientRect(), x = r.x + r.width / 2,
+          y = r.y + r.height / 2;
+    if (r.width < 8 || r.height < 8 || x + scrollX < 0 || y + scrollY < 0) {
+      return null;
+    }
+    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return e;
+    const hit = e.getRootNode().elementFromPoint(x, y);
+    return hit && (hit === e || e.contains(hit) ||
+                   [...(e.labels || [])].some(l => l.contains(hit))) ? e : null;
   }
 };
 }))js";
@@ -243,7 +288,7 @@ const PLAIN = new Set(['form', 'fieldset', 'legend', 'label', 'input',
     'b', 'strong', 'em', 'small', 'i', 'iframe']);
 const made = new Map(), mine = new WeakSet(), number = new WeakMap(),
     given = new Map(), wore = new Map();
-let quiet = 0, drew = false, still = 0;
+let quiet = 0, drew = false, still = 0, sheets = null;
 const silently = what => {
   quiet++;
   try { return what(); } finally { quiet--; }
@@ -331,9 +376,15 @@ const show = text => silently(() => {
   if (sheet.path && sheet.path != location.href) {
     try { history.replaceState(null, '', sheet.path); } catch (x) {}
   }
-  settle(document.body, sheet.blocks.map(b => build(b, 0, 0, live)).concat(
+  if (!sheets) {
+    sheets = document.createElement('div');
+    sheets.setAttribute('aria-hidden', 'true');
+    mine.add(sheets);
+    document.body.prepend(sheets);
+  }
+  settle(sheets, sheet.blocks.map(b => build(b, 0, 0, live)).concat(
       sheet.frames.map(f => build(
-          {n: f.n, t: 'iframe', b: f.b, k: [],
+          {n: f.n + ':' + f.d, t: 'iframe', b: f.b, k: [],
            a: {name: 'part' + f.n, src: f.src}}, 0, 0, live))));
   for (const [n, e] of made) {
     if (!live.has(n)) {
@@ -354,7 +405,7 @@ const look = () => {
   for (const [n, e] of made) {
     if (e.matches('input,select,textarea') && now(e) !== given.get(n)) {
       given.set(n, now(e));
-      say('filled', JSON.stringify([n, '' + now(e)]));
+      if (!checks(e)) say('filled', JSON.stringify([n, now(e)]));
     }
   }
 };
@@ -385,8 +436,9 @@ const drawn = () => {
   const gather = e => {
     if (++count > 800) return;
     const r = e.getBoundingClientRect();
-    if (r.width > 1 && r.height > 1 && e.checkVisibility(
-            {opacityProperty: true, visibilityProperty: true})) {
+    if (r.width > 1 && r.height > 1 &&
+        r.width * r.height < .5 * innerWidth * innerHeight &&
+        e.checkVisibility({opacityProperty: true, visibilityProperty: true})) {
       boxes.push(e);
     }
     for (const child of e.children) gather(child);
@@ -448,6 +500,9 @@ class Copies : public content::RenderFrameObserver,
 
   void Draw() {
     if (sheet_) {
+      if (blink::WebFrameWidget* widget = web()->LocalRoot()->FrameWidget()) {
+        widget->SetFocus(true);
+      }
       Run(kCopy, true, false);
       Call("show", *sheet_);
     }
@@ -479,11 +534,13 @@ class Copies : public content::RenderFrameObserver,
 
   void Watch(mojo::PendingAssociatedRemote<mojom::Sheet> teller,
              bool save) override {
-    if (teller_.is_bound()) {
-      return;
-    }
+    teller_.reset();
     teller_.Bind(std::move(teller));
-    Run(kDescribe, false, save);
+    if (script_.IsEmpty()) {
+      Run(kDescribe, false, save);
+    } else {
+      Call("again", std::string());
+    }
   }
 
   void Begin(mojo::PendingAssociatedRemote<mojom::Sheet> teller,
