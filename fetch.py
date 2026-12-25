@@ -172,11 +172,11 @@ def take_packages(items):
                    check=True)
 
 
-def settle(path):
-    os.utime(path, (OLD, OLD), follow_symlinks=False)
+def settle(path, when):
+    os.utime(path, (when, when), follow_symlinks=False)
     for root, folders, files in os.walk(path):
         for name in files:
-            os.utime(os.path.join(root, name), (OLD, OLD),
+            os.utime(os.path.join(root, name), (when, when),
                      follow_symlinks=False)
 
 
@@ -318,9 +318,14 @@ def main():
     for name in [*GENERATED, *profiles, *cuts.apply(SRC)]:
         with open(os.path.join(SRC, name), 'rb') as f:
             now[name] = hashlib.sha256(f.read()).hexdigest()
-    for name in now:
-        if not before or before.get(name) == now[name]:
-            settle(os.path.join(SRC, name))
+    start = int(time.time())
+    for name, mark in now.items():
+        old = before.get(name)
+        old, when = old if isinstance(old, list) else (old, OLD)
+        if before and old != mark:
+            when = start
+        settle(os.path.join(SRC, name), when)
+        now[name] = [mark, when]
 
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
     with open(STATE, 'w') as f:
