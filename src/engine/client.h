@@ -1,6 +1,7 @@
 #ifndef ENGINE_CLIENT_H_
 #define ENGINE_CLIENT_H_
 
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -50,7 +51,9 @@ class Client : public AddonClient,
   void AllowCookies(const GURL& site, bool allow);
   void AllowPopups(const url::Origin& site, bool allow);
   void CarefulWith(const std::string& site, bool on);
-  void AllowStorage(const url::Origin& site, const url::Origin& page);
+  void AllowStorage(content::RenderFrameHost* frame,
+                    const url::Origin& site,
+                    const url::Origin& page);
 
   std::unique_ptr<content::BrowserMainParts> CreateBrowserMainParts(
       bool is_integration_test) override;
@@ -246,7 +249,8 @@ class Client : public AddonClient,
   std::set<int> own_;
   std::set<GURL> cookie_sites_;
   std::set<url::Origin> popup_sites_;
-  std::set<std::pair<url::Origin, url::Origin>> storage_;
+  std::map<std::string, std::set<std::pair<url::Origin, url::Origin>>>
+      storage_;
   bool careful_ = false;
   bool secure_first_ = false;
   std::set<std::string> careful_sites_;

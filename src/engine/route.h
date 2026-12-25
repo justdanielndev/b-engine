@@ -21,6 +21,7 @@ class GURL;
 namespace content {
 class NavigationThrottleRegistry;
 class RenderFrameHost;
+class WebContents;
 }
 
 namespace engine {
@@ -37,6 +38,7 @@ class Routes {
   bool Privately(std::string_view resolver, bool routed);
   bool Has(const GURL& url, bool secret) const;
   bool Asks(bool secret) const;
+  bool Shows(content::WebContents* contents) const;
   bool Covers(content::RenderFrameHost* frame) const;
   bool Knows(const std::string& host) const;
   bool Owns(const net::AuthChallengeInfo& challenge) const;
@@ -59,6 +61,7 @@ class Routes {
   network::mojom::CustomProxyConfigPtr Config(bool secret);
   void Send(base::OnceClosure done);
   void Look();
+  void Renew();
   void Fade();
 
   net::ProxyServer server_;

@@ -68,6 +68,7 @@
 #include "engine/addons.h"
 #include "engine/client.h"
 #include "engine/host.h"
+#include "engine/keys.h"
 #include "engine/mate.h"
 #include "engine/own.h"
 #include "engine/route.h"
@@ -697,9 +698,8 @@ uint32_t Tab::State() {
   set(Mate::Of(contents_.get()), EngineIsJoined);
   set(reopens_, EngineCanReopen);
   set(contents_->GetLastCommittedURL().SchemeIs(kAddonScheme), EngineIsAddon);
-  set(refused_, EngineLacksKeys);
-  set(Routes::Get().Has(contents_->GetVisibleURL(),
-                        contents_->GetBrowserContext()->IsOffTheRecord()), EngineIsRouted);
+  set(LacksKeys(contents_->GetPrimaryMainFrame()), EngineLacksKeys);
+  set(Routes::Get().Shows(contents_.get()), EngineIsRouted);
   state |= Capturing(id_);
   if (content::NavigationEntry* entry = history.GetVisibleEntry()) {
     const content::SSLStatus& ssl = entry->GetSSL();
@@ -900,12 +900,6 @@ bool Tab::TakeShot(base::OnceClosure resume) {
           once, std::move(late)),
       kLongestShot);
   return true;
-}
-
-void Tab::Refuse() {
-  if (!std::exchange(refused_, true)) {
-    Changed(EngineMedia);
-  }
 }
 
 void Tab::Guard(const GURL& url) {
@@ -1221,7 +1215,6 @@ void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
              handle->GetResponseHeaders()->response_code() == 200 &&
              !contents_->GetBrowserContext()->IsOffTheRecord();
   shield_ = base::JoinString(shield, ",");
-  refused_ = false;
   if (!handle->IsSameOrigin()) {
     ShowBadge(std::string());
   }

@@ -16,8 +16,10 @@
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
+#include "content/public/browser/back_forward_cache.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/browser_thread.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_throttle.h"
 #include "content/public/browser/navigation_throttle_registry.h"
@@ -67,6 +69,13 @@ std::string SiteOf(const GURL& url) {
   return url.SchemeIsHTTPOrHTTPS()
              ? std::string(net::SchemefulSite(url).GetURL().GetHost())
              : std::string();
+}
+
+GURL SourceOf(content::WebContents* contents) {
+  return contents->GetPrimaryMainFrame()
+      ->GetLastCommittedOrigin()
+      .GetTupleOrPrecursorTupleIfOpaque()
+      .GetURL();
 }
 
 bool IsHome(const GURL& url) {
@@ -243,6 +252,7 @@ bool Routes::Server(std::string_view server,
       return false;
     }
   }
+  Renew();
   server_ = next;
   login_.clear();
   token_.clear();
@@ -273,6 +283,9 @@ bool Routes::Site(const GURL& site, int seconds) {
   if (name.empty() || (seconds > 0 && !server_.is_valid())) {
     return false;
   }
+  if (sites_.contains(name) != (seconds > 0)) {
+    Renew();
+  }
   if (seconds > 0) {
     sites_[name] = {base::Seconds(seconds), base::TimeTicks::Now()};
     base::TimeDelta often = kLook;
@@ -293,6 +306,9 @@ bool Routes::Privately(std::string_view resolver, bool routed) {
       (!resolver.empty() && !net::DnsOverHttpsConfig::FromString(resolver))) {
     return false;
   }
+  if (secret_ != routed) {
+    Renew();
+  }
   resolver_ = std::string(resolver);
   secret_ = routed;
   Send(base::DoNothing());
@@ -301,6 +317,18 @@ bool Routes::Privately(std::string_view resolver, bool routed) {
 
 bool Routes::Has(const GURL& url, bool secret) const {
   return (secret && secret_) || sites_.contains(SiteOf(url));
+}
+
+void Routes::Renew() {
+  Tab::ForEach(base::BindRepeating([](content::WebContents* contents) {
+    contents->GetController().GetBackForwardCache().Flush();
+  }));
+}
+
+bool Routes::Shows(content::WebContents* contents) const {
+  const bool secret = contents->GetBrowserContext()->IsOffTheRecord();
+  return Has(contents->GetVisibleURL(), secret) ||
+         Has(SourceOf(contents), secret);
 }
 
 bool Routes::Asks(bool secret) const {
@@ -438,9 +466,12 @@ void Routes::Look() {
   Tab::ForEach(base::BindRepeating(
       [](std::map<std::string, Stay>* sites, base::TimeTicks now,
          content::WebContents* contents) {
-        const auto found = sites->find(SiteOf(contents->GetLastCommittedURL()));
-        if (found != sites->end()) {
-          found->second.seen = now;
+        for (const GURL& url :
+             {contents->GetLastCommittedURL(), SourceOf(contents)}) {
+          const auto found = sites->find(SiteOf(url));
+          if (found != sites->end()) {
+            found->second.seen = now;
+          }
         }
       },
       &sites_, now));

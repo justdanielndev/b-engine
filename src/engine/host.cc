@@ -186,6 +186,7 @@ EngineRequest Expect(EngineTab tab, Reply reply) {
 
 void Update(EngineRequest request, std::string_view detail) {
   if (Questions().contains(request)) {
+    base::AutoReset<bool> asking(&Asking(), true);
     Host().updated(request, Text(detail));
   }
 }

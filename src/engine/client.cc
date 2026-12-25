@@ -955,24 +955,24 @@ void Client::AllowCookies(const GURL& site, bool allow) {
   }
 }
 
-void Client::AllowStorage(const url::Origin& site, const url::Origin& page) {
-  storage_.emplace(site, page);
+void Client::AllowStorage(content::RenderFrameHost* frame,
+                          const url::Origin& site,
+                          const url::Origin& page) {
+  content::StoragePartition* partition = frame->GetStoragePartition();
+  auto& mine = storage_[base::StrCat(
+      {frame->GetBrowserContext()->UniqueId(), " ",
+       partition->GetConfig().partition_name()})];
+  mine.emplace(site, page);
   ContentSettingsForOneType list;
-  for (const auto& [one, top] : storage_) {
+  for (const auto& [one, top] : mine) {
     list.emplace_back(
         ContentSettingsPattern::FromURLNoWildcard(one.GetURL()),
         ContentSettingsPattern::FromURLToSchemefulSitePattern(top.GetURL()),
         content_settings::ContentSettingToValue(CONTENT_SETTING_ALLOW),
         content_settings::ProviderType::kNone, false);
   }
-  for (Profile* profile : {normal_.get(), private_.get()}) {
-    if (profile) {
-      ForEachCookies(profile, [&](network::mojom::CookieManager* cookies) {
-        cookies->SetContentSettings(ContentSettingsType::STORAGE_ACCESS, list,
-                                    base::DoNothing());
-      });
-    }
-  }
+  partition->GetCookieManagerForBrowserProcess()->SetContentSettings(
+      ContentSettingsType::STORAGE_ACCESS, list, base::DoNothing());
 }
 
 void Client::AllowPopups(const url::Origin& site, bool allow) {

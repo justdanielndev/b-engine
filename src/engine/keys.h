@@ -12,6 +12,7 @@ namespace engine {
 
 void GiveKeys(content::RenderFrameHost* frame,
               mojo::PendingReceiver<mojom::Keys> receiver);
+bool LacksKeys(content::RenderFrameHost* page);
 void BindRefusals(content::RenderFrameHost* frame,
                   mojo::PendingReceiver<mojom::Refusals> receiver);
 

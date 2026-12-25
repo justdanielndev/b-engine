@@ -18,6 +18,7 @@
 #include "content/public/browser/web_contents.h"
 #include "engine/engine.h"
 #include "engine/host.h"
+#include "engine/route.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include "net/base/schemeful_site.h"
 #include "net/http/http_response_headers.h"
@@ -30,6 +31,7 @@ extern bool (*g_related_pages)(NavigationHandle&,
                                const url::Origin&,
                                const url::Origin&);
 extern void (*g_moving_page)(int64_t);
+extern bool (*g_covered_page)(RenderFrameHost*);
 }
 
 namespace engine {
@@ -173,6 +175,9 @@ bool MovesItself(int64_t navigation) {
 
 void SetUpOwn() {
   content::g_related_pages = &Related;
+  content::g_covered_page = [](content::RenderFrameHost* frame) {
+    return Routes::Get().Covers(frame);
+  };
   content::g_moving_page = [](int64_t navigation) {
     Movers().push_back(navigation);
     if (Movers().size() > kMostMovers) {

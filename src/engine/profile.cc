@@ -26,6 +26,7 @@
 #include "content/public/browser/browsing_data_filter_builder.h"
 #include "content/public/browser/browsing_data_remover.h"
 #include "content/public/browser/download_item_utils.h"
+#include "content/public/browser/global_routing_id.h"
 #include "content/public/browser/notification_database_data.h"
 #include "content/public/browser/notification_event_dispatcher.h"
 #include "content/public/browser/permission_request_description.h"
@@ -152,7 +153,8 @@ void Permissions::RequestPermissionsFromCurrentDocument(
   auto finish = base::BindOnce(
       [](base::WeakPtr<Permissions> self, std::vector<PermissionType> types,
          url::Origin requester, url::Origin embedder,
-         const std::string& space, bool asked,
+         const std::string& space, content::GlobalRenderFrameHostId id,
+         bool asked,
          base::OnceCallback<void(const std::vector<PermissionResult>&)>
              callback,
          bool yes, const std::string& text) {
@@ -169,7 +171,9 @@ void Permissions::RequestPermissionsFromCurrentDocument(
               status = yes ? PermissionStatus::GRANTED
                            : PermissionStatus::DENIED;
               if (yes && type == PermissionType::STORAGE_ACCESS_GRANT) {
-                Client::Get()->AllowStorage(requester, embedder);
+                if (auto* one = content::RenderFrameHost::FromID(id)) {
+                  Client::Get()->AllowStorage(one, requester, embedder);
+                }
               }
             }
           }
@@ -177,7 +181,8 @@ void Permissions::RequestPermissionsFromCurrentDocument(
         }
         std::move(callback).Run(results);
       },
-      weak_.GetWeakPtr(), types, requester, embedder, space, ask,
+      weak_.GetWeakPtr(), types, requester, embedder, space,
+      frame->GetGlobalId(), ask,
       std::move(callback));
   EngineTab tab =
       Tab::IdOf(content::WebContents::FromRenderFrameHost(frame));

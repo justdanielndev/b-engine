@@ -75,7 +75,6 @@ class Tab : public content::WebContentsDelegate,
   bool SavePage(const base::FilePath& file);
   bool Hidden() const;
   void Guard(const GURL& url);
-  void Refuse();
   void Changed(uint32_t changes);
   bool locked() const { return locked_; }
 
@@ -221,7 +220,6 @@ class Tab : public content::WebContentsDelegate,
   int64_t dropped_ = 0;
   int problem_ = 0;
   std::string shield_;
-  bool refused_ = false;
   std::string motion_;
   SkBitmap shot_;
   GURL shot_of_;

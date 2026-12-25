@@ -10,6 +10,7 @@
 #include "base/memory/self_deleting.h"
 #include "base/memory/weak_ptr.h"
 #include "content/public/browser/document_service.h"
+#include "content/public/browser/document_user_data.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "engine/host.h"
@@ -67,6 +68,21 @@ class Keys : public content::DocumentService<mojom::Keys> {
   base::WeakPtrFactory<Keys> weak_{this};
 };
 
+class Lacking : public content::DocumentUserData<Lacking> {
+ public:
+  ~Lacking() override = default;
+
+ private:
+  friend class content::DocumentUserData<Lacking>;
+
+  explicit Lacking(content::RenderFrameHost* frame)
+      : content::DocumentUserData<Lacking>(frame) {}
+
+  DOCUMENT_USER_DATA_KEY_DECL();
+};
+
+DOCUMENT_USER_DATA_KEY_IMPL(Lacking);
+
 class Refusals : public content::DocumentService<mojom::Refusals> {
  public:
   Refusals(content::RenderFrameHost& frame,
@@ -80,8 +96,11 @@ class Refusals : public content::DocumentService<mojom::Refusals> {
   void Refused() override {
     Tab* tab = Tab::Find(Tab::IdOf(
         content::WebContents::FromRenderFrameHost(&render_frame_host())));
-    if (tab && render_frame_host().IsActive()) {
-      tab->Refuse();
+    content::RenderFrameHost* page =
+        render_frame_host().GetOutermostMainFrame();
+    if (tab && render_frame_host().IsActive() && !LacksKeys(page)) {
+      Lacking::CreateForCurrentDocument(page);
+      tab->Changed(EngineMedia);
     }
   }
 };
@@ -91,6 +110,10 @@ class Refusals : public content::DocumentService<mojom::Refusals> {
 void GiveKeys(content::RenderFrameHost* frame,
               mojo::PendingReceiver<mojom::Keys> receiver) {
   base::MakeSelfDeleting<Keys>(*frame, std::move(receiver));
+}
+
+bool LacksKeys(content::RenderFrameHost* page) {
+  return Lacking::GetForCurrentDocument(page);
 }
 
 void BindRefusals(content::RenderFrameHost* frame,
