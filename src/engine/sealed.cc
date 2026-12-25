@@ -122,6 +122,7 @@ void SealDisk() {
           base::GetDeletePathRecursivelyCallback(Folder().Append(plain)));
     }
     SealFiles(KeyFor("files"));
+    SealBlobs();
     net::g_seal_cache = []() -> net::CacheEncryptionDelegate* {
       static base::NoDestructor<CacheSeal> seal;
       return seal.get();

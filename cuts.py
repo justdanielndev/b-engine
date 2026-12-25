@@ -107,14 +107,12 @@ ExtensionsBrowserClient::CreateUpdateClientConfigurator(
         ('namespace blink {\n', 'namespace blink {\n\nvoid ShowOwnFonts(bool on);\n'),
     ],
     'third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm': [
-        ('const FontPlatformData* FontCache::CreateFontPlatformData(\n',
-         'static std::atomic<bool> g_own_fonts = false;\n\n'
-         'void ShowOwnFonts(bool on) {\n'
-         '  if (g_own_fonts.exchange(on) != on) {\n'
-         '    FontCache::InvalidateFromAnyThread();\n'
+        ('bool IsLastResortFont(CTFontRef font) {\n',
+         'std::atomic<bool> g_own_fonts = false;\n\n'
+         'bool IsHiddenFont(CTFontRef font) {\n'
+         '  if (g_own_fonts) {\n'
+         '    return false;\n'
          '  }\n'
-         '}\n\n'
-         'static bool IsOwnFont(CTFontRef font) {\n'
          '  ScopedCFTypeRef<CFTypeRef> url(\n'
          '      CTFontCopyAttribute(font, kCTFontURLAttribute));\n'
          '  NSString* path =\n'
@@ -132,6 +130,16 @@ ExtensionsBrowserClient::CreateUpdateClientConfigurator(
          '  }\n'
          '  return true;\n'
          '}\n\n'
+         'bool IsLastResortFont(CTFontRef font) {\n'),
+        ('  if (!substitute_font || IsLastResortFont(substitute_font.get())) {\n',
+         '  if (!substitute_font || IsLastResortFont(substitute_font.get()) ||\n'
+         '      IsHiddenFont(substitute_font.get())) {\n'),
+        ('const FontPlatformData* FontCache::CreateFontPlatformData(\n',
+         'void ShowOwnFonts(bool on) {\n'
+         '  if (g_own_fonts.exchange(on) != on) {\n'
+         '    FontCache::InvalidateFromAnyThread();\n'
+         '  }\n'
+         '}\n\n'
          'const FontPlatformData* FontCache::CreateFontPlatformData(\n'),
         ('        font_description.Style(), font_description.Stretch(), size);\n'
          '  }\n'
@@ -141,8 +149,8 @@ ExtensionsBrowserClient::CreateUpdateClientConfigurator(
          '  }\n'
          '  if (!matched_font)\n'
          '    return nullptr;\n'
-         '  if (!g_own_fonts && creation_params.Family() != font_family_names::kSystemUi &&\n'
-         '      IsOwnFont(matched_font.get())) {\n'
+         '  if (creation_params.Family() != font_family_names::kSystemUi &&\n'
+         '      IsHiddenFont(matched_font.get())) {\n'
          '    return nullptr;\n'
          '  }\n'),
         ('#include <memory>\n', '#include <unistd.h>\n\n#include <atomic>\n#include <memory>\n'),
@@ -169,13 +177,52 @@ ExtensionsBrowserClient::CreateUpdateClientConfigurator(
          '  virtual leveldb::WritableFile* Write(leveldb::WritableFile* file,\n'
          '                                       const Sealed& past,\n'
          '                                       bool table) = 0;\n'
+         '  virtual std::optional<size_t> Read(base::File& file,\n'
+         '                                     uint64_t offset,\n'
+         '                                     base::span<uint8_t> out) = 0;\n'
          '};\n\n'
          'inline Seal* g_seal = nullptr;\n'
          'inline std::array<uint8_t, 32> g_seal_key = {};\n'
          'inline void (*g_start_seal)(base::span<const uint8_t, 32> key) =\n'
          '    nullptr;\n\n'
          'class LEVELDB_EXPORT ChromiumEnv : public leveldb::Env {\n'),
-        ('#include <memory>\n', '#include <array>\n#include <memory>\n'),
+        ('#include <memory>\n',
+         '#include <array>\n#include <memory>\n#include <optional>\n'),
+    ],
+    'content/browser/indexed_db/file_stream_reader_to_data_pipe.cc': [
+        ('        file_.Read(offset_ + transferred_bytes_, buffer);\n',
+         '        leveldb_env::g_seal\n'
+         '            ? leveldb_env::g_seal->Read(file_, offset_ + transferred_bytes_,\n'
+         '                                        buffer)\n'
+         '            : file_.Read(offset_ + transferred_bytes_, buffer);\n'),
+        ('#include "services/network/public/cpp/net_adapters.h"\n',
+         '#include "services/network/public/cpp/net_adapters.h"\n'
+         '#include "third_party/leveldatabase/env_chromium.h"\n'),
+    ],
+    'content/browser/indexed_db/instance/leveldb/backing_store.cc': [
+        ('          backing_store_->bucket_context_->blob_storage_context()\n'
+         '              ->WriteBlobToFile(std::move(pending_blob),\n',
+         '          if (g_seal_blob && !backing_store_->in_memory()) {\n'
+         '            g_seal_blob(std::move(pending_blob),\n'
+         '                        backing_store_->GetBlobFileName(\n'
+         '                            database_id(), entry.blob_number()),\n'
+         '                        BackingStore::ShouldSyncOnCommit(durability_),\n'
+         '                        entry.size(), write_result_callback);\n'
+         '            break;\n'
+         '          }\n'
+         '          backing_store_->bucket_context_->blob_storage_context()\n'
+         '              ->WriteBlobToFile(std::move(pending_blob),\n'),
+        ('std::string WriteBlobToFileResultToString(\n',
+         '}\n\n'
+         'void (*g_seal_blob)(\n'
+         '    mojo::PendingRemote<blink::mojom::Blob>,\n'
+         '    const base::FilePath&,\n'
+         '    bool,\n'
+         '    uint64_t,\n'
+         '    base::OnceCallback<void(storage::mojom::WriteBlobToFileResult)>) =\n'
+         '    nullptr;\n\n'
+         'namespace {\n\n'
+         'std::string WriteBlobToFileResultToString(\n'),
     ],
     'components/services/storage/public/mojom/storage_service.mojom': [
         ('      mojo_base.mojom.FilePath path, pending_remote<Directory> directory);\n',
@@ -1340,8 +1387,58 @@ void WebRequestEventRouter::ResolvePendingTarget(
         ('#include "third_party/leveldatabase/src/include/leveldb/status.h"\n',
          '#include "third_party/leveldatabase/src/include/leveldb/status.h"\n'
          '#include "third_party/leveldatabase/src/include/leveldb/write_batch.h"\n'),
+        ('                                      std::move(value_bytes)));\n'
+         '      });\n'
+         '  if (!status.ok()) {\n'
+         '    return base::unexpected(std::move(status));\n'
+         '  }\n',
+         '                                      std::move(value_bytes)));\n'
+         '      });\n'
+         '  if (!status.ok()) {\n'
+         '    return base::unexpected(std::move(status));\n'
+         '  }\n'
+         '  if (late_) {\n'
+         '    struct Over : leveldb::WriteBatch::Handler {\n'
+         '      void Put(const leveldb::Slice& key,\n'
+         '               const leveldb::Slice& value) override {\n'
+         '        if (key.starts_with(prefix)) {\n'
+         '          (*to)[base::ToVector(\n'
+         '              base::as_byte_span(key).subspan(prefix.size()))] =\n'
+         '              base::ToVector(base::as_byte_span(value));\n'
+         '        }\n'
+         '      }\n'
+         '      void Delete(const leveldb::Slice& key) override {\n'
+         '        if (key.starts_with(prefix)) {\n'
+         '          to->erase(base::ToVector(\n'
+         '              base::as_byte_span(key).subspan(prefix.size())));\n'
+         '        }\n'
+         '      }\n'
+         '      leveldb::Slice prefix;\n'
+         '      raw_ptr<std::map<Key, Value>> to;\n'
+         '    } over;\n'
+         '    over.prefix = MakeSlice(prefix);\n'
+         '    over.to = &entries;\n'
+         '    late_->Iterate(&over);\n'
+         '  }\n'),
+        ('#include "base/memory/ptr_util.h"\n',
+         '#include "base/memory/ptr_util.h"\n#include "base/memory/raw_ptr.h"\n'),
     ],
     'components/services/storage/dom_storage/leveldb/dom_storage_batch_operation_leveldb.cc': [
+        ('DbStatus DomStorageBatchOperationLevelDB::Commit() {\n'
+         '  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);\n',
+         'DbStatus DomStorageBatchOperationLevelDB::Commit() {\n'
+         '  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);\n'
+         '  if (database_ && database_->late()) {\n'
+         '    return database_->WriteOrKeep(&write_batch_);\n'
+         '  }\n'),
+        ('DbStatus DomStorageBatchOperationLevelDB::DeletePrefixed(KeyView prefix) {\n'
+         '  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);\n',
+         'DbStatus DomStorageBatchOperationLevelDB::DeletePrefixed(KeyView prefix) {\n'
+         '  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);\n'
+         '  if (database_ && database_->late()) {\n'
+         '    leveldb::WriteBatch none;\n'
+         '    database_->WriteOrKeep(&none);\n'
+         '  }\n'),
         ('  return FromLevelDBStatus(db->Write(leveldb::WriteOptions(), &write_batch_));\n',
          '  return database_->WriteOrKeep(&write_batch_);\n'),
         ('        write_batch_.Delete(key);\n'

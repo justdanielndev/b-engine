@@ -658,7 +658,7 @@ void EngineNoticed(EngineText id,
       static_cast<engine::Profile*>(engine::Client::Get()->profile(false));
   const GURL origin(engine::View(site));
   const std::string name(engine::View(id));
-  if (!profile || !origin.is_valid() ||
+  if (!profile || !origin.is_valid() || name.empty() ||
       engine::AddonNoticed(profile, name, clicked)) {
     return;
   }

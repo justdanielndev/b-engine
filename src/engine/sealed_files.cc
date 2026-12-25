@@ -159,6 +159,37 @@ class Reader : public leveldb::SequentialFile {
   size_t at_ = 0;
 };
 
+std::optional<size_t> ReadBlocks(const Lock& lock,
+                                 uint64_t first,
+                                 base::span<const uint8_t> raw,
+                                 size_t skip,
+                                 base::span<uint8_t> out) {
+  size_t done = 0;
+  for (uint64_t i = first; done < out.size() && raw.size() > 4 + kTag; ++i) {
+    const base::span<const uint8_t> one =
+        raw.first(std::min(raw.size(), kPlace));
+    const size_t size = base::U32FromLittleEndian(one.first<4>());
+    const std::optional<std::vector<uint8_t>> text =
+        size == one.size() - 4 ? lock.Open(i, one.subspan(4u)) : std::nullopt;
+    if (!text) {
+      return std::nullopt;
+    }
+    if (text->size() > skip) {
+      const base::span<const uint8_t> part = base::span(*text).subspan(skip);
+      const size_t some = std::min(part.size(), out.size() - done);
+      out.subspan(done, some).copy_from(part.first(some));
+      done += some;
+    }
+    skip = 0;
+    raw = raw.subspan(one.size());
+  }
+  return done;
+}
+
+size_t RoomFor(uint64_t offset, size_t size) {
+  return ((offset + size - 1) / kBlock - offset / kBlock + 1) * kPlace;
+}
+
 class Table : public leveldb::RandomAccessFile {
  public:
   explicit Table(std::unique_ptr<leveldb::RandomAccessFile> file)
@@ -184,38 +215,20 @@ class Table : public leveldb::RandomAccessFile {
       return Status::OK();
     }
     const uint64_t first = offset / kBlock;
-    const uint64_t last = (offset + n - 1) / kBlock;
-    std::vector<char> room((last - first + 1) * kPlace);
+    std::vector<char> room(RoomFor(offset, n));
     Slice raw;
     if (Status status = file_->Read(kHead + first * kPlace, room.size(), &raw,
                                     room.data());
         !status.ok()) {
       return status;
     }
-    base::span<const uint8_t> rest = base::as_byte_span(raw);
-    base::span<char> out = UNSAFE_BUFFERS(base::span(scratch, n));
-    size_t skip = offset % kBlock;
-    size_t done = 0;
-    for (uint64_t i = first; i <= last && rest.size() > 4 + kTag; ++i) {
-      const base::span<const uint8_t> one =
-          rest.first(std::min(rest.size(), kPlace));
-      const size_t size = base::U32FromLittleEndian(one.first<4>());
-      const std::optional<std::vector<uint8_t>> text =
-          size == one.size() - 4 ? lock_->Open(i, one.subspan(4u))
-                                 : std::nullopt;
-      if (!text) {
-        return Status::Corruption("sealed file");
-      }
-      if (text->size() > skip) {
-        const auto part = base::as_chars(base::span(*text)).subspan(skip);
-        const size_t some = std::min(part.size(), n - done);
-        out.subspan(done, some).copy_from(part.first(some));
-        done += some;
-      }
-      skip = 0;
-      rest = rest.subspan(one.size());
+    const std::optional<size_t> done = ReadBlocks(
+        *lock_, first, base::as_byte_span(raw), offset % kBlock,
+        base::as_writable_bytes(UNSAFE_BUFFERS(base::span(scratch, n))));
+    if (!done) {
+      return Status::Corruption("sealed file");
     }
-    *result = Slice(scratch, done);
+    *result = Slice(scratch, *done);
     return Status::OK();
   }
 
@@ -336,8 +349,76 @@ class Files : public leveldb_env::Seal {
     return new Writer(std::unique_ptr<leveldb::WritableFile>(file), past,
                       table);
   }
+
+  std::optional<size_t> Read(base::File& file,
+                             uint64_t offset,
+                             base::span<uint8_t> out) override {
+    std::array<uint8_t, kHead> head;
+    Salt salt;
+    if (out.empty() || file.Read(0, head) != kHead || !ReadHead(head, salt)) {
+      return out.empty() ? std::optional<size_t>(0) : std::nullopt;
+    }
+    std::vector<uint8_t> raw(RoomFor(offset, out.size()));
+    const std::optional<size_t> got =
+        file.Read(kHead + offset / kBlock * kPlace, raw);
+    return got ? ReadBlocks(Lock(leveldb_env::g_seal_key, salt),
+                            offset / kBlock, base::span(raw).first(*got),
+                            offset % kBlock, out)
+               : std::nullopt;
+  }
 };
 
+}
+
+struct SealedOutput::Inside {
+  Salt salt = {};
+  std::optional<Lock> lock;
+};
+
+SealedOutput::SealedOutput(base::File file)
+    : file_(std::move(file)), inside_(std::make_unique<Inside>()) {
+  crypto::RandBytes(inside_->salt);
+  inside_->lock.emplace(leveldb_env::g_seal_key, inside_->salt);
+  good_ = file_.IsValid() && file_.WriteAtCurrentPosAndCheck(kMark) &&
+          file_.WriteAtCurrentPosAndCheck(inside_->salt);
+}
+
+SealedOutput::~SealedOutput() = default;
+
+void SealedOutput::Write(base::span<const uint8_t> data) {
+  while (good_ && !data.empty()) {
+    const size_t some = std::min(data.size(), kBlock - waiting_.size());
+    waiting_.insert(waiting_.end(), data.begin(), data.begin() + some);
+    data = data.subspan(some);
+    if (waiting_.size() == kBlock) {
+      Put();
+    }
+  }
+}
+
+bool SealedOutput::End(bool flush) {
+  Put();
+  good_ = good_ && file_.WriteAtCurrentPosAndCheck(batch_) &&
+          (!flush || file_.Flush());
+  file_.Close();
+  return good_;
+}
+
+void SealedOutput::Put() {
+  if (!good_ || waiting_.empty()) {
+    return;
+  }
+  const std::vector<uint8_t> closed =
+      inside_->lock->Close(blocks_++, waiting_);
+  waiting_.clear();
+  const auto size =
+      base::U32ToLittleEndian(static_cast<uint32_t>(closed.size()));
+  batch_.insert(batch_.end(), size.begin(), size.end());
+  batch_.insert(batch_.end(), closed.begin(), closed.end());
+  if (batch_.size() > (256u << 10)) {
+    good_ = file_.WriteAtCurrentPosAndCheck(batch_);
+    batch_.clear();
+  }
 }
 
 void SealFiles(base::span<const uint8_t, 32> key) {

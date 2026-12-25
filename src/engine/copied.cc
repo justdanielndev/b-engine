@@ -42,7 +42,7 @@ const seen = e => {
   known.set(e, ok);
   return ok;
 };
-let all = '', left = 60000;
+let all = '', left = 200000;
 const walk = root => {
   const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
   for (let n = w.currentNode; n && left > 0; n = w.nextNode()) {
@@ -58,7 +58,6 @@ const walk = root => {
   }
 };
 walk(document.body);
-if (left <= 0) return '';
 all = tidy(all);
 return lines.filter(s => !all.includes(tidy(s))).join('\n').slice(0, 2000);
 }))js";
@@ -84,15 +83,15 @@ void LookAtCopy(const content::ClipboardEndpoint& source,
                 const content::ClipboardPasteData& data) {
   content::RenderFrameHost* frame = source.render_frame_host();
   content::WebContents* contents = source.web_contents();
-  if (!frame || !contents || data.text.empty() ||
-      data.text.size() > kLongest || !Tab::IdOf(contents) ||
+  if (!frame || !contents || data.text.empty() || !Tab::IdOf(contents) ||
       !frame->IsRenderFrameLive() ||
       !frame->GetLastCommittedOrigin().GetURL().SchemeIsHTTPOrHTTPS()) {
     return;
   }
   frame->ExecuteJavaScriptInIsolatedWorld(
       base::StrCat({base::UTF8ToUTF16(std::string_view(kUnseen)), u"(",
-                    base::UTF8ToUTF16(base::GetQuotedJSONString(data.text)),
+                    base::UTF8ToUTF16(base::GetQuotedJSONString(
+                        std::u16string_view(data.text).substr(0, kLongest))),
                     u")"}),
       base::BindOnce(&Told, contents->GetWeakPtr(),
                      frame->GetLastCommittedOrigin().Serialize(),

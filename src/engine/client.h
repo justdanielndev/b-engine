@@ -38,7 +38,7 @@ class Client : public AddonClient,
   ~Client() override;
 
   void Start();
-  void Sweep();
+  void Sweep(std::string_view kept);
   void Stop();
   content::BrowserContext* profile(bool secret);
   void EndPrivate();

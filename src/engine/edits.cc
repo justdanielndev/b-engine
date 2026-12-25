@@ -83,18 +83,22 @@ bool IsIn(const Hosts& all, const GURL& url) {
 
 bool ReadHosts(EngineText sites, Hosts& to) {
   Hosts next;
+  bool whole = true;
   for (std::string_view one :
        base::SplitStringPiece(View(sites), " \n", base::TRIM_WHITESPACE,
                               base::SPLIT_WANT_NONEMPTY)) {
     const GURL url("https://" + std::string(one) + "/");
-    if ((one != "*" && (!url.is_valid() || url.GetHost() != one)) ||
-        next.size() >= kMostSites) {
-      return false;
+    if ((one == "*" || (url.is_valid() && url.GetHost() == one)) &&
+        next.size() < kMostSites) {
+      next.emplace(one);
+    } else {
+      whole = false;
     }
-    next.emplace(one);
   }
-  to = std::move(next);
-  return true;
+  if (whole || !next.empty()) {
+    to = std::move(next);
+  }
+  return whole;
 }
 
 bool& Used() {
@@ -151,7 +155,8 @@ void Dress(content::NavigationHandle* handle) {
   if ((free || EverLettered()) && frame->IsRenderFrameLive()) {
     mojo::AssociatedRemote<mojom::Edits> edits;
     frame->GetRemoteAssociatedInterfaces()->GetInterface(&edits);
-    edits->Allow(free, IsIn(Lettered(), handle->GetURL()));
+    edits->Allow(free, IsIn(Lettered(), handle->GetURL()),
+                 handle->GetURL().SchemeIsHTTPOrHTTPS());
   }
   if (!Used() ||
       handle->GetWebContents()->GetBrowserContext()->IsOffTheRecord()) {

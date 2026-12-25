@@ -502,10 +502,12 @@ class Edits : public content::RenderFrameObserver,
     }
   }
 
-  void Allow(bool free, bool fonts) override {
+  void Allow(bool free, bool fonts, bool site) override {
     next_free_ = free;
 #if BUILDFLAG(IS_MAC)
-    blink::ShowOwnFonts(fonts);
+    if (site) {
+      blink::ShowOwnFonts(fonts);
+    }
 #endif
   }
 

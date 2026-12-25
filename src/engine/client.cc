@@ -11,6 +11,7 @@
 #include "base/no_destructor.h"
 #include "base/rand_util.h"
 #include "base/run_loop.h"
+#include "base/strings/string_split.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
@@ -36,6 +37,7 @@
 #include "content/public/browser/site_instance.h"
 #include "content/public/browser/service_worker_version_base_info.h"
 #include "content/public/browser/dom_storage_context.h"
+#include "content/public/browser/session_storage_namespace_handle.h"
 #include "content/public/browser/download_manager.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/storage_partition_config.h"
@@ -111,13 +113,12 @@
 namespace engine {
 namespace {
 
-constexpr base::TimeDelta kSweep = base::Minutes(3);
-
 base::FilePath Web() {
   return Folder().Append("Web");
 }
 
 constexpr base::TimeDelta kEnding = base::Seconds(1);
+constexpr size_t kLongestMemory = 64;
 
 Client* g_client = nullptr;
 
@@ -339,19 +340,35 @@ void Client::Start() {
   Addons::SetUp();
   SetUpOwn();
   SetUpMedia();
-  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
-      FROM_HERE, base::BindOnce(&Client::Sweep, base::Unretained(this)),
-      kSweep);
 }
 
-void Client::Sweep() {
-  if (normal_) {
-    normal_->ForEachLoadedStoragePartition(
-        [](content::StoragePartition* partition) {
-          partition->GetDOMStorageContext()
-              ->StartScavengingUnusedSessionStorage();
-        });
+void Client::Sweep(std::string_view kept) {
+  if (!normal_) {
+    return;
   }
+  auto held = std::make_unique<
+      std::vector<scoped_refptr<content::SessionStorageNamespaceHandle>>>();
+  const std::vector<std::string> names =
+      base::SplitString(kept, " \n", base::TRIM_WHITESPACE,
+                        base::SPLIT_WANT_NONEMPTY);
+  normal_->ForEachLoadedStoragePartition(
+      [&](content::StoragePartition* partition) {
+        content::DOMStorageContext* storage =
+            partition->GetDOMStorageContext();
+        for (const std::string& name : names) {
+          if (name.size() <= kLongestMemory &&
+              std::ranges::all_of(name, [](char c) {
+                return base::IsAsciiAlphaNumeric(c) || c == '_' || c == '-';
+              })) {
+            held->push_back(storage->RecreateSessionStorage(name));
+            held->back()->SetShouldPersist(true);
+          }
+        }
+        storage->StartScavengingUnusedSessionStorage();
+      });
+  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE, base::DoNothingWithBoundArgs(std::move(held)),
+      base::Minutes(1));
 }
 
 void Client::EndPrivate() {
@@ -1143,6 +1160,11 @@ void EngineQuit() {
 void EngineSet(EngineSetting setting, bool on) {
   CHECK_CURRENTLY_ON(content::BrowserThread::UI);
   engine::Client::Get()->Set(setting, on);
+}
+
+void EngineSweep(EngineText kept) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  engine::Client::Get()->Sweep(engine::View(kept));
 }
 
 void EngineAllowCookies(EngineText site, bool allow) {
