@@ -91,6 +91,32 @@ ExtensionsBrowserClient::CreateUpdateClientConfigurator(
         ('''  virtual scoped_refptr<update_client::Configurator>
   CreateUpdateClientConfigurator(content::BrowserContext* context);
 ''',''),
+        ('  virtual ScriptExecutor* GetScriptExecutorForTab(\n',
+         '  virtual content::WebContents* ForAddon(content::WebContents* contents,\n'
+         '                                         const std::string& id) {\n'
+         '    return contents;\n'
+         '  }\n'
+         '  virtual ScriptExecutor* GetScriptExecutorForTab(\n'),
+    ],
+    'extensions/common/permissions/permissions_data.h': [
+        ('  virtual ~PermissionsData();\n',
+         '  virtual ~PermissionsData();\n\n'
+         '  const ExtensionId& extension_id() const { return extension_id_; }\n'),
+    ],
+    'extensions/browser/scripting_utils.cc': [
+        ('  ScriptExecutor* script_executor =\n'
+         '      browser_client->GetScriptExecutorForTab(*web_contents);\n',
+         '  web_contents =\n'
+         '      browser_client->ForAddon(web_contents, permissions.extension_id());\n'
+         '  ScriptExecutor* script_executor =\n'
+         '      web_contents ? browser_client->GetScriptExecutorForTab(*web_contents)\n'
+         '                   : nullptr;\n'),
+    ],
+    'extensions/browser/api/messaging/message_service.cc': [
+        ('  if (!receiver_contents || receiver_contents->GetController().NeedsReload()) {\n',
+         '  receiver_contents = ExtensionsBrowserClient::Get()->ForAddon(\n'
+         '      receiver_contents, extension_id);\n'
+         '  if (!receiver_contents || receiver_contents->GetController().NeedsReload()) {\n'),
     ],
     'extensions/browser/network_permissions_updater.cc': [
         ('''  SetCorsOriginAccessListForExtensionHelper(

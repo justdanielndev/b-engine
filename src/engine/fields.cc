@@ -15,6 +15,7 @@
 #include "content/public/browser/web_contents.h"
 #include "engine/addons.h"
 #include "engine/host.h"
+#include "engine/pane.h"
 #include "engine/tab.h"
 #include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/rect.h"
@@ -70,6 +71,7 @@ class Offers final : public content::DocumentService<mojom::Fields> {
   }
 
   void Woke() override {
+    StartPane(render_frame_host().GetOutermostMainFrame());
     for (content::RenderFrameHost* above =
              render_frame_host().GetParentOrOuterDocument();
          above; above = above->GetParentOrOuterDocument()) {

@@ -17,3 +17,18 @@ interface Edits {
   Wear(string style, bool now);
   At(gfx.mojom.PointF point) => (string found);
 };
+
+interface Sheet {
+  Drawn(string sheet);
+  Sent(string what);
+  Filled(string what);
+  Painted(array<gfx.mojom.Rect> boxes);
+};
+
+interface Copies {
+  Watch(pending_associated_remote<Sheet> teller, bool save);
+  Begin(pending_associated_remote<Sheet> teller, string sheet);
+  Show(string sheet);
+  Echo(string what);
+  Fill(int32 field, string value);
+};

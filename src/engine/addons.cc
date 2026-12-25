@@ -58,6 +58,7 @@
 #include "engine/engine.h"
 #include "engine/fence.h"
 #include "engine/host.h"
+#include "engine/pane.h"
 #include "engine/tab.h"
 #include "extensions/browser/api/cookies/cookies_api_delegate.h"
 #include "extensions/browser/api/declarative_net_request/web_contents_helper.h"
@@ -367,7 +368,19 @@ class Shown : public content::WebContentsObserver,
         handle->GetRenderFrameHost()
             ->GetRemoteAssociatedInterfaces()
             ->GetInterface(&cover);
-        cover->Wait({Waiting().begin(), Waiting().end()});
+        const bool pane = IsPane(web_contents());
+        std::vector<std::string> waiting;
+        std::vector<std::string> out;
+        for (const scoped_refptr<const Extension>& addon :
+             ExtensionRegistry::Get(web_contents()->GetBrowserContext())
+                 ->enabled_extensions()) {
+          if (IsPaned(addon->id()) != pane) {
+            out.push_back(addon->id());
+          } else if (!pane && Waiting().contains(addon->id())) {
+            waiting.push_back(addon->id());
+          }
+        }
+        cover->Wait(waiting, out);
         base::flat_map<std::string, std::string> bounds;
         for (const std::string& one : Bounded()) {
           bounds.emplace(one, BoundsOf(one));
@@ -398,7 +411,8 @@ class Shown : public content::WebContentsObserver,
     if (auto* local =
             Watch::FromWebContents(web_contents())->GetLocalFrame(frame)) {
       local->SetTabId(
-          sessions::SessionTabHelper::IdForTab(web_contents()).id());
+          sessions::SessionTabHelper::IdForTab(BehindPane(web_contents()))
+              .id());
     }
   }
 
@@ -427,6 +441,7 @@ class Messages : public extensions::MessagingDelegate {
 
   std::optional<base::DictValue> MaybeGetTabInfo(
       content::WebContents* contents) override {
+    contents = BehindPane(contents);
     if (!contents || !Shown::FromWebContents(contents)) {
       return std::nullopt;
     }
@@ -1040,6 +1055,11 @@ class Broker : public extensions::ExtensionsBrowserClient {
   void GetTabAndWindowIdForWebContents(content::WebContents* contents,
                                        int* tab,
                                        int* window) override {
+    contents = BehindPane(contents);
+    if (!contents) {
+      *tab = *window = -1;
+      return;
+    }
     *tab = sessions::SessionTabHelper::IdForTab(contents).id();
     *window =
         sessions::SessionTabHelper::IdForWindowContainingTab(contents).id();
@@ -1058,6 +1078,10 @@ class Broker : public extensions::ExtensionsBrowserClient {
       content::WebContents& contents) override {
     Shown* shown = Shown::FromWebContents(&contents);
     return shown && !shown->covered() ? shown->scripts() : nullptr;
+  }
+  content::WebContents* ForAddon(content::WebContents* contents,
+                                 const std::string& id) override {
+    return engine::ForAddon(contents, id);
   }
   extensions::KioskDelegate* GetKioskDelegate() override { return &alone_; }
   std::unique_ptr<extensions::ExtensionInstallPromptClient>
@@ -1216,6 +1240,10 @@ void Addons::Attach(content::WebContents* contents) {
     return;
   }
   extensions::SetViewType(contents, extensions::mojom::ViewType::kTabContents);
+  if (IsPane(contents)) {
+    Shown::CreateForWebContents(contents);
+    return;
+  }
   sessions::SessionTabHelper::CreateForWebContents(
       contents,
       base::BindRepeating(
@@ -1325,6 +1353,9 @@ bool Addons::Needs(const std::string& id, std::string_view words) {
       {"everything", "fields", "media", "save", "selection", "styles", "text",
        "typing"});
   bool all = false;
+  bool fields = false;
+  bool save = false;
+  bool text = false;
   size_t count = 0;
   for (std::string_view one :
        base::SplitStringPiece(words, " ", base::TRIM_WHITESPACE,
@@ -1333,12 +1364,16 @@ bool Addons::Needs(const std::string& id, std::string_view words) {
       return false;
     }
     all |= one == "everything";
+    fields |= one == "fields";
+    save |= one == "save";
+    text |= one == "text";
     ++count;
   }
   if (id.empty()) {
     return false;
   }
   Waited() = true;
+  SetPaned(id, fields && !text && !all, save);
   if (all || !count) {
     Bounded().erase(id);
   } else {
