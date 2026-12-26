@@ -84,6 +84,8 @@ class Tab : public content::WebContentsDelegate,
   bool Hidden() const;
   void Guard(const GURL& url);
   void Changed(uint32_t changes);
+  void Unsaved(base::OnceCallback<void(bool)> done);
+  void Thaw();
   bool locked() const { return locked_; }
 
  private:
@@ -225,6 +227,10 @@ class Tab : public content::WebContentsDelegate,
   bool fullscreen_ = false;
   bool leaving_ = false;
   bool left_ = false;
+  bool frozen_ = false;
+  bool leave_next_ = false;
+  std::vector<base::OnceCallback<void(bool)>> unsaved_;
+  base::TimeTicks unsaved_at_;
   bool locked_ = false;
   bool reopens_ = false;
   int64_t dropped_ = 0;

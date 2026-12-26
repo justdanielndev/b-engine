@@ -142,6 +142,8 @@ source_set("library") {
     "client.h",
     "copied.cc",
     "copied.h",
+    "held.cc",
+    "held.h",
     "copies.cc",
     "copies.h",
     "away.cc",

@@ -62,6 +62,7 @@
 #include "engine/fields.h"
 #include "engine/fonts.h"
 #include "engine/floating.h"
+#include "engine/held.h"
 #include "engine/host.h"
 #include "engine/keys.h"
 #include "engine/listen.h"
@@ -936,6 +937,10 @@ void Client::AppendExtraCommandLineSwitches(base::CommandLine* line,
 
 void Client::RenderProcessWillLaunch(content::RenderProcessHost* process) {
   SaveEnergyIn(process);
+}
+
+content::FeatureObserverClient* Client::GetFeatureObserverClient() {
+  return Holders();
 }
 
 bool Client::ShouldSandboxNetworkService() {

@@ -69,6 +69,7 @@
 #include "engine/addons.h"
 #include "engine/client.h"
 #include "engine/edits.h"
+#include "engine/held.h"
 #include "engine/host.h"
 #include "engine/keys.h"
 #include "engine/mate.h"
@@ -132,6 +133,7 @@ constexpr size_t kMostPlaces = 512;
 constexpr size_t kMostPages = 50;
 constexpr size_t kLongestMemory = 64;
 constexpr int32_t kTimes = 3;
+constexpr base::TimeDelta kPatience = base::Milliseconds(450);
 constexpr base::TimeDelta kLongestShot = base::Milliseconds(60);
 constexpr base::TimeDelta kFreshShot = base::Milliseconds(500);
 constexpr base::TimeDelta kLongestKept = base::Seconds(2);
@@ -321,6 +323,13 @@ uint32_t CanOf(const content::ContextMenuParams& params) {
   set(params.media_flags, Data::kMediaControls, EngineShowsControls);
   set(params.media_flags, Data::kMediaPictureInPicture, EngineFloats);
   return can;
+}
+
+void Told(std::vector<base::OnceCallback<void(bool)>> all, bool yes) {
+  for (base::OnceCallback<void(bool)>& one : all) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(std::move(one), yes));
+  }
 }
 
 std::vector<uint8_t> Encoded(const SkBitmap& bitmap) {
@@ -595,6 +604,7 @@ Tab::Tab(EngineTab id, std::unique_ptr<content::WebContents> contents)
 }
 
 Tab::~Tab() {
+  Told(std::exchange(unsaved_, {}), true);
   Observe(nullptr);
   contents_->SetDelegate(nullptr);
 }
@@ -611,6 +621,7 @@ bool Tab::Load(std::string_view address) {
   }
   content::NavigationController::LoadURLParams params(url);
   params.transition_type = ui::PAGE_TRANSITION_TYPED;
+  Thaw();
   contents_->GetController().LoadURLWithParams(params);
   return true;
 }
@@ -629,6 +640,10 @@ content::PreloadingEligibility Tab::IsPrerender2Supported(
 
 void Tab::Do(EngineAction action) {
   content::NavigationController& history = contents_->GetController();
+  if (action == EngineBack || action == EngineForward ||
+      action == EngineReload) {
+    Thaw();
+  }
   switch (action) {
     case EngineBack:
       if (history.CanGoBack()) {
@@ -659,6 +674,7 @@ void Tab::Do(EngineAction action) {
       contents_->Stop();
       return;
     case EngineShow:
+      frozen_ = false;
       contents_->WasShown();
       if (contents_->WasDiscarded()) {
         history.SetNeedsReload();
@@ -669,13 +685,14 @@ void Tab::Do(EngineAction action) {
       contents_->WasHidden();
       return;
     case EngineFreeze:
-      if (!Busy()) {
+      if (!Busy() && unsaved_.empty() && !Holds(contents_.get())) {
+        frozen_ = true;
         contents_->SetPageFrozen(true);
       }
       return;
     case EngineUnload:
       if (!Busy() && !contents_->WasDiscarded()) {
-        contents_->SetPageFrozen(false);
+        Thaw();
         contents_->Discard(base::BindOnce(
             &EndProcess,
             contents_->GetPrimaryMainFrame()->GetProcess()->GetID()));
@@ -708,6 +725,10 @@ void Tab::Do(EngineAction action) {
       contents_->SelectAll();
       return;
     case EngineLeave:
+      if (!unsaved_.empty()) {
+        leave_next_ = true;
+        return;
+      }
       if (contents_->NeedToFireBeforeUnloadOrUnloadEvents()) {
         contents_->DispatchBeforeUnload(false);
       } else {
@@ -770,6 +791,8 @@ uint32_t Tab::State() {
   set(contents_->WasDiscarded() || history.NeedsReload(), EngineIsUnloaded);
   set(stuck_, EngineIsStuck);
   set(contents_->IsBeingCaptured(), EngineIsShared);
+  set(frozen_, EngineIsFrozen);
+  set(contents_->NeedToFireBeforeUnload(), EngineGuards);
   set(contents_->HasPictureInPictureVideo(), EngineIsFloating);
   set(Mate::Of(contents_.get()), EngineIsJoined);
   set(reopens_, EngineCanReopen);
@@ -1570,7 +1593,38 @@ void Tab::LoadingStateChanged(content::WebContents* source, bool show) {
 void Tab::BeforeUnloadFired(content::WebContents* source,
                             bool proceed,
                             bool* proceed_to_fire_unload) {
-  *proceed_to_fire_unload = proceed;
+  *proceed_to_fire_unload = proceed && unsaved_.empty();
+  if (unsaved_.empty()) {
+    return;
+  }
+  Told(std::exchange(unsaved_, {}),
+       !proceed || base::TimeTicks::Now() - unsaved_at_ > kPatience);
+  if (std::exchange(leave_next_, false)) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&EngineDo, id_, EngineLeave));
+  }
+}
+
+void Tab::Unsaved(base::OnceCallback<void(bool)> done) {
+  if (unsaved_.empty() &&
+      (leaving_ || contents_->IsCrashed() || contents_->WasDiscarded() ||
+       !contents_->NeedToFireBeforeUnload())) {
+    std::move(done).Run(false);
+    return;
+  }
+  unsaved_.push_back(std::move(done));
+  if (unsaved_.size() > 1) {
+    return;
+  }
+  Thaw();
+  unsaved_at_ = base::TimeTicks::Now();
+  contents_->DispatchBeforeUnload(true);
+}
+
+void Tab::Thaw() {
+  if (std::exchange(frozen_, false)) {
+    contents_->SetPageFrozen(false);
+  }
 }
 
 void Tab::CloseContents(content::WebContents* source) {
@@ -2055,6 +2109,20 @@ void EngineReplace(EngineTab tab, EngineText word) {
     found->web_contents()->ReplaceMisspelling(
         base::UTF8ToUTF16(engine::View(word)));
   }
+}
+
+void EngineUnsaved(EngineTab tab, void* context, EngineTextDone done) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  engine::Tab* found = engine::Tab::Find(tab);
+  if (!found) {
+    done(context, {});
+    return;
+  }
+  found->Unsaved(base::BindOnce(
+      [](void* context, EngineTextDone done, bool yes) {
+        done(context, engine::Text(yes ? "yes" : "no"));
+      },
+      base::Unretained(context), base::Unretained(done)));
 }
 
 void EngineLinkTo(EngineTab tab, void* context, EngineTextDone done) {

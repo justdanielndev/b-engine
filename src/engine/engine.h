@@ -75,6 +75,8 @@ typedef enum : uint32_t {
   EngineIsAddon = 1 << 19,
   EngineLacksKeys = 1 << 20,
   EngineIsKept = 1 << 21,
+  EngineIsFrozen = 1 << 22,
+  EngineGuards = 1 << 23,
 } EngineState;
 
 typedef enum : uint32_t {
@@ -506,6 +508,9 @@ ENGINE_EXPORT void EngineSnap(EngineTab tab,
 ENGINE_EXPORT void EngineAbout(EngineTab tab,
                                void* _Nullable context,
                                EngineTextDone _Nonnull done);
+ENGINE_EXPORT void EngineUnsaved(EngineTab tab,
+                                 void* _Nullable context,
+                                 EngineTextDone _Nonnull done);
 ENGINE_EXPORT void EngineImage(EngineTab tab,
                                EngineText address,
                                int32_t size,

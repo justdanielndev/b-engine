@@ -37,6 +37,7 @@ class Client : public AddonClient,
   Client();
   ~Client() override;
 
+  content::FeatureObserverClient* GetFeatureObserverClient() override;
   void Start();
   void Sweep(std::string_view kept);
   void Stop();
