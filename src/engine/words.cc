@@ -4,7 +4,10 @@
 #include <utility>
 
 #include "base/compiler_specific.h"
+#include "base/containers/to_vector.h"
 #include "base/no_destructor.h"
+#include "base/numerics/byte_conversions.h"
+#include "base/strings/string_view_util.h"
 #include "engine/host.h"
 
 namespace engine {
@@ -15,11 +18,11 @@ Words& Words::operator=(Words&&) = default;
 Words::~Words() = default;
 
 void Words::Int(int64_t value) {
-  pickle_.WriteInt64(value);
+  bytes_.append_range(base::I64ToLittleEndian(value));
 }
 
 void Words::Real(double value) {
-  pickle_.WriteDouble(value);
+  bytes_.append_range(base::DoubleToLittleEndian(value));
 }
 
 void Words::Text(EngineText text) {
@@ -28,7 +31,8 @@ void Words::Text(EngineText text) {
 }
 
 void Words::Text(std::string_view text) {
-  pickle_.WriteString(text);
+  Int(static_cast<int64_t>(text.size()));
+  bytes_.append_range(base::as_byte_span(text));
 }
 
 void Words::Image(void* image) {
@@ -43,35 +47,45 @@ void Words::Tabs(const EngineTab* tabs, size_t count) {
 }
 
 mojo_base::BigBuffer Words::Take() const {
-  return mojo_base::BigBuffer(base::span<const uint8_t>(pickle_));
+  return mojo_base::BigBuffer(base::span<const uint8_t>(bytes_));
 }
 
-Reader::Reader() : at_(pickle_), good_(false) {}
+Reader::Reader() : good_(false) {}
 
 Reader::Reader(base::span<const uint8_t> bytes)
-    : pickle_(base::Pickle::WithData(bytes)), at_(pickle_) {}
+    : bytes_(base::ToVector(bytes)) {}
 
-Reader::Reader(Reader&& other)
-    : pickle_(std::move(other.pickle_)), at_(pickle_), good_(other.good_) {}
-
+Reader::Reader(Reader&&) = default;
+Reader& Reader::operator=(Reader&&) = default;
 Reader::~Reader() = default;
 
+base::span<const uint8_t> Reader::Next(size_t size) {
+  if (!good_ || size > bytes_.size() - at_) {
+    good_ = false;
+    return {};
+  }
+  const base::span<const uint8_t> part = base::span(bytes_).subspan(at_, size);
+  at_ += size;
+  return part;
+}
+
 int64_t Reader::Int() {
-  int64_t value = 0;
-  good_ = good_ && at_.ReadInt64(&value);
-  return good_ ? value : 0;
+  const base::span<const uint8_t> part = Next(8);
+  return part.size() == 8 ? base::I64FromLittleEndian(part.first<8>()) : 0;
 }
 
 double Reader::Real() {
-  double value = 0;
-  good_ = good_ && at_.ReadDouble(&value);
-  return good_ ? value : 0;
+  const base::span<const uint8_t> part = Next(8);
+  return part.size() == 8 ? base::DoubleFromLittleEndian(part.first<8>()) : 0;
 }
 
 std::string Reader::Text() {
-  std::string value;
-  good_ = good_ && at_.ReadString(&value);
-  return good_ ? value : std::string();
+  const int64_t size = Int();
+  if (size < 0) {
+    good_ = false;
+    return std::string();
+  }
+  return std::string(base::as_string_view(Next(static_cast<size_t>(size))));
 }
 
 std::vector<EngineTab> Reader::Tabs() {

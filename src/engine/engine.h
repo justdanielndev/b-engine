@@ -401,6 +401,7 @@ typedef struct {
   bool (*_Nonnull want)(const EngineWant* _Nonnull want);
   void (*_Nonnull addon)(EngineText id, EngineTab tab);
   bool apart;
+  void (*_Nullable lost)(void);
 } EngineHost;
 
 typedef void (*EngineImageDone)(void* _Nullable context, EngineText png);

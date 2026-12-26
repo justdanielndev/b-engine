@@ -21,12 +21,7 @@ class Sent {
   void Clear();
 
  private:
-  struct One {
-    uint64_t number;
-    uint32_t what;
-    std::vector<uint8_t> words;
-  };
-  std::deque<One> all_;
+  std::deque<mojom::CallPtr> all_;
   uint64_t last_ = 0;
 };
 

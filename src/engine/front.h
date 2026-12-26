@@ -48,6 +48,7 @@ void DeliverRaw(const std::string& text);
 void* Floating(EngineTab tab);
 void* FrontView(EngineTab tab);
 void DropPlace(EngineTab tab);
+void DropPlaces();
 #if BUILDFLAG(IS_MAC)
 bool MakeFrontApplication();
 bool FindBundles(int up);

@@ -43,10 +43,10 @@
 
 @end
 
-@interface EnginePlace : NSView
+@interface EngineStage : NSView
 @end
 
-@implementation EnginePlace
+@implementation EngineStage
 
 - (void)resizeSubviewsWithOldSize:(NSSize)size {
   for (NSView* view in self.subviews) {
@@ -66,7 +66,7 @@ namespace {
 constexpr uint64_t kPlaces = uint64_t{1} << 62;
 
 struct Place {
-  EnginePlace* __strong view;
+  EngineStage* __strong view;
   std::unique_ptr<remote_cocoa::ScopedNSViewIdMapping> id;
 };
 
@@ -189,7 +189,7 @@ void* FrontView(EngineTab tab) {
   Place& place = Places()[tab];
   if (!place.view) {
     const uint64_t id = kPlaces + tab;
-    place.view = [[EnginePlace alloc] initWithFrame:NSMakeRect(0, 0, 800, 600)];
+    place.view = [[EngineStage alloc] initWithFrame:NSMakeRect(0, 0, 800, 600)];
     place.view.autoresizesSubviews = YES;
     place.id = std::make_unique<remote_cocoa::ScopedNSViewIdMapping>(
         id, place.view);
@@ -209,6 +209,13 @@ void DropPlace(EngineTab tab) {
     [it->second.view removeFromSuperview];
     Places().erase(it);
   }
+}
+
+void DropPlaces() {
+  for (auto& [tab, place] : Places()) {
+    [place.view removeFromSuperview];
+  }
+  Places().clear();
 }
 
 void* Floating(EngineTab tab) {

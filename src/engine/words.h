@@ -8,7 +8,6 @@
 
 #include "base/containers/span.h"
 #include "base/functional/callback.h"
-#include "base/pickle.h"
 #include "engine/engine.h"
 #include "mojo/public/cpp/base/big_buffer.h"
 
@@ -30,7 +29,7 @@ class Words {
   mojo_base::BigBuffer Take() const;
 
  private:
-  base::Pickle pickle_;
+  std::vector<uint8_t> bytes_;
 };
 
 class Reader {
@@ -38,6 +37,7 @@ class Reader {
   Reader();
   explicit Reader(base::span<const uint8_t> bytes);
   Reader(Reader&&);
+  Reader& operator=(Reader&&);
   ~Reader();
 
   int64_t Int();
@@ -47,8 +47,10 @@ class Reader {
   bool good() const { return good_; }
 
  private:
-  base::Pickle pickle_;
-  base::PickleIterator at_;
+  base::span<const uint8_t> Next(size_t size);
+
+  std::vector<uint8_t> bytes_;
+  size_t at_ = 0;
   bool good_ = true;
 };
 

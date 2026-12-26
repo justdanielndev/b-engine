@@ -240,6 +240,10 @@ ExtensionsBrowserClient::CreateUpdateClientConfigurator(
          '    in += todo;\n'
          '    in_len -= todo;\n'),
     ],
+    'components/remote_cocoa/app_shim/application_bridge.mm': [
+        ('  receiver_.Bind(std::move(receiver),\n',
+         '  receiver_.reset();\n  receiver_.Bind(std::move(receiver),\n'),
+    ],
     'third_party/leveldatabase/env_chromium.h': [
         ('class LEVELDB_EXPORT ChromiumEnv : public leveldb::Env {\n',
          'struct Sealed {\n'

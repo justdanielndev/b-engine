@@ -28,6 +28,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool/thread_pool_instance.h"
 #include "base/threading/thread.h"
+#include "base/time/time.h"
 #include "build/build_config.h"
 #include "content/public/app/content_main.h"
 #include "content/public/app/content_main_delegate.h"
@@ -53,6 +54,8 @@ namespace {
 constexpr char kFront[] = "front";
 constexpr base::TimeDelta kAgain = base::Milliseconds(20);
 constexpr int kTries = 1000;
+constexpr base::TimeDelta kMinute = base::Minutes(1);
+constexpr size_t kMostLosses = 5;
 
 class Link : public mojom::Front {
  public:
@@ -176,11 +179,15 @@ class Link : public mojom::Front {
 
   void Entered(bool fresh) {
     in_ = true;
+    launched_ = false;
+    tries_ = 0;
 #if BUILDFLAG(IS_MAC)
     back_->Cocoa(GiveCocoa());
 #endif
     if (!std::exchange(told_, true)) {
       Host().ready();
+    } else if (Host().lost) {
+      Host().lost();
     }
   }
 
@@ -194,7 +201,22 @@ class Link : public mojom::Front {
     for (auto& [ticket, done] : waiting) {
       std::move(done).Run(Reader());
     }
-    End();
+    sent_.Clear();
+    seen_ = 0;
+    facts_.clear();
+    DropPlaces();
+    const base::TimeTicks now = base::TimeTicks::Now();
+    std::erase_if(losses_, [&](base::TimeTicks one) {
+      return now - one > kMinute;
+    });
+    losses_.push_back(now);
+    if (leaving_ || !told_ || !Host().lost || losses_.size() > kMostLosses) {
+      End();
+      return;
+    }
+    launched_ = false;
+    tries_ = 0;
+    Try();
   }
 
   void End() {
@@ -297,6 +319,7 @@ class Link : public mojom::Front {
   bool in_ = false;
   bool told_ = false;
   bool leaving_ = false;
+  std::vector<base::TimeTicks> losses_;
   struct Fact {
     uint32_t state = 0;
     std::map<uint32_t, std::string> texts;
