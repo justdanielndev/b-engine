@@ -28,7 +28,11 @@ mojom("mojom") {
 
 action("bridge") {
   script = "bridge.py"
-  sources = [ "engine.h" ]
+  sources = [
+    "engine.h",
+    "link.mojom",
+    "front.h",
+  ]
   outputs = [
     "$target_gen_dir/names.h",
     "$target_gen_dir/opened.h",

@@ -229,7 +229,7 @@ class Link : public mojom::Front {
       return now - one > kMinute;
     });
     losses_.push_back(now);
-    if (leaving_ || !told_ || !Host().lost || losses_.size() > kMostLosses) {
+    if (leaving_ || (told_ && !Host().lost) || losses_.size() > kMostLosses) {
       End();
       return;
     }

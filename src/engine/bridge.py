@@ -2,7 +2,8 @@ import re
 import sys
 import zlib
 
-source, names, opened, front, back, version = sys.argv[1:7]
+source, link, words = sys.argv[1:4]
+names, opened, front, back, version = sys.argv[4:9]
 text = re.sub(r'^#.*$', '', open(source).read(), flags=re.M)
 text = re.sub(r'\b_N(onnull|ullable)\b', '', text)
 text = re.sub(r'\s+', ' ', text)
@@ -222,4 +223,5 @@ with open(front, 'w') as out, open(back, 'w') as far:
     far.write('  return host;\n}\n')
 
 with open(version, 'w') as out:
-    out.write(f'return {zlib.crc32(text.encode())}u;\n')
+    spoken = text + open(link).read() + open(words).read()
+    out.write(f'return {zlib.crc32(spoken.encode())}u;\n')

@@ -127,8 +127,13 @@ class Door : public mojom::Back {
              const std::vector<uint8_t>& proof,
              mojo::PendingAssociatedRemote<mojom::Front> front,
              EnterCallback callback) override {
-    if (version != LinkVersion() || proof != Proof("front", nonce_, theirs_)) {
+    if (proof != Proof("front", nonce_, theirs_)) {
       Left();
+      return;
+    }
+    if (version != LinkVersion()) {
+      refused_ = std::move(callback);
+      EngineQuit();
       return;
     }
     end_.Stop();
@@ -235,6 +240,7 @@ class Door : public mojom::Back {
 
   std::unique_ptr<mojo::IsolatedConnection> connection_;
   mojo::Receiver<mojom::Back> receiver_{this};
+  EnterCallback refused_;
   mojo::AssociatedRemote<mojom::Front> front_;
   std::vector<uint8_t> nonce_ = std::vector<uint8_t>(32);
   std::vector<uint8_t> theirs_;

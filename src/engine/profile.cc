@@ -379,6 +379,9 @@ bool Downloads::DetermineDownloadTarget(
       !net::HttpContentDisposition(item->GetContentDisposition(),
                                    std::string())
            .is_attachment();
+  content::RenderFrameHost* frame =
+      content::DownloadItemUtils::GetRenderFrameHost(item);
+  const bool inside = frame && frame->GetParentOrOuterDocument();
   EngineTab tab =
       Tab::IdOf(content::DownloadItemUtils::GetWebContents(item));
   if (!tab) {
@@ -388,7 +391,8 @@ bool Downloads::DetermineDownloadTarget(
   Ask(tab, EngineAskDownload,
       url::Origin::Create(item->GetURL()).Serialize(),
       name.value() + std::string(1, '\0') + item->GetMimeType() +
-          std::string(1, '\0') + (shown ? "inline" : "attachment"),
+          std::string(1, '\0') + (shown ? "inline" : "attachment") +
+          (inside ? std::string(1, '\0') + "frame" : std::string()),
       std::move(finish));
   return true;
 }
