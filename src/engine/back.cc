@@ -28,6 +28,8 @@
 #include "mojo/public/cpp/bindings/receiver.h"
 #include "mojo/public/cpp/platform/named_platform_channel.h"
 #include "mojo/public/cpp/system/isolated_connection.h"
+#include "third_party/skia/include/core/SkColorSpace.h"
+#include "third_party/skia/include/core/SkImageInfo.h"
 
 namespace engine {
 namespace {
@@ -67,6 +69,21 @@ class Door : public mojom::Back {
       front_->Deliver(number, what, words.Take(),
                       base::BindOnce(&Sent::Seen, base::Unretained(&sent_),
                                      number));
+    }
+  }
+
+  void Shot(EngineTab tab, const SkBitmap& bitmap) {
+    const SkImageInfo info =
+        SkImageInfo::MakeN32Premul(bitmap.dimensions(),
+                                   SkColorSpace::MakeSRGB());
+    const size_t size = info.computeMinByteSize();
+    if (!front_ || bitmap.drawsNothing() ||
+        SkImageInfo::ByteSizeOverflowed(size)) {
+      return;
+    }
+    mojo_base::BigBuffer pixels(size);
+    if (bitmap.readPixels(info, pixels.data(), info.minRowBytes(), 0, 0)) {
+      front_->Shot(tab, info.width(), info.height(), std::move(pixels));
     }
   }
 
@@ -262,6 +279,10 @@ void OpenBack() {
 
 void Tell(uint32_t what, Words words) {
   Entrance().Tell(what, std::move(words));
+}
+
+void TellShot(EngineTab tab, const SkBitmap& bitmap) {
+  Entrance().Shot(tab, bitmap);
 }
 
 bool Hook(uint32_t what, Words words) {

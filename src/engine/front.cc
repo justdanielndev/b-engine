@@ -20,6 +20,7 @@
 #include "base/files/scoped_file.h"
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
+#include "base/numerics/checked_math.h"
 #include "base/process/launch.h"
 #include "base/run_loop.h"
 #include "base/strings/string_number_conversions.h"
@@ -29,6 +30,7 @@
 #include "base/task/thread_pool/thread_pool_instance.h"
 #include "base/threading/thread.h"
 #include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "build/build_config.h"
 #include "content/public/app/content_main.h"
 #include "content/public/app/content_main_delegate.h"
@@ -55,6 +57,7 @@ constexpr char kFront[] = "front";
 constexpr base::TimeDelta kAgain = base::Milliseconds(20);
 constexpr int kTries = 1000;
 constexpr base::TimeDelta kMinute = base::Minutes(1);
+constexpr base::TimeDelta kLongestKept = base::Seconds(2);
 constexpr size_t kMostLosses = 5;
 
 class Link : public mojom::Front {
@@ -153,6 +156,21 @@ class Link : public mojom::Front {
     return true;
   }
 
+  void GiveShot(EngineTab tab, void* context, EngineShotDone done) {
+    void* image = nullptr;
+    if (shot_of_ == tab) {
+      size_t size = 0;
+      if (shot_width_ > 0 && shot_height_ > 0 &&
+          base::CheckMul(shot_width_, shot_height_, 4).AssignIfValid(&size) &&
+          size == shot_.size()) {
+        image = ImageFrom(shot_width_, shot_height_, shot_);
+      }
+      DropShot();
+    }
+    done(context, image);
+    DropImage(image);
+  }
+
   void Quit() {
     leaving_ = true;
     if (!in_) {
@@ -204,6 +222,7 @@ class Link : public mojom::Front {
     sent_.Clear();
     seen_ = 0;
     facts_.clear();
+    DropShot();
     DropPlaces();
     const base::TimeTicks now = base::TimeTicks::Now();
     std::erase_if(losses_, [&](base::TimeTicks one) {
@@ -299,6 +318,24 @@ class Link : public mojom::Front {
     std::move(callback).Run();
   }
 
+  void Shot(uint64_t tab,
+            int32_t width,
+            int32_t height,
+            mojo_base::BigBuffer pixels) override {
+    shot_of_ = tab;
+    shot_width_ = width;
+    shot_height_ = height;
+    shot_ = std::move(pixels);
+    shot_over_.Start(FROM_HERE, kLongestKept,
+                     base::BindOnce(&Link::DropShot, base::Unretained(this)));
+  }
+
+  void DropShot() {
+    shot_of_ = 0;
+    shot_ = mojo_base::BigBuffer();
+    shot_over_.Stop();
+  }
+
   void Done(uint64_t ticket, mojo_base::BigBuffer words) override {
     auto found = waiting_.extract(ticket);
     if (!found.empty()) {
@@ -326,6 +363,11 @@ class Link : public mojom::Front {
   };
   std::map<EngineTab, Fact> facts_;
   int hearing_ = 0;
+  EngineTab shot_of_ = 0;
+  int shot_width_ = 0;
+  int shot_height_ = 0;
+  mojo_base::BigBuffer shot_;
+  base::OneShotTimer shot_over_;
   Sent sent_;
   uint64_t seen_ = 0;
   bool inside_ = false;
@@ -445,6 +487,14 @@ bool KnownText(EngineTab tab, uint32_t what, std::string& text) {
   return g_link && g_link->KnownText(tab, what, text);
 }
 
+void GiveShot(EngineTab tab, void* context, EngineShotDone done) {
+  if (g_link) {
+    g_link->GiveShot(tab, context, done);
+  } else {
+    done(context, nullptr);
+  }
+}
+
 std::string AskText(uint32_t what, Words words, bool keep) {
   return g_link ? g_link->AskText(what, std::move(words), keep)
                 : std::string();
@@ -487,6 +537,16 @@ ENGINE_EXPORT void EngineQuit() {
     engine::QuitFront();
   } else {
     NearEngineQuit();
+  }
+}
+
+ENGINE_EXPORT void EngineShot(EngineTab tab,
+                              void* context,
+                              EngineShotDone done) {
+  if (engine::InFront()) {
+    engine::GiveShot(tab, context, done);
+  } else {
+    NearEngineShot(tab, context, done);
   }
 }
 

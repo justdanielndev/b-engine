@@ -14,7 +14,7 @@ STRUCTS = {name: [f.strip() for f in body.split(';') if f.strip()]
 DONES = dict(re.findall(r'typedef void \(\*(Engine\w+)\)\(([^)]*)\);', text))
 WAITS = {'want'}
 FACTS = {'changed': 'tab, changes', 'opened': 'tab, 0'}
-HAND = {'EngineRun', 'EngineQuit', 'EngineView'}
+HAND = {'EngineRun', 'EngineQuit', 'EngineView', 'EngineShot'}
 WHOLE = {'bool', 'int32_t', 'uint32_t', 'int64_t', 'uint64_t', 'size_t',
          'EngineTab', 'EngineRequest'} | ENUMS
 

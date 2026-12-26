@@ -69,6 +69,7 @@ class Picture {
 
 std::string PackImage(void* image);
 void* UnpackImage(const std::string& packed);
+void* ImageFrom(int width, int height, base::span<const uint8_t> pixels);
 void DropImage(void* image);
 
 using Later = base::OnceCallback<void(Words)>;

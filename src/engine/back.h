@@ -5,6 +5,7 @@
 
 #include "engine/engine.h"
 #include "engine/words.h"
+#include "third_party/skia/include/core/SkBitmap.h"
 
 namespace engine {
 
@@ -14,6 +15,7 @@ void OpenBack();
 void Tell(uint32_t what, Words words);
 bool Hook(uint32_t what, Words words);
 void TellFacts(EngineTab tab, uint32_t changes);
+void TellShot(EngineTab tab, const SkBitmap& bitmap);
 void Dispatch(uint32_t what, Reader& in, Words& out, Later later);
 EngineHost MakeBackHost();
 void RunRaw(const std::string& text);

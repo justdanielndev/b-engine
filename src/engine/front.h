@@ -35,6 +35,7 @@ std::string AskText(uint32_t what, Words words, bool keep);
 bool KnownState(EngineTab tab, uint32_t& state);
 bool KnownText(EngineTab tab, uint32_t what, std::string& text);
 bool Deliver(uint32_t what, Reader& in);
+void GiveShot(EngineTab tab, void* context, EngineShotDone done);
 
 std::string LinkName();
 std::vector<uint8_t> Proof(std::string_view who,

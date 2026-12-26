@@ -324,6 +324,22 @@ void* UnpackImage(const std::string& packed) {
                        false, kCGRenderingIntentDefault);
 }
 
+void* ImageFrom(int width, int height, base::span<const uint8_t> pixels) {
+  base::apple::ScopedCFTypeRef<CFDataRef> data(
+      CFDataCreate(nullptr, pixels.data(),
+                   static_cast<CFIndex>(pixels.size())));
+  base::apple::ScopedCFTypeRef<CGDataProviderRef> provider(
+      CGDataProviderCreateWithCFData(data.get()));
+  base::apple::ScopedCFTypeRef<CGColorSpaceRef> space(
+      CGColorSpaceCreateWithName(kCGColorSpaceSRGB));
+  return CGImageCreate(
+      static_cast<size_t>(width), static_cast<size_t>(height), 8, 32,
+      static_cast<size_t>(width) * 4, space.get(),
+      static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedFirst) |
+          kCGBitmapByteOrder32Little,
+      provider.get(), nullptr, false, kCGRenderingIntentDefault);
+}
+
 void DropImage(void* image) {
   CGImageRelease(static_cast<CGImageRef>(image));
 }

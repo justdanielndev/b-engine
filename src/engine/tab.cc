@@ -66,6 +66,7 @@
 #include "content/public/common/mhtml_generation_params.h"
 #include "content/public/common/result_codes.h"
 #include "content/public/common/stop_find_action.h"
+#include "engine/back.h"
 #include "engine/capture.h"
 #include "engine/addons.h"
 #include "engine/client.h"
@@ -1007,6 +1008,9 @@ bool Tab::TakeShot(base::OnceClosure resume) {
               tab->shot_ = copied->bitmap;
               tab->shot_of_ = of;
               tab->shot_at_ = base::TimeTicks::Now();
+              if (InBack()) {
+                TellShot(IdOf(tab->contents_.get()), tab->shot_);
+              }
               tab->shot_over_.Start(FROM_HERE, kLongestKept,
                                     base::BindOnce(&Tab::DropShot, tab));
             }

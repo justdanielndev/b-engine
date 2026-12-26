@@ -16,6 +16,8 @@ interface Front {
       => (bool yes, array<Call> calls);
   Deliver(uint64 number, uint32 what, mojo_base.mojom.BigBuffer words) => ();
   Done(uint64 ticket, mojo_base.mojom.BigBuffer words);
+  Shot(uint64 tab, int32 width, int32 height,
+       mojo_base.mojom.BigBuffer pixels);
 };
 
 interface Back {
