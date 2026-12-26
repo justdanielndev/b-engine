@@ -2208,6 +2208,18 @@ namespace blink {
          '    gfx::Rect rect2 = [superview flipNSRectToRect:'
          'cocoa_view_.frame];\n'),
     ],
+    'components/embedder_support/user_agent_utils.cc': [
+        ('  brand = version_info::GetProductName();\n',
+         '  brand = "Google Chrome";\n'),
+        ('#if !BUILDFLAG(CHROMIUM_BRANDING)\n', '#if 1\n'),
+    ],
+    'third_party/blink/renderer/modules/plugins/dom_plugin_array.cc': [
+        ('  auto* data = GetPluginData();\n  if (!data)\n    return false;\n'
+         '  for (const Member<MimeClassInfo>& mime_info : data->Mimes()) {\n'
+         '    if (mime_info->Type() == "application/pdf")\n'
+         '      return true;\n  }\n  return false;\n',
+         '  return true;\n'),
+    ],
     'content/browser/storage_partition_impl.cc': [
         ('      remote->SetDataDirectory(sandboxed_data_dir, std::move(directory));\n',
          '      std::vector<uint8_t> key;\n'

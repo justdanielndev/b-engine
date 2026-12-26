@@ -146,6 +146,7 @@ class Known : public content::RenderFrameObserver {
     v8::Isolate* isolate = v8::Isolate::GetCurrent();
     v8::HandleScope handles(isolate);
     v8::Context::Scope scope(context);
+    LoadTimesBindings::Install(context);
     gin::Dictionary installs = gin::Dictionary::CreateEmpty(isolate);
     installs.Set("DISABLED", std::string("disabled"));
     installs.Set("INSTALLED", std::string("installed"));
@@ -186,7 +187,6 @@ class Known : public content::RenderFrameObserver {
           info.GetReturnValue().Set(
               gin::StringToV8(info.GetIsolate(), "cannot_run"));
         });
-    LoadTimesBindings::Install(context);
   }
 
   static void Add(v8::Local<v8::Context> context,
