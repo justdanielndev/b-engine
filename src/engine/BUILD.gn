@@ -213,6 +213,7 @@ source_set("library") {
     "own.h",
     "pane.cc",
     "pane.h",
+    "pane_view.h",
     "pane_view.mm",
     "passkey.cc",
     "passkey.h",

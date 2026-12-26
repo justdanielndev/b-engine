@@ -1,10 +1,12 @@
 #import <Cocoa/Cocoa.h>
 
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <string>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 #include "base/apple/bundle_locations.h"
 #include "base/apple/foundation_util.h"
@@ -28,6 +30,8 @@
 #include "engine/front.h"
 #include "engine/host.h"
 #include "engine/link.mojom.h"
+#include "engine/pane.h"
+#import "engine/pane_view.h"
 #include "engine/tab.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
 #include "ui/accelerated_widget_mac/display_ca_layer_tree.h"
@@ -97,6 +101,15 @@
 
 - (void)didAddSubview:(NSView*)view {
   view.frame = self.bounds;
+  if ([view isKindOfClass:EnginePaneView.class]) {
+    return;
+  }
+  for (NSView* one in [self.subviews copy]) {
+    if ([one isKindOfClass:EnginePaneView.class] &&
+        one != self.subviews.lastObject) {
+      [self addSubview:one positioned:NSWindowAbove relativeTo:nil];
+    }
+  }
 }
 
 @end
@@ -138,6 +151,25 @@ std::map<EngineTab, Float>& Floats() {
 }
 
 constexpr uint64_t kPlaces = uint64_t{1} << 62;
+constexpr uint64_t kPanes = uint64_t{1} << 61;
+
+struct Pane {
+  EnginePaneView* __strong view;
+  std::unique_ptr<remote_cocoa::ScopedNSViewIdMapping> id;
+};
+
+std::map<EngineTab, Pane>& Panes() {
+  static base::NoDestructor<std::map<EngineTab, Pane>> all;
+  return *all;
+}
+
+void DropPaneView(EngineTab tab) {
+  auto it = Panes().find(tab);
+  if (it != Panes().end()) {
+    [it->second.view removeFromSuperview];
+    Panes().erase(it);
+  }
+}
 
 struct Place {
   EngineStage* __strong view;
@@ -158,11 +190,10 @@ mojo::AssociatedRemote<remote_cocoa::mojom::Application>& Cocoa() {
 
 class Hosted : public ui::ViewsHostableView::Host {
  public:
-  Hosted(EngineTab tab,
-         uint64_t place,
+  Hosted(uint64_t place,
          NSView* view,
          ui::ViewsHostableView* page)
-      : tab_(tab), place_(place), view_(view), page_(page) {}
+      : place_(place), view_(view), page_(page) {}
 
   void Fit(int width, int height) {
     view_.frame = NSMakeRect(0, 0, width, height);
@@ -186,20 +217,19 @@ class Hosted : public ui::ViewsHostableView::Host {
   }
 
  private:
-  const EngineTab tab_;
   const uint64_t place_;
   NSView* __weak view_;
   const raw_ptr<ui::ViewsHostableView> page_;
 };
 
-std::map<EngineTab, std::unique_ptr<Hosted>>& HostedPages() {
-  static base::NoDestructor<std::map<EngineTab, std::unique_ptr<Hosted>>> all;
+std::map<uint64_t, std::unique_ptr<Hosted>>& HostedPages() {
+  static base::NoDestructor<std::map<uint64_t, std::unique_ptr<Hosted>>> all;
   return *all;
 }
 
 void Hosted::OnHostableViewDestroying() {
   page_->ViewsHostableDetach();
-  HostedPages().erase(tab_);
+  HostedPages().erase(place_);
 }
 
 void MakeWidget(uint64_t id,
@@ -212,13 +242,16 @@ void MakeWidget(uint64_t id,
 
 }
 
-void AttachView(EngineTab tab, uint64_t place, int width, int height) {
-  if (!Cocoa() || HostedPages().contains(tab)) {
+namespace {
+
+void HostView(content::WebContents* contents,
+              uint64_t place,
+              int width,
+              int height) {
+  if (!Cocoa() || !contents || HostedPages().contains(place)) {
     return;
   }
-  Tab* found = Tab::Find(tab);
-  NSView* view =
-      found ? found->web_contents()->GetNativeView().GetNativeNSView() : nil;
+  NSView* view = contents->GetNativeView().GetNativeNSView();
   if (![view conformsToProtocol:@protocol(ViewsHostable)]) {
     return;
   }
@@ -227,18 +260,37 @@ void AttachView(EngineTab tab, uint64_t place, int width, int height) {
   if (!page) {
     return;
   }
-  auto hosted = std::make_unique<Hosted>(tab, place, view, page);
+  auto hosted = std::make_unique<Hosted>(place, view, page);
   Hosted* host = hosted.get();
-  HostedPages()[tab] = std::move(hosted);
+  HostedPages()[place] = std::move(hosted);
   host->Fit(width, height);
   page->ViewsHostableAttach(host);
   page->ViewsHostableSetVisible(true);
 }
 
+}
+
+void AttachView(EngineTab tab, uint64_t place, int width, int height) {
+  Tab* found = Tab::Find(tab);
+  if (found && place == kPlaces + tab) {
+    HostView(found->web_contents(), place, width, height);
+    ShowPane(tab);
+  }
+}
+
+void DetachPane(EngineTab tab) {
+  auto hosted = HostedPages().extract(kPanes + tab);
+  if (!hosted.empty()) {
+    hosted.mapped()->page()->ViewsHostableDetach();
+  }
+}
+
 void PlaceView(EngineTab tab, int width, int height) {
-  auto it = HostedPages().find(tab);
-  if (it != HostedPages().end()) {
-    it->second->Fit(width, height);
+  for (const uint64_t place : {kPlaces + tab, kPanes + tab}) {
+    auto it = HostedPages().find(place);
+    if (it != HostedPages().end()) {
+      it->second->Fit(width, height);
+    }
   }
 }
 
@@ -288,6 +340,7 @@ void* FrontView(EngineTab tab) {
 }
 
 void DropPlace(EngineTab tab) {
+  DropPaneView(tab);
   auto it = Places().find(tab);
   if (it != Places().end()) {
     [it->second.view removeFromSuperview];
@@ -300,6 +353,10 @@ void DropPlaces() {
     [made.view removeFromSuperview];
   }
   Floats().clear();
+  for (auto& [tab, pane] : Panes()) {
+    [pane.view removeFromSuperview];
+  }
+  Panes().clear();
   for (auto& [tab, place] : Places()) {
     [place.view removeFromSuperview];
   }
@@ -363,6 +420,51 @@ void TakeNative(uint32_t what, Reader& in) {
     }
     Floating(tab);
     Floats()[tab].tree->UpdateCALayerTree(std::move(params));
+    return;
+  }
+  if (what == kPane) {
+    const EngineTab tab = static_cast<EngineTab>(in.Int());
+    const int64_t kind = in.Int();
+    if (!in.good() || kind == 0) {
+      DropPaneView(tab);
+      return;
+    }
+    if (kind == 1) {
+      DropPaneView(tab);
+      NSView* stage = (__bridge NSView*)FrontView(tab);
+      Pane& pane = Panes()[tab];
+      pane.view = [[EnginePaneView alloc] initWithFrame:stage.bounds];
+      pane.id = std::make_unique<remote_cocoa::ScopedNSViewIdMapping>(
+          kPanes + tab, pane.view);
+      [stage addSubview:pane.view positioned:NSWindowAbove relativeTo:nil];
+      Words words;
+      words.Int(static_cast<int64_t>(tab));
+      words.Int(static_cast<int64_t>(NSWidth(stage.bounds)));
+      words.Int(static_cast<int64_t>(NSHeight(stage.bounds)));
+      Send(kPaneHere, std::move(words));
+      return;
+    }
+    std::vector<gfx::Rect> boxes;
+    for (int64_t left = std::min<int64_t>(in.Int(), 64); left > 0; --left) {
+      const int x = static_cast<int>(in.Int());
+      const int y = static_cast<int>(in.Int());
+      const int width = static_cast<int>(in.Int());
+      const int height = static_cast<int>(in.Int());
+      boxes.emplace_back(x, y, width, height);
+    }
+    auto it = Panes().find(tab);
+    if (in.good() && it != Panes().end()) {
+      [it->second.view open:boxes];
+    }
+    return;
+  }
+  if (what == kPaneHere) {
+    const EngineTab tab = static_cast<EngineTab>(in.Int());
+    const int width = static_cast<int>(in.Int());
+    const int height = static_cast<int>(in.Int());
+    if (in.good()) {
+      HostView(PaneOf(tab), kPanes + tab, width, height);
+    }
     return;
   }
   if (what == kFloatSize) {

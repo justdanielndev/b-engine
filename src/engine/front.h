@@ -28,6 +28,8 @@ inline constexpr uint32_t kKey = kRaw + 4;
 inline constexpr uint32_t kFloat = kRaw + 5;
 inline constexpr uint32_t kFloatSize = kRaw + 6;
 inline constexpr uint32_t kVoice = kRaw + 7;
+inline constexpr uint32_t kPane = kRaw + 8;
+inline constexpr uint32_t kPaneHere = kRaw + 9;
 
 bool InFront();
 int RunFront(int argc, const char** argv);
