@@ -2200,6 +2200,13 @@ namespace blink {
     'content/app_shim_remote_cocoa/render_widget_host_ns_view_bridge.mm': [
         ('  CHECK(parent_ns_view);\n',
          '  if (!parent_ns_view) {\n    return;\n  }\n'),
+        ('    gfx::Rect rect2 = [superview flipNSRectToRect:'
+         'cocoa_view_.frame];\n',
+         '    if (!NSIsEmptyRect(superview.bounds)) {\n'
+         '      cocoa_view_.frame = superview.bounds;\n'
+         '      return;\n    }\n'
+         '    gfx::Rect rect2 = [superview flipNSRectToRect:'
+         'cocoa_view_.frame];\n'),
     ],
     'content/browser/storage_partition_impl.cc': [
         ('      remote->SetDataDirectory(sandboxed_data_dir, std::move(directory));\n',
