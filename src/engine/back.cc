@@ -77,8 +77,11 @@ class Door : public mojom::Back {
         SkImageInfo::MakeN32Premul(bitmap.dimensions(),
                                    SkColorSpace::MakeSRGB());
     const size_t size = info.computeMinByteSize();
-    if (!front_ || bitmap.drawsNothing() ||
-        SkImageInfo::ByteSizeOverflowed(size)) {
+    if (!front_) {
+      return;
+    }
+    if (bitmap.drawsNothing() || SkImageInfo::ByteSizeOverflowed(size)) {
+      front_->Shot(tab, 0, 0, mojo_base::BigBuffer());
       return;
     }
     mojo_base::BigBuffer pixels(size);

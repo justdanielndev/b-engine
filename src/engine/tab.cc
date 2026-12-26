@@ -979,6 +979,9 @@ bool Tab::KeepShot(base::OnceClosure resume) {
     return false;
   }
   shot_ = SkBitmap();
+  if (InBack()) {
+    TellShot(id_, shot_);
+  }
   if (!TakeShot(std::move(resume))) {
     return false;
   }

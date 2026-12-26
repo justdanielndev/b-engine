@@ -326,6 +326,12 @@ class Link : public mojom::Front {
             int32_t width,
             int32_t height,
             mojo_base::BigBuffer pixels) override {
+    if (width <= 0 || height <= 0) {
+      if (shot_of_ == tab) {
+        DropShot();
+      }
+      return;
+    }
     shot_of_ = tab;
     shot_width_ = width;
     shot_height_ = height;
