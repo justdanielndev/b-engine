@@ -83,6 +83,7 @@
 #include "engine/serve.h"
 #include "engine/share.h"
 #include "engine/speller.h"
+#include "engine/squeeze.h"
 #include "engine/tab.h"
 #include "engine/tidy.h"
 #include "engine/tools.h"
@@ -207,6 +208,7 @@ class Parts : public content::BrowserMainParts {
   int PostCreateThreads() override {
     MakeRoom();
     SealDisk();
+    SqueezeCode();
     Client::Get()->Start();
     return content::RESULT_CODE_NORMAL_EXIT;
   }
@@ -469,7 +471,7 @@ content::GeneratedCodeCacheSettings Client::GetGeneratedCodeCacheSettings(
     content::BrowserContext* context) {
   const base::FilePath path = context->GetPath();
   return content::GeneratedCodeCacheSettings(
-      !context->IsOffTheRecord(), 0, Seals() ? path.Append("Code") : path);
+      !context->IsOffTheRecord(), RoomForCode(), Seals() ? path.Append("Code") : path);
 }
 
 void Client::ConfigureNetworkContextParams(
@@ -507,6 +509,7 @@ void Client::ConfigureNetworkContextParams(
   const base::FilePath path = Web().Append(relative_partition_path);
   params->file_paths = network::mojom::NetworkContextFilePaths::New();
   params->file_paths->data_directory = path.Append("Network");
+  params->http_cache_max_size = RoomForWeb();
   params->file_paths->http_cache_directory =
       path.Append(Seals() ? "Sealed" : "Cache");
   if (Seals()) {

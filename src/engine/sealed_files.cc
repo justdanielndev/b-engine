@@ -15,10 +15,12 @@
 #include "base/no_destructor.h"
 #include "base/numerics/byte_conversions.h"
 #include "base/strings/string_view_util.h"
-#include "crypto/aead.h"
+#include "base/synchronization/lock.h"
+#include "base/thread_annotations.h"
 #include "crypto/hash.h"
 #include "crypto/kdf.h"
 #include "crypto/random.h"
+#include "third_party/boringssl/src/include/openssl/aead.h"
 #include "third_party/leveldatabase/env_chromium.h"
 #include "third_party/leveldatabase/src/include/leveldb/env.h"
 #include "third_party/leveldatabase/src/include/leveldb/slice.h"
@@ -44,21 +46,34 @@ using Salt = std::array<uint8_t, 32>;
 
 class Lock {
  public:
-  Lock(const std::array<uint8_t, 32>& key, const Salt& salt)
-      : aead_(crypto::Aead::AES_256_GCM_SIV,
-              crypto::kdf::Hkdf<32>(crypto::hash::kSha256,
-                                    key,
-                                    salt,
-                                    base::byte_span_from_cstring("file"))) {}
-
-  std::vector<uint8_t> Close(uint64_t n, base::span<const uint8_t> text) const {
-    return aead_.Seal(text, Nonce(n), {});
+  Lock(const std::array<uint8_t, 32>& key, const Salt& salt) {
+    const std::array<uint8_t, 32> own =
+        crypto::kdf::Hkdf<32>(crypto::hash::kSha256, key, salt,
+                              base::byte_span_from_cstring("file"));
+    CHECK(EVP_AEAD_CTX_init(ctx_.get(), EVP_aead_aes_256_gcm_siv(), own.data(),
+                            own.size(), kTag, nullptr));
   }
 
-  std::optional<std::vector<uint8_t>> Open(
-      uint64_t n,
-      base::span<const uint8_t> closed) const {
-    return aead_.Open(closed, Nonce(n), {});
+  void Close(uint64_t n,
+             base::span<const uint8_t> text,
+             base::span<uint8_t> out) const {
+    size_t size = 0;
+    const std::array<uint8_t, 12> nonce = Nonce(n);
+    CHECK(EVP_AEAD_CTX_seal(ctx_.get(), out.data(), &size, out.size(),
+                            nonce.data(), nonce.size(), text.data(),
+                            text.size(), nullptr, 0));
+    CHECK_EQ(size, text.size() + kTag);
+  }
+
+  bool Open(uint64_t n,
+            base::span<const uint8_t> closed,
+            base::span<uint8_t> out) const {
+    size_t size = 0;
+    const std::array<uint8_t, 12> nonce = Nonce(n);
+    return closed.size() >= kTag && out.size() >= closed.size() - kTag &&
+           EVP_AEAD_CTX_open(ctx_.get(), out.data(), &size, out.size(),
+                             nonce.data(), nonce.size(), closed.data(),
+                             closed.size(), nullptr, 0);
   }
 
  private:
@@ -68,7 +83,7 @@ class Lock {
     return nonce;
   }
 
-  const crypto::Aead aead_;
+  bssl::ScopedEVP_AEAD_CTX ctx_;
 };
 
 bool ReadHead(base::span<const uint8_t> head, Salt& salt) {
@@ -88,6 +103,9 @@ struct Content {
 Content ReadAll(base::File& file, bool keep) {
   Content all;
   std::vector<uint8_t> raw(std::max<int64_t>(file.GetLength(), 0));
+  if (keep) {
+    all.text.reserve(raw.size());
+  }
   const std::optional<size_t> got = file.Read(0, raw);
   if (!got) {
     all.damaged = true;
@@ -110,16 +128,15 @@ Content ReadAll(base::File& file, bool keep) {
     if (size <= kTag || size > rest.size() - 4) {
       break;
     }
-    const std::optional<std::vector<uint8_t>> text =
-        lock.Open(all.past.blocks, rest.subspan(4u, size));
-    if (!text) {
+    const size_t before = keep ? all.text.size() : 0;
+    all.text.resize(before + size - kTag);
+    if (!lock.Open(all.past.blocks, rest.subspan(4u, size),
+                   base::as_writable_byte_span(all.text).subspan(before))) {
+      all.text.resize(before);
       all.damaged = rest.size() > 4 + size;
       break;
     }
-    if (keep) {
-      all.text.append(base::as_string_view(*text));
-    }
-    all.past.size += text->size();
+    all.past.size += size - kTag;
     all.past.blocks++;
     all.past.end += 4 + size;
     rest = rest.subspan(4 + size);
@@ -159,26 +176,49 @@ class Reader : public leveldb::SequentialFile {
   size_t at_ = 0;
 };
 
+struct Last {
+  uint64_t n = 0;
+  size_t size = 0;
+  std::array<uint8_t, kBlock> text;
+};
+
+size_t Take(const Last& last, size_t skip, base::span<uint8_t> out) {
+  if (skip >= last.size) {
+    return 0;
+  }
+  const size_t some = std::min(last.size - skip, out.size());
+  out.first(some).copy_from(base::span(last.text).subspan(skip, some));
+  return some;
+}
+
 std::optional<size_t> ReadBlocks(const Lock& lock,
                                  uint64_t first,
                                  base::span<const uint8_t> raw,
                                  size_t skip,
-                                 base::span<uint8_t> out) {
+                                 base::span<uint8_t> out,
+                                 Last& last) {
   size_t done = 0;
   for (uint64_t i = first; done < out.size() && raw.size() > 4 + kTag; ++i) {
     const base::span<const uint8_t> one =
         raw.first(std::min(raw.size(), kPlace));
     const size_t size = base::U32FromLittleEndian(one.first<4>());
-    const std::optional<std::vector<uint8_t>> text =
-        size == one.size() - 4 ? lock.Open(i, one.subspan(4u)) : std::nullopt;
-    if (!text) {
+    if (size != one.size() - 4) {
       return std::nullopt;
     }
-    if (text->size() > skip) {
-      const base::span<const uint8_t> part = base::span(*text).subspan(skip);
-      const size_t some = std::min(part.size(), out.size() - done);
-      out.subspan(done, some).copy_from(part.first(some));
-      done += some;
+    const size_t length = size - kTag;
+    if (!skip && out.size() - done >= length) {
+      if (!lock.Open(i, one.subspan(4u), out.subspan(done, length))) {
+        return std::nullopt;
+      }
+      done += length;
+    } else {
+      last.size = 0;
+      if (!lock.Open(i, one.subspan(4u), last.text)) {
+        return std::nullopt;
+      }
+      last.n = i;
+      last.size = length;
+      done += Take(last, skip, out.subspan(done));
     }
     skip = 0;
     raw = raw.subspan(one.size());
@@ -214,27 +254,52 @@ class Table : public leveldb::RandomAccessFile {
     if (!n) {
       return Status::OK();
     }
+    base::span<uint8_t> out =
+        base::as_writable_bytes(UNSAFE_BUFFERS(base::span(scratch, n)));
+    size_t had = 0;
+    Last last;
+    {
+      base::AutoLock hold(guard_);
+      if (last_ && last_->size && last_->n == offset / kBlock) {
+        had = Take(*last_, offset % kBlock, out);
+        if (had == n || last_->size < kBlock) {
+          *result = Slice(scratch, had);
+          return Status::OK();
+        }
+      }
+    }
+    offset += had;
+    out = out.subspan(had);
     const uint64_t first = offset / kBlock;
-    std::vector<char> room(RoomFor(offset, n));
+    std::vector<char> room(RoomFor(offset, out.size()));
     Slice raw;
     if (Status status = file_->Read(kHead + first * kPlace, room.size(), &raw,
                                     room.data());
         !status.ok()) {
       return status;
     }
-    const std::optional<size_t> done = ReadBlocks(
-        *lock_, first, base::as_byte_span(raw), offset % kBlock,
-        base::as_writable_bytes(UNSAFE_BUFFERS(base::span(scratch, n))));
+    const std::optional<size_t> done =
+        ReadBlocks(*lock_, first, base::as_byte_span(raw), offset % kBlock, out,
+                   last);
     if (!done) {
       return Status::Corruption("sealed file");
     }
-    *result = Slice(scratch, *done);
+    if (last.size) {
+      base::AutoLock hold(guard_);
+      if (!last_) {
+        last_ = std::make_unique<Last>();
+      }
+      *last_ = last;
+    }
+    *result = Slice(scratch, had + *done);
     return Status::OK();
   }
 
  private:
   const std::unique_ptr<leveldb::RandomAccessFile> file_;
   std::optional<Lock> lock_;
+  mutable base::Lock guard_;
+  mutable std::unique_ptr<Last> last_ GUARDED_BY(guard_);
 };
 
 class Writer : public leveldb::WritableFile {
@@ -301,14 +366,17 @@ class Writer : public leveldb::WritableFile {
       const base::span<const uint8_t> one =
           rest.first(std::min(rest.size(), most));
       std::string whole;
+      whole.reserve(kHead + 4 + one.size() + kTag);
       if (!past_.begun) {
         whole.append(base::as_string_view(kMark));
         whole.append(base::as_string_view(past_.salt));
       }
-      const std::vector<uint8_t> closed = lock_->Close(past_.blocks, one);
-      whole.append(base::as_string_view(
-          base::U32ToLittleEndian(static_cast<uint32_t>(closed.size()))));
-      whole.append(base::as_string_view(closed));
+      whole.append(base::as_string_view(base::U32ToLittleEndian(
+          static_cast<uint32_t>(one.size() + kTag))));
+      const size_t at = whole.size();
+      whole.resize(at + one.size() + kTag);
+      lock_->Close(past_.blocks, one,
+                   base::as_writable_byte_span(whole).subspan(at));
       status = file_->Append(whole);
       if (status.ok()) {
         ended_ = table_ && one.size() < kBlock;
@@ -361,9 +429,10 @@ class Files : public leveldb_env::Seal {
     std::vector<uint8_t> raw(RoomFor(offset, out.size()));
     const std::optional<size_t> got =
         file.Read(kHead + offset / kBlock * kPlace, raw);
+    Last last;
     return got ? ReadBlocks(Lock(leveldb_env::g_seal_key, salt),
                             offset / kBlock, base::span(raw).first(*got),
-                            offset % kBlock, out)
+                            offset % kBlock, out, last)
                : std::nullopt;
   }
 };
@@ -408,13 +477,13 @@ void SealedOutput::Put() {
   if (!good_ || waiting_.empty()) {
     return;
   }
-  const std::vector<uint8_t> closed =
-      inside_->lock->Close(blocks_++, waiting_);
-  waiting_.clear();
-  const auto size =
-      base::U32ToLittleEndian(static_cast<uint32_t>(closed.size()));
+  const auto size = base::U32ToLittleEndian(
+      static_cast<uint32_t>(waiting_.size() + kTag));
   batch_.insert(batch_.end(), size.begin(), size.end());
-  batch_.insert(batch_.end(), closed.begin(), closed.end());
+  const size_t at = batch_.size();
+  batch_.resize(at + waiting_.size() + kTag);
+  inside_->lock->Close(blocks_++, waiting_, base::span(batch_).subspan(at));
+  waiting_.clear();
   if (batch_.size() > (256u << 10)) {
     good_ = file_.WriteAtCurrentPosAndCheck(batch_);
     batch_.clear();

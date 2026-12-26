@@ -164,6 +164,82 @@ ExtensionsBrowserClient::CreateUpdateClientConfigurator(
          '#include "third_party/blink/public/platform/web_font_description.h"\n'
          '#include "base/command_line.h"\n'),
     ],
+    'third_party/boringssl/src/crypto/cipher/e_aesgcmsiv.cc': [
+        ('#include <assert.h>\n',
+         '#include <assert.h>\n\n'
+         '#if defined(__aarch64__)\n'
+         '#include <arm_neon.h>\n'
+         '#endif\n'),
+        ('void gcm_siv_crypt(Span<const CRYPTO_IOVEC> iovecs,\n',
+         '#if defined(OPENSSL_AARCH64)\n'
+         '__attribute__((target("aes"))) size_t CryptWide(const uint8_t *in,\n'
+         '                                                uint8_t *out,\n'
+         '                                                size_t len,\n'
+         '                                                uint8_t counter[16],\n'
+         '                                                const AES_KEY *key) {\n'
+         '  const unsigned rounds = key->rounds;\n'
+         '  uint8x16_t keys[AES_MAXNR + 1];\n'
+         '  for (unsigned r = 0; r <= rounds; r++) {\n'
+         '    keys[r] = vreinterpretq_u8_u32(vld1q_u32(key->rd_key + 4 * r));\n'
+         '  }\n'
+         '  const uint32x4_t base = vreinterpretq_u32_u8(vld1q_u8(counter));\n'
+         '  uint32_t n = vgetq_lane_u32(base, 0);\n'
+         '  size_t done = 0;\n'
+         '  for (; len - done >= 128; done += 128, n += 8) {\n'
+         '    uint8x16_t block[8];\n'
+         '    for (uint32_t i = 0; i < 8; i++) {\n'
+         '      block[i] = vreinterpretq_u8_u32(vsetq_lane_u32(n + i, base, 0));\n'
+         '    }\n'
+         '    for (unsigned r = 0; r + 1 < rounds; r++) {\n'
+         '      for (uint8x16_t &one : block) {\n'
+         '        one = vaesmcq_u8(vaeseq_u8(one, keys[r]));\n'
+         '      }\n'
+         '    }\n'
+         '    for (size_t i = 0; i < 8; i++) {\n'
+         '      const uint8x16_t mask =\n'
+         '          veorq_u8(vaeseq_u8(block[i], keys[rounds - 1]), keys[rounds]);\n'
+         '      vst1q_u8(out + done + 16 * i,\n'
+         '               veorq_u8(mask, vld1q_u8(in + done + 16 * i)));\n'
+         '    }\n'
+         '  }\n'
+         '  CRYPTO_store_u32_le(counter, n);\n'
+         '  return done;\n'
+         '}\n'
+         '#endif\n'
+         '\n'
+         'void gcm_siv_crypt(Span<const CRYPTO_IOVEC> iovecs,\n'),
+        ('    for (size_t done = 0; done < len;) {\n'
+         '      uint8_t keystream[AES_BLOCK_SIZE];\n',
+         '    size_t done = 0;\n'
+         '#if defined(OPENSSL_AARCH64)\n'
+         '    if (enc_block == aes_hw_encrypt) {\n'
+         '      done = CryptWide(in, out, len, counter, key);\n'
+         '    }\n'
+         '#endif\n'
+         '    while (done < len) {\n'
+         '      uint8_t keystream[AES_BLOCK_SIZE];\n'),
+        ('    OPENSSL_memcpy(buf, in, todo);\n'
+         '    in += todo;\n'
+         '    in_len -= todo;\n'
+         '\n'
+         '    size_t blocks = todo / 16;\n'
+         '    for (size_t i = 0; i < blocks; i++) {\n'
+         '      byte_reverse(buf + 16 * i);\n'
+         '    }\n',
+         '#if defined(OPENSSL_AARCH64)\n'
+         '    for (size_t i = 0; i < todo; i += 16) {\n'
+         '      const uint8x16_t one = vrev64q_u8(vld1q_u8(in + i));\n'
+         '      vst1q_u8(buf + i, vextq_u8(one, one, 8));\n'
+         '    }\n'
+         '#else\n'
+         '    OPENSSL_memcpy(buf, in, todo);\n'
+         '    for (size_t i = 0; i < todo; i += 16) {\n'
+         '      byte_reverse(buf + i);\n'
+         '    }\n'
+         '#endif\n'
+         '    in += todo;\n'
+         '    in_len -= todo;\n'),
+    ],
     'third_party/leveldatabase/env_chromium.h': [
         ('class LEVELDB_EXPORT ChromiumEnv : public leveldb::Env {\n',
          'struct Sealed {\n'
@@ -1819,6 +1895,60 @@ void WebRequestEventRouter::ResolvePendingTarget(
         ('"Chromium Safe Storage"', '"Engine Safe Storage"'),
         ('kDefaultAccountName[] = "Chromium"',
          'kDefaultAccountName[] = "Engine"'),
+    ],
+    'content/browser/code_cache/generated_code_cache.cc': [
+        ('namespace content {\n',
+         'namespace content {\n\n'
+         'void (*g_squeeze)(mojo_base::BigBuffer,\n'
+         '                  bool,\n'
+         '                  base::OnceCallback<void(mojo_base::BigBuffer)>) = '
+         'nullptr;\n'),
+        ('  if (data.size() >= std::numeric_limits<int32_t>::max())\n'
+         '    return;\n',
+         '  if (data.size() >= std::numeric_limits<int32_t>::max())\n'
+         '    return;\n\n'
+         '  if (!std::exchange(squeezed_, false) && g_squeeze &&\n'
+         '      data.size() > kInlineDataLimit) {\n'
+         '    g_squeeze(\n'
+         '        std::move(data), false,\n'
+         '        base::BindOnce(\n'
+         '            [](base::WeakPtr<GeneratedCodeCache> cache, const GURL& url,\n'
+         '               const GURL& lock, const net::NetworkIsolationKey& nik,\n'
+         '               base::Time time, mojo_base::BigBuffer data) {\n'
+         '              if (cache && data.size() > kInlineDataLimit) {\n'
+         '                cache->squeezed_ = true;\n'
+         '                cache->WriteEntry(url, lock, nik, time, std::move(data));\n'
+         '                cache->squeezed_ = false;\n'
+         '              }\n'
+         '            },\n'
+         '            weak_ptr_factory_.GetWeakPtr(), url, origin_lock, nik,\n'
+         '            response_time));\n'
+         '    return;\n'
+         '  }\n'),
+        ('  void RunReadCallback(base::Time response_time, '
+         'mojo_base::BigBuffer data) {\n',
+         '  void Loosen(base::Time time, mojo_base::BigBuffer data) {\n'
+         '    if (!g_squeeze) {\n'
+         '      RunReadCallback(time, std::move(data));\n'
+         '      return;\n'
+         '    }\n'
+         '    g_squeeze(std::move(data), true,\n'
+         '              base::BindOnce(std::move(read_callback_), time));\n'
+         '  }\n\n'
+         '  void RunReadCallback(base::Time response_time, '
+         'mojo_base::BigBuffer data) {\n'),
+        ('        op->RunReadCallback(response_time, '
+         'op->large_buffer()->TakeBuffer());\n',
+         '        op->Loosen(response_time, op->large_buffer()->TakeBuffer());\n'),
+        ('      op->RunReadCallback(op->response_time(),\n'
+         '                          op->large_buffer()->TakeBuffer());\n',
+         '      op->Loosen(op->response_time(), '
+         'op->large_buffer()->TakeBuffer());\n'),
+    ],
+    'content/browser/code_cache/generated_code_cache.h': [
+        ('  base::WeakPtrFactory<GeneratedCodeCache> weak_ptr_factory_{this};\n',
+         '  bool squeezed_ = false;\n\n'
+         '  base::WeakPtrFactory<GeneratedCodeCache> weak_ptr_factory_{this};\n'),
     ],
     'content/browser/BUILD.gn': [
         ('    "//components/webauthn/core/browser",\n', ''),
