@@ -27,6 +27,7 @@
 #include "base/observer_list.h"
 #include "base/path_service.h"
 #include "base/strings/string_util.h"
+#include "base/strings/string_view_util.h"
 #include "base/strings/sys_string_conversions.h"
 #include "components/input/native_web_keyboard_event.h"
 #include "content/public/app/content_main.h"
@@ -66,6 +67,7 @@
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/resource/resource_bundle.h"
 #include "ui/display/screen.h"
+#include "ui/events/cocoa/cocoa_event_utils.h"
 #include "ui/gfx/image/image.h"
 
 @interface EngineApplication
@@ -377,8 +379,17 @@ Paper GetPaper() {
 
 bool PassKey(const input::NativeWebKeyboardEvent& event) {
   NSEvent* key = event.os_event.Get();
-  return !event.skip_if_unhandled && key.type == NSEventTypeKeyDown &&
-         [NSApp.mainMenu performKeyEquivalent:key];
+  if (event.skip_if_unhandled || key.type != NSEventTypeKeyDown) {
+    return false;
+  }
+  if (InBack()) {
+    const std::vector<uint8_t> raw = ui::EventToData(key);
+    Words words;
+    words.Text(base::as_string_view(base::span<const uint8_t>(raw)));
+    Tell(kKey, std::move(words));
+    return (key.modifierFlags & NSEventModifierFlagCommand) != 0;
+  }
+  return [NSApp.mainMenu performKeyEquivalent:key];
 }
 
 void ShowView(content::WebContents* contents) {

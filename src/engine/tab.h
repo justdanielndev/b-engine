@@ -142,6 +142,7 @@ class Tab : public content::WebContentsDelegate,
   bool IsBackForwardCacheSupported(content::WebContents& contents) override;
   content::PictureInPictureResult EnterPictureInPicture(
       content::WebContents* contents) override;
+  void ExitPictureInPicture() override;
   void UpdateTargetURL(content::WebContents* source, const GURL& url) override;
   bool HandleContextMenu(content::RenderFrameHost& frame,
                          const content::ContextMenuParams& params) override;

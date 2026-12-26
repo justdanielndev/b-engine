@@ -162,6 +162,10 @@ class Door : public mojom::Back {
       RunRaw(in.Text());
       return;
     }
+    if (what == kFloatSize || what == kVoice) {
+      TakeNative(what, in);
+      return;
+    }
     if (what == kAttach) {
       const EngineTab tab = static_cast<EngineTab>(in.Int());
       const uint64_t place = static_cast<uint64_t>(in.Int());

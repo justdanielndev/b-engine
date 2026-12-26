@@ -61,6 +61,7 @@
 #include "content/public/browser/session_storage_namespace_handle.h"
 #include "content/public/browser/storage_partition_config.h"
 #include "content/public/browser/weak_document_ptr.h"
+#include "content/public/browser/video_picture_in_picture_window_controller.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/isolated_world_ids.h"
 #include "content/public/common/mhtml_generation_params.h"
@@ -1599,6 +1600,12 @@ content::PictureInPictureResult Tab::EnterPictureInPicture(
     content::WebContents* contents) {
   return Hidden() ? content::PictureInPictureResult::kNotSupported
                   : content::PictureInPictureResult::kSuccess;
+}
+
+void Tab::ExitPictureInPicture() {
+  content::PictureInPictureWindowController::
+      GetOrCreateVideoPictureInPictureController(contents_.get())
+          ->Close(false);
 }
 
 void Tab::ResizeDueToAutoResize(content::WebContents* source,

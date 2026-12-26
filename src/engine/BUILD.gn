@@ -384,6 +384,7 @@ source_set("library") {
     "//ui/base",
     "//ui/compositor",
     "//ui/display",
+    "//ui/events",
     "//ui/events/blink",
     "//ui/gfx",
     "//ui/gfx/codec",

@@ -44,7 +44,7 @@ class Floating : public content::VideoOverlayWindow {
 
   void SetSurfaceId(const viz::SurfaceId& surface) override {
     if (!screen_) {
-      screen_ = MakeScreen(Fitted());
+      screen_ = MakeScreen(tab_, Fitted());
     }
     screen_->Show(surface);
   }

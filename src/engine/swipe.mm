@@ -13,7 +13,12 @@
 #include "third_party/blink/public/common/input/web_gesture_event.h"
 #include "ui/events/blink/did_overscroll_params.h"
 
+namespace engine {
+EngineTab StageAt(NSEvent* event);
+}
+
 @interface EngineSwiper : NSObject <RenderWidgetHostViewMacDelegate>
+- (EngineTab)tab;
 - (instancetype)initWithContents:(content::WebContents*)contents;
 @end
 
@@ -35,8 +40,12 @@
   return self;
 }
 
+- (EngineTab)tab {
+  return engine::Tab::IdOf(_contents.get());
+}
+
 - (BOOL)tell:(EngineSwipe)swipe {
-  const EngineTab tab = engine::Tab::IdOf(_contents.get());
+  const EngineTab tab = [self tab];
   return tab && engine::Host().swiped(tab, swipe, _x);
 }
 
@@ -112,6 +121,27 @@
 
 @end
 
+@interface EngineFrontSwiper : EngineSwiper
+@end
+
+@implementation EngineFrontSwiper {
+  EngineTab _found;
+}
+
+- (EngineTab)tab {
+  return _found;
+}
+
+- (BOOL)handleEvent:(NSEvent*)event {
+  if (event.type == NSEventTypeScrollWheel &&
+      event.phase == NSEventPhaseBegan) {
+    _found = engine::StageAt(event);
+  }
+  return [super handleEvent:event];
+}
+
+@end
+
 namespace engine {
 namespace {
 
@@ -130,6 +160,10 @@ class ViewDelegate : public content::WebContentsViewDelegate {
   const raw_ptr<content::WebContents> contents_;
 };
 
+}
+
+NSObject<RenderWidgetHostViewMacDelegate>* MakeFrontSwiper() {
+  return [[EngineFrontSwiper alloc] init];
 }
 
 std::unique_ptr<content::WebContentsViewDelegate> MakeViewDelegate(

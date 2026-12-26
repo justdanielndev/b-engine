@@ -279,6 +279,10 @@ class Link : public mojom::Front {
       DeliverRaw(in.Text());
       return;
     }
+    if (what == kKey || what == kFloat) {
+      TakeNative(what, in);
+      return;
+    }
     if (what == kFacts) {
       Fact& fact = facts_[static_cast<EngineTab>(in.Int())];
       fact.state = static_cast<uint32_t>(in.Int());

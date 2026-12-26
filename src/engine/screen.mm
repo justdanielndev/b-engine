@@ -1,12 +1,18 @@
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>
 
+#include <map>
 #include <memory>
+#include <tuple>
+#include <utility>
 
 #include "base/memory/raw_ptr.h"
+#include "base/no_destructor.h"
 #include "cc/layers/deadline_policy.h"
 #include "content/public/browser/context_factory.h"
+#include "engine/back.h"
 #include "engine/floating.h"
+#include "engine/front.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/accelerated_widget_mac/accelerated_widget_mac.h"
 #include "ui/accelerated_widget_mac/display_ca_layer_tree.h"
@@ -31,8 +37,9 @@ namespace engine {
 
 class MacScreen : public Screen, public ui::AcceleratedWidgetMacNSView {
  public:
-  explicit MacScreen(const gfx::Size& size)
-      : view_([[EngineScreen alloc]
+  MacScreen(EngineTab tab, const gfx::Size& size)
+      : tab_(tab),
+        view_([[EngineScreen alloc]
             initWithFrame:NSMakeRect(0, 0, size.width(), size.height())]),
         compositor_(content::GetContextFactory()) {
     CALayer* back = [CALayer layer];
@@ -47,14 +54,28 @@ class MacScreen : public Screen, public ui::AcceleratedWidgetMacNSView {
     compositor_.compositor()->SetBackgroundColor(SK_ColorBLACK);
     compositor_.widget()->SetNSView(this);
     compositor_.Unsuspend();
+    Screens()[tab_] = this;
   }
 
   ~MacScreen() override {
+    Screens().erase(tab_);
+    if (InBack()) {
+      TellFloat(0, gfx::Size(), 1);
+    }
     view_.owner = nullptr;
     [view_ removeFromSuperview];
     Leave();
     compositor_.widget()->ResetNSView();
     compositor_.compositor()->SetRootLayer(nullptr);
+  }
+
+  static std::map<EngineTab, MacScreen*>& Screens() {
+    static base::NoDestructor<std::map<EngineTab, MacScreen*>> all;
+    return *all;
+  }
+
+  void Resize(int width, int height) {
+    [view_ setFrameSize:NSMakeSize(width, height)];
   }
 
   void Fit() {
@@ -104,9 +125,28 @@ class MacScreen : public Screen, public ui::AcceleratedWidgetMacNSView {
 
   void AcceleratedWidgetCALayerParamsUpdated(
       gfx::CALayerParams params) override {
+    if (InBack()) {
+      TellFloat(params.ca_context_id, params.pixel_size, params.scale_factor);
+    }
     tree_->UpdateCALayerTree(std::move(params));
   }
 
+  void TellFloat(uint32_t id, const gfx::Size& pixels, float scale) {
+    const auto now = std::make_tuple(id, pixels.width(), pixels.height());
+    if (std::exchange(told_, now) == now) {
+      return;
+    }
+    Words words;
+    words.Int(static_cast<int64_t>(tab_));
+    words.Int(id);
+    words.Int(pixels.width());
+    words.Int(pixels.height());
+    words.Real(scale);
+    Tell(kFloat, std::move(words));
+  }
+
+  const EngineTab tab_;
+  std::tuple<uint32_t, int, int> told_;
   EngineScreen* __strong view_;
   std::unique_ptr<ui::DisplayCALayerTree> tree_;
   ui::LayerSurface layer_;
@@ -114,8 +154,15 @@ class MacScreen : public Screen, public ui::AcceleratedWidgetMacNSView {
   viz::SurfaceId surface_;
 };
 
-std::unique_ptr<Screen> MakeScreen(const gfx::Size& size) {
-  return std::make_unique<MacScreen>(size);
+std::unique_ptr<Screen> MakeScreen(EngineTab tab, const gfx::Size& size) {
+  return std::make_unique<MacScreen>(tab, size);
+}
+
+void SizeScreen(EngineTab tab, int width, int height) {
+  auto it = MacScreen::Screens().find(tab);
+  if (it != MacScreen::Screens().end() && width > 0 && height > 0) {
+    it->second->Resize(width, height);
+  }
 }
 
 }

@@ -3,6 +3,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <tuple>
 #include <utility>
 
 #include "base/apple/bundle_locations.h"
@@ -23,23 +24,50 @@
 #import "content/public/browser/render_widget_host_view_mac_delegate.h"
 #include "content/public/browser/web_contents.h"
 #include "engine/back.h"
+#include "engine/floating.h"
 #include "engine/front.h"
 #include "engine/host.h"
 #include "engine/link.mojom.h"
 #include "engine/tab.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
+#include "ui/accelerated_widget_mac/display_ca_layer_tree.h"
 #include "ui/accelerated_widget_mac/window_resize_helper_mac.h"
 #include "ui/base/cocoa/views_hostable.h"
 #include "ui/base/resource/resource_bundle.h"
 #include "ui/display/screen.h"
+#include "ui/events/cocoa/cocoa_event_utils.h"
+#include "ui/gfx/ca_layer_params.h"
 
 @interface EngineFrontApplication : CrApplication
 @end
 
-@implementation EngineFrontApplication
+@implementation EngineFrontApplication {
+  BOOL _asked;
+}
 
 - (void)terminate:(id)sender {
   engine::QuitFront();
+}
+
+- (void)tell:(int)what {
+  engine::Words words;
+  words.Int(what);
+  engine::Send(engine::kVoice, std::move(words));
+}
+
+- (void)accessibilitySetValue:(id)value forAttribute:(NSString*)attribute {
+  if ([attribute isEqualToString:@"AXEnhancedUserInterface"]) {
+    [self tell:[value boolValue] ? 1 : 0];
+  }
+  [super accessibilitySetValue:value forAttribute:attribute];
+}
+
+- (NSAccessibilityRole)accessibilityRole {
+  if (!_asked) {
+    _asked = YES;
+    [self tell:2];
+  }
+  return [super accessibilityRole];
 }
 
 @end
@@ -73,8 +101,41 @@
 
 @end
 
+@interface EngineFloatView : NSView
+@property(nonatomic) EngineTab tab;
+@end
+
+@implementation EngineFloatView
+
+- (void)setFrameSize:(NSSize)size {
+  if (self.tab && !NSEqualSizes(size, self.frame.size)) {
+    engine::Words words;
+    words.Int(static_cast<int64_t>(self.tab));
+    words.Int(static_cast<int64_t>(size.width));
+    words.Int(static_cast<int64_t>(size.height));
+    engine::Send(engine::kFloatSize, std::move(words));
+  }
+  [super setFrameSize:size];
+}
+
+@end
+
 namespace engine {
+
+NSObject<RenderWidgetHostViewMacDelegate>* MakeFrontSwiper();
+EngineTab StageAt(NSEvent* event);
+
 namespace {
+
+struct Float {
+  EngineFloatView* __strong view;
+  std::unique_ptr<ui::DisplayCALayerTree> tree;
+};
+
+std::map<EngineTab, Float>& Floats() {
+  static base::NoDestructor<std::map<EngineTab, Float>> all;
+  return *all;
+}
 
 constexpr uint64_t kPlaces = uint64_t{1} << 62;
 
@@ -146,9 +207,7 @@ void MakeWidget(uint64_t id,
                 mojo::ScopedInterfaceEndpointHandle view) {
   remote_cocoa::CreateRenderWidgetHostNSView(
       id, std::move(host), std::move(view),
-      base::BindOnce([]() -> NSObject<RenderWidgetHostViewMacDelegate>* {
-        return nil;
-      }));
+      base::BindOnce(&MakeFrontSwiper));
 }
 
 }
@@ -237,6 +296,10 @@ void DropPlace(EngineTab tab) {
 }
 
 void DropPlaces() {
+  for (auto& [tab, made] : Floats()) {
+    [made.view removeFromSuperview];
+  }
+  Floats().clear();
   for (auto& [tab, place] : Places()) {
     [place.view removeFromSuperview];
   }
@@ -244,7 +307,82 @@ void DropPlaces() {
 }
 
 void* Floating(EngineTab tab) {
-  return nullptr;
+  Float& made = Floats()[tab];
+  if (!made.view) {
+    made.view = [[EngineFloatView alloc] initWithFrame:NSMakeRect(0, 0, 480, 270)];
+    CALayer* back = [CALayer layer];
+    back.backgroundColor = NSColor.blackColor.CGColor;
+    made.tree = std::make_unique<ui::DisplayCALayerTree>(back);
+    made.view.layer = back;
+    made.view.wantsLayer = YES;
+    made.view.tab = tab;
+  }
+  return (__bridge void*)made.view;
+}
+
+EngineTab StageAt(NSEvent* event) {
+  NSView* all = event.window.contentView;
+  const NSPoint at = [all.superview convertPoint:event.locationInWindow
+                                        fromView:nil];
+  for (NSView* view = [all hitTest:at]; view; view = view.superview) {
+    if ([view isKindOfClass:EngineStage.class]) {
+      return static_cast<EngineStage*>(view).tab;
+    }
+  }
+  return 0;
+}
+
+void TakeNative(uint32_t what, Reader& in) {
+  if (what == kKey) {
+    const std::string raw = in.Text();
+    NSEvent* key =
+        in.good() ? ui::EventFromData(base::as_byte_span(raw)) : nil;
+    if (key.type == NSEventTypeKeyDown) {
+      [NSApp.mainMenu performKeyEquivalent:key];
+    }
+    return;
+  }
+  if (what == kFloat) {
+    const EngineTab tab = static_cast<EngineTab>(in.Int());
+    gfx::CALayerParams params;
+    params.ca_context_id = static_cast<uint32_t>(in.Int());
+    const int width = static_cast<int>(in.Int());
+    const int height = static_cast<int>(in.Int());
+    params.pixel_size = gfx::Size(width, height);
+    params.scale_factor = static_cast<float>(in.Real());
+    if (!in.good()) {
+      return;
+    }
+    if (!params.ca_context_id) {
+      auto it = Floats().find(tab);
+      if (it != Floats().end()) {
+        [it->second.view removeFromSuperview];
+        Floats().erase(it);
+      }
+      return;
+    }
+    Floating(tab);
+    Floats()[tab].tree->UpdateCALayerTree(std::move(params));
+    return;
+  }
+  if (what == kFloatSize) {
+    const EngineTab tab = static_cast<EngineTab>(in.Int());
+    const int width = static_cast<int>(in.Int());
+    const int height = static_cast<int>(in.Int());
+    if (in.good()) {
+      SizeScreen(tab, width, height);
+    }
+    return;
+  }
+  if (what == kVoice) {
+    const int64_t wanted = in.Int();
+    if (wanted == 2) {
+      std::ignore = [NSApp accessibilityRole];
+    } else {
+      [NSApp accessibilitySetValue:@(wanted == 1)
+                      forAttribute:@"AXEnhancedUserInterface"];
+    }
+  }
 }
 
 void DeliverRaw(const std::string& text) {}

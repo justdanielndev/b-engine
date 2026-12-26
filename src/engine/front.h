@@ -24,6 +24,10 @@ inline constexpr uint32_t kRaw = 1u << 30;
 inline constexpr uint32_t kFacts = kRaw + 1;
 inline constexpr uint32_t kAttach = kRaw + 2;
 inline constexpr uint32_t kPlace = kRaw + 3;
+inline constexpr uint32_t kKey = kRaw + 4;
+inline constexpr uint32_t kFloat = kRaw + 5;
+inline constexpr uint32_t kFloatSize = kRaw + 6;
+inline constexpr uint32_t kVoice = kRaw + 7;
 
 bool InFront();
 int RunFront(int argc, const char** argv);
@@ -51,6 +55,7 @@ void* Floating(EngineTab tab);
 void* FrontView(EngineTab tab);
 void DropPlace(EngineTab tab);
 void DropPlaces();
+void TakeNative(uint32_t what, Reader& in);
 #if BUILDFLAG(IS_MAC)
 bool MakeFrontApplication();
 bool FindBundles(int up);
