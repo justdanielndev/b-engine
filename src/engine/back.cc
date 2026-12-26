@@ -23,6 +23,7 @@
 #include "engine/mirror.h"
 #include "engine/screens.h"
 #include "engine/sent.h"
+#include "engine/serve.h"
 #include "engine/tab.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
 #include "mojo/public/cpp/bindings/receiver.h"
@@ -60,7 +61,9 @@ class Door : public mojom::Back {
     receiver_.set_disconnect_handler(
         base::BindOnce(&Door::Left, base::Unretained(this)));
     crypto::RandBytes(nonce_);
-    end_.Start(FROM_HERE, kLinger, base::BindOnce(&EngineQuit));
+    if (!end_.IsRunning()) {
+      end_.Start(FROM_HERE, kLinger, base::BindOnce(&EngineQuit));
+    }
   }
 
   void Tell(uint32_t what, Words words) {
@@ -112,6 +115,9 @@ class Door : public mojom::Back {
     front_.reset();
     receiver_.reset();
     connection_.reset();
+    weak_.InvalidateWeakPtrs();
+    LeaveReplies();
+    ServeNothing();
     Tab::ForEach(base::BindRepeating([](content::WebContents* contents) {
       EngineDo(Tab::IdOf(contents), EngineHide);
       EngineDo(Tab::IdOf(contents), EngineFreeze);

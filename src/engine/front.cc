@@ -56,6 +56,7 @@ namespace {
 constexpr char kFront[] = "front";
 constexpr base::TimeDelta kAgain = base::Milliseconds(20);
 constexpr int kTries = 1000;
+constexpr base::TimeDelta kLongest = base::Seconds(30);
 constexpr base::TimeDelta kMinute = base::Minutes(1);
 constexpr base::TimeDelta kLongestKept = base::Seconds(2);
 constexpr size_t kMostLosses = 5;
@@ -85,6 +86,8 @@ class Link : public mojom::Front {
         connection_->Connect(std::move(endpoint)), 0));
     back_.set_disconnect_handler(
         base::BindOnce(&Link::Lost, base::Unretained(this)));
+    slow_.Start(FROM_HERE, kLongest,
+                base::BindOnce(&Link::End, base::Unretained(this)));
     crypto::RandBytes(nonce_);
     back_->Greet(nonce_,
                  base::BindOnce(&Link::Greeted, base::Unretained(this)));
@@ -196,6 +199,7 @@ class Link : public mojom::Front {
   }
 
   void Entered(bool fresh) {
+    slow_.Stop();
     in_ = true;
     launched_ = false;
     tries_ = 0;
@@ -210,6 +214,7 @@ class Link : public mojom::Front {
   }
 
   void Lost() {
+    slow_.Stop();
     in_ = false;
     back_.reset();
     receiver_.reset();
@@ -379,6 +384,7 @@ class Link : public mojom::Front {
   int shot_height_ = 0;
   mojo_base::BigBuffer shot_;
   base::OneShotTimer shot_over_;
+  base::OneShotTimer slow_;
   Sent sent_;
   uint64_t seen_ = 0;
   bool inside_ = false;

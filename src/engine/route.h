@@ -72,6 +72,7 @@ class Routes {
 
   network::mojom::CustomProxyConfigPtr Config(bool secret);
   void Send(base::OnceClosure done);
+  void Close();
   void Look();
   void Renew();
   void Fade();

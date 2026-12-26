@@ -377,7 +377,17 @@ Paper GetPaper() {
           info.bottomMargin,    info.leftMargin,       info.rightMargin};
 }
 
-bool PassKey(const input::NativeWebKeyboardEvent& event) {
+bool HoldsKeys(void* view) {
+  NSView* mine = (__bridge NSView*)view;
+  NSResponder* now = mine.window.firstResponder;
+  return (!NSApp.keyWindow || NSApp.keyWindow == mine.window) &&
+         [now isKindOfClass:NSView.class] &&
+         [static_cast<NSView*>(now) isDescendantOf:mine];
+}
+
+bool PassKey(EngineTab tab,
+             content::WebContents* contents,
+             const input::NativeWebKeyboardEvent& event) {
   NSEvent* key = event.os_event.Get();
   if (event.skip_if_unhandled || key.type != NSEventTypeKeyDown) {
     return false;
@@ -385,11 +395,13 @@ bool PassKey(const input::NativeWebKeyboardEvent& event) {
   if (InBack()) {
     const std::vector<uint8_t> raw = ui::EventToData(key);
     Words words;
+    words.Int(static_cast<int64_t>(tab));
     words.Text(base::as_string_view(base::span<const uint8_t>(raw)));
     Tell(kKey, std::move(words));
     return (key.modifierFlags & NSEventModifierFlagCommand) != 0;
   }
-  return [NSApp.mainMenu performKeyEquivalent:key];
+  return HoldsKeys((__bridge void*)contents->GetNativeView().GetNativeNSView()) &&
+         [NSApp.mainMenu performKeyEquivalent:key];
 }
 
 void ShowView(content::WebContents* contents) {

@@ -423,10 +423,12 @@ EngineTab StageAt(NSEvent* event) {
 
 void TakeNative(uint32_t what, Reader& in) {
   if (what == kKey) {
+    const auto it = Places().find(static_cast<EngineTab>(in.Int()));
     const std::string raw = in.Text();
     NSEvent* key =
         in.good() ? ui::EventFromData(base::as_byte_span(raw)) : nil;
-    if (key.type == NSEventTypeKeyDown) {
+    if (key.type == NSEventTypeKeyDown && it != Places().end() &&
+        HoldsKeys((__bridge void*)it->second.view)) {
       [NSApp.mainMenu performKeyEquivalent:key];
     }
     return;

@@ -2220,6 +2220,12 @@ namespace blink {
          '      return true;\n  }\n  return false;\n',
          '  return true;\n'),
     ],
+    'content/renderer/accessibility/annotations/ax_image_annotator.cc': [
+        ('          ax::mojom::ImageAnnotationStatus::kEligibleForAnnotation);\n'
+         '      render_accessibility_->first_unlabeled_image_id_',
+         '          ax::mojom::ImageAnnotationStatus::kSilentlyEligibleForAnnotation);\n'
+         '      render_accessibility_->first_unlabeled_image_id_'),
+    ],
     'content/browser/storage_partition_impl.cc': [
         ('      remote->SetDataDirectory(sandboxed_data_dir, std::move(directory));\n',
          '      std::vector<uint8_t> key;\n'

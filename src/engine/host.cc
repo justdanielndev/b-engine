@@ -14,6 +14,7 @@
 #include "base/functional/bind.h"
 #include "base/functional/function_ref.h"
 #include "base/no_destructor.h"
+#include "base/rand_util.h"
 #include "base/strings/string_util.h"
 #include "base/task/sequenced_task_runner.h"
 #include "content/public/browser/browser_thread.h"
@@ -23,6 +24,7 @@ namespace engine {
 namespace {
 
 constexpr size_t kFileKey = 32;
+constexpr uint64_t kRequests = uint64_t{1} << 51;
 
 struct State {
   EngineHost host = {};
@@ -157,7 +159,7 @@ std::string Joined(const std::vector<std::string>& parts) {
 }
 
 EngineRequest NextRequest() {
-  static EngineRequest next = 1;
+  static EngineRequest next = 1 + base::RandGenerator(kRequests);
   return next++;
 }
 
@@ -219,7 +221,11 @@ void Forget(EngineRequest request) {
 }
 
 void ForgetQuestions(EngineTab tab) {
-  Drop([&](const Question& question) { return question.tab == tab; }, false);
+  Drop([&](const Question& question) { return question.tab == tab; }, true);
+}
+
+void LeaveReplies() {
+  Drop([](const Question& question) { return !question.kind; }, false);
 }
 
 void LeaveQuestions(EngineTab tab) {

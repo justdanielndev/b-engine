@@ -54,6 +54,7 @@ void Update(EngineRequest request, std::string_view detail);
 void Forget(EngineRequest request);
 void ForgetQuestions(EngineTab tab);
 void LeaveQuestions(EngineTab tab);
+void LeaveReplies();
 
 struct Paper {
   double width;
@@ -66,7 +67,10 @@ struct Paper {
 
 void* NativeView(EngineTab tab);
 Paper GetPaper();
-bool PassKey(const input::NativeWebKeyboardEvent& event);
+bool PassKey(EngineTab tab,
+             content::WebContents* contents,
+             const input::NativeWebKeyboardEvent& event);
+bool HoldsKeys(void* view);
 void ShowView(content::WebContents* contents);
 void DropView(content::WebContents* contents);
 void GiveShot(void* context, EngineShotDone done, const SkBitmap& bitmap);

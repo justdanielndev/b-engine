@@ -32,6 +32,7 @@
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/web_contents.h"
+#include "engine/client.h"
 #include "engine/engine.h"
 #include "engine/host.h"
 #include "engine/tab.h"
@@ -56,6 +57,7 @@
 #include "net/http/http_status_code.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
 #include "services/network/public/cpp/resolve_host_client_base.h"
+#include "services/network/public/mojom/clear_data_filter.mojom.h"
 #include "services/network/public/mojom/host_resolver.mojom.h"
 #include "services/network/public/mojom/network_context.mojom.h"
 #include "services/network/public/mojom/tcp_socket.mojom.h"
@@ -511,6 +513,8 @@ bool Routes::Server(std::string_view server,
   if (!server_.is_valid()) {
     sites_.clear();
     timer_.Stop();
+    Close();
+    return true;
   }
   Send(base::DoNothing());
   return true;
@@ -534,6 +538,8 @@ bool Routes::Site(const GURL& site, int seconds) {
                  &Routes::Look);
   } else {
     sites_.erase(name);
+    Close();
+    return true;
   }
   Send(base::DoNothing());
   return true;
@@ -548,7 +554,10 @@ bool Routes::Privately(std::string_view resolver, bool routed) {
     Renew();
   }
   resolver_ = std::string(resolver);
-  secret_ = routed;
+  if (std::exchange(secret_, routed) && !routed) {
+    Close();
+    return true;
+  }
   Send(base::DoNothing());
   return true;
 }
@@ -795,6 +804,25 @@ void Routes::Send(base::OnceClosure done) {
   }
 }
 
+void Routes::Close() {
+  for (const bool secret : {false, true}) {
+    if ((secret ? private_ : clients_).empty()) {
+      continue;
+    }
+    if (content::BrowserContext* profile = Client::Get()->profile(secret)) {
+      profile->ForEachLoadedStoragePartition(
+          [](content::StoragePartition* partition) {
+            network::mojom::NetworkContext* web =
+                partition->GetNetworkContext();
+            web->ClearReportingCacheReports(nullptr, base::DoNothing());
+            web->ClearReportingCacheClients(nullptr, base::DoNothing());
+            web->ClearNetworkErrorLogging(nullptr, base::DoNothing());
+          });
+    }
+  }
+  Send(base::DoNothing());
+}
+
 void Routes::Look() {
   const base::TimeTicks now = base::TimeTicks::Now();
   Tab::ForEach(base::BindRepeating(
@@ -812,7 +840,7 @@ void Routes::Look() {
   if (std::erase_if(sites_, [&](const auto& one) {
         return now - one.second.seen >= one.second.after;
       })) {
-    Send(base::DoNothing());
+    Close();
   }
   if (sites_.empty()) {
     timer_.Stop();

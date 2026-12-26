@@ -41,6 +41,7 @@
 #include "engine/addons_inside.h"
 #include "engine/fields.mojom.h"
 #include "engine/host.h"
+#include "engine/tab.h"
 #include "mojo/public/cpp/bindings/associated_receiver.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
 #include "mojo/public/cpp/bindings/remote.h"
@@ -656,7 +657,7 @@ class Pane : public content::WebContentsUserData<Pane>,
   bool HandleKeyboardEvent(
       content::WebContents* source,
       const input::NativeWebKeyboardEvent& event) override {
-    return PassKey(event);
+    return PassKey(Tab::IdOf(&GetWebContents()), pane_.get(), event);
   }
 
   bool IsWebContentsCreationOverridden(

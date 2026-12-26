@@ -11,6 +11,7 @@ void Intercept(EngineTab tab,
                const url::Origin& initiator,
                network::URLLoaderFactoryBuilder& builder);
 
+void ServeNothing();
 void ServeTools(network::URLLoaderFactoryBuilder& builder);
 
 }

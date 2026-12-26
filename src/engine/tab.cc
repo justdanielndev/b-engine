@@ -16,6 +16,7 @@
 #include "base/json/json_writer.h"
 #include "base/memory/ref_counted.h"
 #include "base/no_destructor.h"
+#include "base/rand_util.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_split.h"
@@ -79,6 +80,7 @@
 #include "engine/own.h"
 #include "engine/route.h"
 #include "engine/media.h"
+#include "engine/mirror.h"
 #include "engine/print.h"
 #include "engine/profile.h"
 #include "engine/shield.h"
@@ -133,6 +135,7 @@ std::string SiteOf(content::RenderFrameHost* frame) {
 
 constexpr int kWorld = content::ISOLATED_WORLD_ID_CONTENT_END + 1;
 constexpr size_t kMostPlaces = 512;
+constexpr uint64_t kTabs = uint64_t{1} << 30;
 constexpr size_t kMostPages = 50;
 constexpr size_t kLongestMemory = 64;
 constexpr int32_t kTimes = 3;
@@ -470,7 +473,7 @@ EngineTab Tab::Reopen(const content::StoragePartitionConfig& space,
 }
 
 EngineTab Tab::Adopt(std::unique_ptr<content::WebContents> contents) {
-  static EngineTab next = 1;
+  static EngineTab next = 1 + base::RandGenerator(kTabs);
   EngineTab id = next++;
   ShowView(contents.get());
   Tabs().emplace(id, std::make_unique<Tab>(id, std::move(contents)));
@@ -1341,6 +1344,7 @@ void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
        std::ranges::contains(shield, "capture")) &&
       Hidden()) {
     StopCapture(id_, true);
+    StopMirrors(id_);
   }
   if (!handle->IsInPrimaryMainFrame() || !handle->HasCommitted() ||
       handle->IsSameDocument()) {
@@ -1423,7 +1427,7 @@ void Tab::RunScripts(content::RenderFrameHost* frame, bool again) {
 
 bool Tab::HandleKeyboardEvent(content::WebContents* source,
                               const input::NativeWebKeyboardEvent& event) {
-  return PassKey(event);
+  return PassKey(id_, web_contents(), event);
 }
 
 void Tab::PrintCrossProcessSubframe(content::WebContents* contents,

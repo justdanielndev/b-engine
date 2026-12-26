@@ -7,6 +7,7 @@
 #include <set>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "base/byte_size.h"
 #include "base/functional/bind.h"
@@ -399,6 +400,19 @@ void Intercept(EngineTab tab,
   }
   auto [receiver, remote] = builder.Append();
   new Factory(tab, initiator, std::move(receiver), std::move(remote));
+}
+
+void ServeNothing() {
+  Sites().clear();
+  std::vector<EngineRequest> all;
+  for (const auto& [request, served] : Requests()) {
+    all.push_back(request);
+  }
+  for (const EngineRequest request : all) {
+    if (Served* served = Find(request)) {
+      served->End(false);
+    }
+  }
 }
 
 }

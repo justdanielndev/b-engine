@@ -1,6 +1,7 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "base/containers/flat_map.h"
 #include "base/functional/bind.h"
@@ -206,11 +207,13 @@ class Mirror : public mirroring::mojom::SessionObserver,
 
   void WebContentsDestroyed() override { Broke("closed"); }
 
+  EngineTab tab() const { return tab_; }
+  void Broke(const char* why);
+
  private:
   void Tell(EngineCast what, const std::string& text) {
     Host().play(tab_, request_, what, Text(text));
   }
-  void Broke(const char* why);
 
   const EngineRequest request_;
   const EngineTab tab_;
@@ -252,6 +255,20 @@ void DropMirrors() {
   Mirrors().clear();
 }
 
+void StopMirrors(EngineTab tab) {
+  std::vector<EngineRequest> all;
+  for (const auto& [request, mirror] : Mirrors()) {
+    if (mirror->tab() == tab) {
+      all.push_back(request);
+    }
+  }
+  for (const EngineRequest request : all) {
+    if (auto it = Mirrors().find(request); it != Mirrors().end()) {
+      it->second->Broke("hidden");
+    }
+  }
+}
+
 }
 
 EngineRequest EngineMirror(EngineTab tab,
@@ -261,7 +278,8 @@ EngineRequest EngineMirror(EngineTab tab,
   CHECK_CURRENTLY_ON(content::BrowserThread::UI);
   engine::Tab* found = engine::Tab::Find(tab);
   net::IPAddress where;
-  if (!found || !where.AssignFromIPLiteral(engine::View(address))) {
+  if (!found || found->Hidden() ||
+      !where.AssignFromIPLiteral(engine::View(address))) {
     return 0;
   }
   const EngineRequest request = engine::NextRequest();

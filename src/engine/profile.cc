@@ -381,7 +381,7 @@ bool Downloads::DetermineDownloadTarget(
            .is_attachment();
   content::RenderFrameHost* frame =
       content::DownloadItemUtils::GetRenderFrameHost(item);
-  const bool inside = frame && frame->GetParentOrOuterDocument();
+  const bool inside = !frame || frame->GetParentOrOuterDocument();
   EngineTab tab =
       Tab::IdOf(content::DownloadItemUtils::GetWebContents(item));
   if (!tab) {

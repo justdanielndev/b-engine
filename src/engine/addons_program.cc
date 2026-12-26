@@ -54,6 +54,7 @@ constexpr size_t kMostIn = 1024 * 1024;
 constexpr size_t kMostAbout = 64 * 1024;
 constexpr size_t kHeader = 4;
 constexpr char kDecided[] = "programs";
+constexpr char kOnce[] = "once";
 
 struct Found {
   base::FilePath path;
@@ -62,6 +63,19 @@ struct Found {
 };
 
 struct Started {
+  Started() = default;
+  Started(Started&&) = default;
+  Started& operator=(Started&&) = default;
+  ~Started() {
+    in.reset();
+    out.reset();
+    if (process.IsValid()) {
+      base::ThreadPool::PostTask(
+          FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
+          base::BindOnce(&base::EnsureProcessTerminated, std::move(process)));
+    }
+  }
+
   base::Process process;
   base::ScopedFD in;
   base::ScopedFD out;
@@ -183,7 +197,8 @@ void Decided(base::WeakPtr<content::BrowserContext> context,
              bool yes,
              const std::string& text) {
   auto waiting = Waiting().extract(addon + " " + key);
-  if (Addons::Serves(context.get()) && (yes || text != kLater) &&
+  if (Addons::Serves(context.get()) && text != kOnce &&
+      (yes || text != kLater) &&
       extensions::ExtensionRegistry::Get(context.get())
           ->GetInstalledExtension(addon)) {
     auto* prefs = extensions::ExtensionPrefs::Get(context.get());
@@ -254,12 +269,6 @@ class Program {
   ~Program() {
     reading_.reset();
     writing_.reset();
-    if (started_.process.IsValid()) {
-      base::ThreadPool::PostTask(
-          FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
-          base::BindOnce(&base::EnsureProcessTerminated,
-                         std::move(started_.process)));
-    }
   }
 
   void Take(const std::string& json) {
