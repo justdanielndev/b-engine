@@ -12,6 +12,7 @@
 #include "base/no_destructor.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/task/thread_pool.h"
+#include "base/threading/sequence_local_storage_slot.h"
 #include "components/os_crypt/async/common/encryptor.h"
 #include "crypto/hash.h"
 #include "crypto/kdf.h"
@@ -59,7 +60,16 @@ class CacheSeal : public net::CacheEncryptionDelegate {
 
   disk_cache::BackendFileOperationsFactory* GetEncryptionFileOperationsFactory(
       scoped_refptr<disk_cache::BackendFileOperationsFactory>) override {
-    return files_.get();
+    using Files = scoped_refptr<disk_cache::BackendFileOperationsFactory>;
+    static base::SequenceLocalStorageSlot<Files> all;
+    Files& files = all.GetOrCreateValue();
+    if (!files) {
+      files = base::MakeRefCounted<network::enterprise_encryption::
+                                       EncryptedBackendFileOperationsFactory>(
+          base::MakeRefCounted<disk_cache::TrivialFileOperationsFactory>(),
+          crypto::ProcessBoundString(TextOf(KeyFor("code"))));
+    }
+    return files.get();
   }
 
   std::unique_ptr<disk_cache::CacheEntryHasher> GetCacheEntryHasher()
@@ -68,13 +78,6 @@ class CacheSeal : public net::CacheEncryptionDelegate {
         network::enterprise_encryption::EncryptedCacheEntryHasher>(
         crypto::ProcessBoundString(TextOf(KeyFor("code"))));
   }
-
- private:
-  const scoped_refptr<disk_cache::BackendFileOperationsFactory> files_ =
-      base::MakeRefCounted<
-          network::enterprise_encryption::EncryptedBackendFileOperationsFactory>(
-          base::MakeRefCounted<disk_cache::TrivialFileOperationsFactory>(),
-          crypto::ProcessBoundString(TextOf(KeyFor("code"))));
 };
 
 }
