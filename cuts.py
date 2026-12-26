@@ -108,9 +108,14 @@ ExtensionsBrowserClient::CreateUpdateClientConfigurator(
     ],
     'third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm': [
         ('bool IsLastResortFont(CTFontRef font) {\n',
-         'std::atomic<bool> g_own_fonts = false;\n\n'
+         'std::atomic<bool>& OwnFonts() {\n'
+         '  static std::atomic<bool> on(\n'
+         '      !base::CommandLine::ForCurrentProcess()->HasSwitch('
+         '"plain-fonts"));\n'
+         '  return on;\n'
+         '}\n\n'
          'bool IsHiddenFont(CTFontRef font) {\n'
-         '  if (g_own_fonts) {\n'
+         '  if (OwnFonts()) {\n'
          '    return false;\n'
          '  }\n'
          '  ScopedCFTypeRef<CFTypeRef> url(\n'
@@ -136,7 +141,7 @@ ExtensionsBrowserClient::CreateUpdateClientConfigurator(
          '      IsHiddenFont(substitute_font.get())) {\n'),
         ('const FontPlatformData* FontCache::CreateFontPlatformData(\n',
          'void ShowOwnFonts(bool on) {\n'
-         '  if (g_own_fonts.exchange(on) != on) {\n'
+         '  if (OwnFonts().exchange(on) != on) {\n'
          '    FontCache::InvalidateFromAnyThread();\n'
          '  }\n'
          '}\n\n'
@@ -156,7 +161,8 @@ ExtensionsBrowserClient::CreateUpdateClientConfigurator(
         ('#include <memory>\n', '#include <unistd.h>\n\n#include <atomic>\n#include <memory>\n'),
         ('#include "third_party/blink/public/platform/platform.h"\n',
          '#include "third_party/blink/public/platform/platform.h"\n'
-         '#include "third_party/blink/public/platform/web_font_description.h"\n'),
+         '#include "third_party/blink/public/platform/web_font_description.h"\n'
+         '#include "base/command_line.h"\n'),
     ],
     'third_party/leveldatabase/env_chromium.h': [
         ('class LEVELDB_EXPORT ChromiumEnv : public leveldb::Env {\n',

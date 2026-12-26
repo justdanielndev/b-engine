@@ -224,6 +224,7 @@ typedef enum : uint32_t {
   EngineStill,
   EngineDisguise,
   EngineKeepShot,
+  EngineHideFonts,
 } EngineSetting;
 
 typedef enum : uint32_t {

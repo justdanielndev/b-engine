@@ -55,9 +55,14 @@ Hosts& Lettered() {
   return *all;
 }
 
-bool& EverLettered() {
-  static bool ever = false;
-  return ever;
+struct Letters {
+  bool hide = false;
+  bool ever = false;
+};
+
+Letters& Lettering() {
+  static Letters all;
+  return all;
 }
 
 bool IsIn(const Hosts& all, const GURL& url) {
@@ -145,6 +150,15 @@ void Tell(content::RenderFrameHost* frame,
 
 }
 
+void HideFonts(bool on) {
+  Lettering().hide = on;
+  Lettering().ever |= on;
+}
+
+bool HidesFonts() {
+  return Lettering().hide;
+}
+
 void Dress(content::NavigationHandle* handle) {
   if (handle->IsSameDocument() || handle->IsServedFromBackForwardCache() ||
       handle->IsPrerenderedPageActivation()) {
@@ -152,10 +166,11 @@ void Dress(content::NavigationHandle* handle) {
   }
   content::RenderFrameHost* frame = handle->GetRenderFrameHost();
   const bool free = IsIn(Freed(), handle->GetURL());
-  if ((free || EverLettered()) && frame->IsRenderFrameLive()) {
+  if ((free || Lettering().ever) && frame->IsRenderFrameLive()) {
     mojo::AssociatedRemote<mojom::Edits> edits;
     frame->GetRemoteAssociatedInterfaces()->GetInterface(&edits);
-    edits->Allow(free, IsIn(Lettered(), handle->GetURL()),
+    edits->Allow(free,
+                 !HidesFonts() || IsIn(Lettered(), handle->GetURL()),
                  handle->GetURL().SchemeIsHTTPOrHTTPS());
   }
   if (!Used() ||
@@ -324,9 +339,5 @@ bool EngineFree(EngineText sites) {
 
 bool EngineFonts(EngineText sites) {
   CHECK_CURRENTLY_ON(content::BrowserThread::UI);
-  if (!engine::ReadHosts(sites, engine::Lettered())) {
-    return false;
-  }
-  engine::EverLettered() |= !engine::Lettered().empty();
-  return true;
+  return engine::ReadHosts(sites, engine::Lettered());
 }

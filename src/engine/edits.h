@@ -29,6 +29,8 @@ namespace engine {
 class Tab;
 
 void Dress(content::NavigationHandle* handle);
+void HideFonts(bool on);
+bool HidesFonts();
 
 class Picking {
  public:

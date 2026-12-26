@@ -57,6 +57,7 @@
 #include "engine/chip.h"
 #include "engine/danger.h"
 #include "engine/devices.h"
+#include "engine/edits.h"
 #include "engine/fence.h"
 #include "engine/fields.h"
 #include "engine/fonts.h"
@@ -899,6 +900,9 @@ void Client::AppendExtraCommandLineSwitches(base::CommandLine* line,
   if (!ChipPlaysAv1()) {
     line->AppendSwitch("light-video");
   }
+  if (HidesFonts()) {
+    line->AppendSwitch("plain-fonts");
+  }
   const bool secret = host && host->GetBrowserContext()->IsOffTheRecord();
   if (disguise_ || secret) {
     static base::NoDestructor<std::map<std::string, std::string>> seeds;
@@ -986,6 +990,9 @@ void Client::Set(EngineSetting setting, bool on) {
       return;
     case EngineDisguise:
       disguise_ = on;
+      return;
+    case EngineHideFonts:
+      HideFonts(on);
       return;
     case EngineStill:
       still_ = on;

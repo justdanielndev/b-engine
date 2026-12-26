@@ -246,7 +246,7 @@ class Client : public AddonClient,
   bool dark_pages_ = false;
   bool block_cookies_ = false;
   bool keep_session_ = true;
-  bool tidy_links_ = true;
+  bool tidy_links_ = false;
   bool no_autoplay_ = false;
   bool still_ = false;
   bool disguise_ = false;
