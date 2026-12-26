@@ -1,0 +1,25 @@
+#ifndef ENGINE_BACK_H_
+#define ENGINE_BACK_H_
+
+#include <cstdint>
+
+#include "engine/engine.h"
+#include "engine/words.h"
+
+namespace engine {
+
+bool ReadStart(EngineHost& host);
+bool InBack();
+void OpenBack();
+void Tell(uint32_t what, Words words);
+bool Hook(uint32_t what, Words words);
+void TellFacts(EngineTab tab, uint32_t changes);
+void Dispatch(uint32_t what, Reader& in, Words& out, Later later);
+EngineHost MakeBackHost();
+void RunRaw(const std::string& text);
+void AttachView(EngineTab tab, uint64_t place, int width, int height);
+void DetachViews();
+
+}
+
+#endif

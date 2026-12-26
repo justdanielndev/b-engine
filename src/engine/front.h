@@ -1,0 +1,61 @@
+#ifndef ENGINE_FRONT_H_
+#define ENGINE_FRONT_H_
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "base/files/file_path.h"
+#include "build/build_config.h"
+#include "base/functional/callback.h"
+#include "engine/engine.h"
+#include "engine/words.h"
+
+#if BUILDFLAG(IS_MAC)
+#include "components/remote_cocoa/common/application.mojom.h"
+#include "mojo/public/cpp/bindings/pending_associated_remote.h"
+#endif
+
+namespace engine {
+
+inline constexpr char kBack[] = "back";
+inline constexpr uint32_t kRaw = 1u << 30;
+inline constexpr uint32_t kFacts = kRaw + 1;
+inline constexpr uint32_t kAttach = kRaw + 2;
+
+bool InFront();
+int RunFront(int argc, const char** argv);
+void QuitFront();
+void Send(uint32_t what, Words words);
+Reader AskBack(uint32_t what, Words words);
+void SendLater(uint32_t what, Words words, base::OnceCallback<void(Reader)> done);
+std::string AskText(uint32_t what, Words words, bool keep);
+bool KnownState(EngineTab tab, uint32_t& state);
+bool KnownText(EngineTab tab, uint32_t what, std::string& text);
+bool Deliver(uint32_t what, Reader& in);
+
+std::string LinkName();
+std::vector<uint8_t> Proof(std::string_view who,
+                              base::span<const uint8_t> one,
+                              base::span<const uint8_t> other);
+uint32_t LinkVersion();
+
+base::FilePath BackProgram();
+void PrepareFront();
+void BeginFront();
+void DeliverRaw(const std::string& text);
+void* Floating(EngineTab tab);
+void* FrontView(EngineTab tab);
+void DropPlace(EngineTab tab);
+#if BUILDFLAG(IS_MAC)
+bool MakeFrontApplication();
+bool FindBundles(int up);
+mojo::PendingAssociatedRemote<remote_cocoa::mojom::Application> GiveCocoa();
+void TakeCocoa(
+    mojo::PendingAssociatedRemote<remote_cocoa::mojom::Application> remote);
+#endif
+
+}
+
+#endif

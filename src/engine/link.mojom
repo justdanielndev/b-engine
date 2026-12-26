@@ -1,0 +1,33 @@
+module engine.mojom;
+
+import "mojo/public/mojom/base/big_buffer.mojom";
+[EnableIf=is_mac]
+import "components/remote_cocoa/common/application.mojom";
+
+struct Call {
+  uint64 number;
+  uint32 what;
+  mojo_base.mojom.BigBuffer words;
+};
+
+interface Front {
+  [Sync] Hook(array<Call> before, uint32 what,
+              mojo_base.mojom.BigBuffer words)
+      => (bool yes, array<Call> calls);
+  Deliver(uint64 number, uint32 what, mojo_base.mojom.BigBuffer words) => ();
+  Done(uint64 ticket, mojo_base.mojom.BigBuffer words);
+};
+
+interface Back {
+  Greet(array<uint8, 32> nonce)
+      => (array<uint8, 32> nonce, array<uint8, 32> proof);
+  Enter(uint32 version, array<uint8, 32> proof,
+        pending_associated_remote<Front> front) => (bool fresh);
+  [EnableIf=is_mac]
+  Cocoa(pending_associated_remote<remote_cocoa.mojom.Application> remote);
+  Send(uint64 number, uint32 what, mojo_base.mojom.BigBuffer words) => ();
+  Later(uint32 what, uint64 ticket, mojo_base.mojom.BigBuffer words);
+  [Sync] Ask(uint32 what, mojo_base.mojom.BigBuffer words)
+      => (mojo_base.mojom.BigBuffer words);
+  Quit();
+};

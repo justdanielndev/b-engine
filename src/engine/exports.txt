@@ -97,3 +97,4 @@ _EngineZoom
 _EngineAskAgain
 _EngineSweep
 _EngineUnsaved
+_EngineTabs

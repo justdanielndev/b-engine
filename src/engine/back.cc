@@ -1,0 +1,274 @@
+#include "engine/back.h"
+
+#include <unistd.h>
+
+#include <algorithm>
+#include <array>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "base/files/file_util.h"
+#include "base/files/scoped_file.h"
+#include "base/functional/bind.h"
+#include "base/no_destructor.h"
+#include "base/task/single_thread_task_runner.h"
+#include "base/timer/timer.h"
+#include "build/build_config.h"
+#include "crypto/random.h"
+#include "engine/front.h"
+#include "engine/host.h"
+#include "engine/link.mojom.h"
+#include "engine/sent.h"
+#include "engine/tab.h"
+#include "mojo/public/cpp/bindings/associated_remote.h"
+#include "mojo/public/cpp/bindings/receiver.h"
+#include "mojo/public/cpp/platform/named_platform_channel.h"
+#include "mojo/public/cpp/system/isolated_connection.h"
+
+namespace engine {
+namespace {
+
+constexpr base::TimeDelta kLinger = base::Minutes(4);
+
+struct Start {
+  bool on = false;
+  std::string folder;
+  std::string languages;
+  std::string key;
+};
+
+Start& Began() {
+  static base::NoDestructor<Start> start;
+  return *start;
+}
+
+class Door : public mojom::Back {
+ public:
+  void Listen() {
+    mojo::NamedPlatformChannel::Options options;
+    options.server_name = LinkName();
+    mojo::NamedPlatformChannel channel(options);
+    connection_ = std::make_unique<mojo::IsolatedConnection>();
+    receiver_.Bind(mojo::PendingReceiver<mojom::Back>(
+        connection_->Connect(channel.TakeServerEndpoint())));
+    receiver_.set_disconnect_handler(
+        base::BindOnce(&Door::Left, base::Unretained(this)));
+    crypto::RandBytes(nonce_);
+    end_.Start(FROM_HERE, kLinger, base::BindOnce(&EngineQuit));
+  }
+
+  void Tell(uint32_t what, Words words) {
+    if (front_) {
+      const uint64_t number = sent_.Add(what, words);
+      front_->Deliver(number, what, words.Take(),
+                      base::BindOnce(&Sent::Seen, base::Unretained(&sent_),
+                                     number));
+    }
+  }
+
+  bool Hook(uint32_t what, Words words) {
+    bool yes = false;
+    std::vector<mojom::CallPtr> calls;
+    if (!front_ || !front_->Hook(sent_.TakeAll(), what, words.Take(), &yes,
+                                 &calls)) {
+      return false;
+    }
+    for (const mojom::CallPtr& call : calls) {
+      Take(call->number, call->what, base::span<const uint8_t>(call->words));
+    }
+    return yes;
+  }
+
+ private:
+  void Left() {
+    DetachViews();
+    front_.reset();
+    receiver_.reset();
+    connection_.reset();
+    Tab::ForEach(base::BindRepeating([](content::WebContents* contents) {
+      EngineDo(Tab::IdOf(contents), EngineHide);
+      EngineDo(Tab::IdOf(contents), EngineFreeze);
+    }));
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&Door::Listen, base::Unretained(this)));
+  }
+
+  void Greet(const std::vector<uint8_t>& nonce,
+             GreetCallback callback) override {
+    theirs_ = nonce;
+    std::move(callback).Run(nonce_, Proof("back", nonce, nonce_));
+  }
+
+  void Enter(uint32_t version,
+             const std::vector<uint8_t>& proof,
+             mojo::PendingAssociatedRemote<mojom::Front> front,
+             EnterCallback callback) override {
+    if (version != LinkVersion() || proof != Proof("front", nonce_, theirs_)) {
+      Left();
+      return;
+    }
+    end_.Stop();
+    front_.Bind(std::move(front));
+    seen_ = 0;
+    sent_.Clear();
+    std::move(callback).Run(!std::exchange(used_, true));
+  }
+
+  void Send(uint64_t number,
+            uint32_t what,
+            mojo_base::BigBuffer words,
+            SendCallback callback) override {
+    if (front_) {
+      Take(number, what, base::span<const uint8_t>(words));
+    }
+    std::move(callback).Run();
+  }
+
+  void Take(uint64_t number, uint32_t what, base::span<const uint8_t> words) {
+    if (number <= seen_) {
+      return;
+    }
+    seen_ = number;
+    Reader in(words);
+    if (what == kRaw) {
+      RunRaw(in.Text());
+      return;
+    }
+    if (what == kAttach) {
+      const EngineTab tab = static_cast<EngineTab>(in.Int());
+      const uint64_t place = static_cast<uint64_t>(in.Int());
+      const int width = static_cast<int>(in.Int());
+      const int height = static_cast<int>(in.Int());
+      if (in.good()) {
+        AttachView(tab, place, width, height);
+      }
+      return;
+    }
+    Words out;
+    Dispatch(what, in, out, engine::Later());
+  }
+
+#if BUILDFLAG(IS_MAC)
+  void Cocoa(mojo::PendingAssociatedRemote<remote_cocoa::mojom::Application>
+                 remote) override {
+    if (front_) {
+      TakeCocoa(std::move(remote));
+    }
+  }
+#endif
+
+  void Later(uint32_t what,
+             uint64_t ticket,
+             mojo_base::BigBuffer words) override {
+    if (!front_) {
+      return;
+    }
+    Reader in{base::span<const uint8_t>(words)};
+    Words out;
+    Dispatch(what, in, out,
+             base::BindOnce(&Door::Done, weak_.GetWeakPtr(), ticket));
+  }
+
+  void Ask(uint32_t what,
+           mojo_base::BigBuffer words,
+           AskCallback callback) override {
+    Words out;
+    if (front_) {
+      Reader in{base::span<const uint8_t>(words)};
+      Dispatch(what, in, out, engine::Later());
+    }
+    std::move(callback).Run(out.Take());
+  }
+
+  void Quit() override {
+    if (front_) {
+      EngineQuit();
+    }
+  }
+
+  void Done(uint64_t ticket, Words words) {
+    if (front_) {
+      front_->Done(ticket, words.Take());
+    }
+  }
+
+  std::unique_ptr<mojo::IsolatedConnection> connection_;
+  mojo::Receiver<mojom::Back> receiver_{this};
+  mojo::AssociatedRemote<mojom::Front> front_;
+  std::vector<uint8_t> nonce_ = std::vector<uint8_t>(32);
+  std::vector<uint8_t> theirs_;
+  base::OneShotTimer end_;
+  uint64_t seen_ = 0;
+  Sent sent_;
+  bool used_ = false;
+  base::WeakPtrFactory<Door> weak_{this};
+};
+
+Door& Entrance() {
+  static base::NoDestructor<Door> door;
+  return *door;
+}
+
+}
+
+bool ReadStart(EngineHost& host) {
+  Start& start = Began();
+  std::string all;
+  std::array<char, 4096> part;
+  ssize_t got;
+  while ((got = read(STDIN_FILENO, part.data(), part.size())) > 0) {
+    all.append(part.data(), static_cast<size_t>(got));
+  }
+  Reader in(base::as_byte_span(all));
+  start.folder = in.Text();
+  start.languages = in.Text();
+  start.key = in.Text();
+  start.on = in.good();
+  host = MakeBackHost();
+  host.folder = Text(start.folder);
+  host.languages = Text(start.languages);
+  host.key = Text(start.key);
+  host.ready = &OpenBack;
+  return start.on;
+}
+
+bool InBack() {
+  return Began().on;
+}
+
+void OpenBack() {
+  Entrance().Listen();
+}
+
+void Tell(uint32_t what, Words words) {
+  Entrance().Tell(what, std::move(words));
+}
+
+bool Hook(uint32_t what, Words words) {
+  return Entrance().Hook(what, std::move(words));
+}
+
+void TellFacts(EngineTab tab, uint32_t changes) {
+  Tab* found = Tab::Find(tab);
+  if (!found) {
+    return;
+  }
+  Words words;
+  words.Int(static_cast<int64_t>(tab));
+  words.Int(EngineGet(tab));
+  changes |= EngineAddress | EngineTitle;
+  for (uint32_t bit = 1; bit; bit <<= 1) {
+    if (changes & bit & ~static_cast<uint32_t>(EngineHistory)) {
+      words.Int(bit);
+      words.Text(found->Read(static_cast<EngineChange>(bit)));
+    }
+  }
+  words.Int(0);
+  Tell(kFacts, std::move(words));
+}
+
+#include "engine/back.inc"
+
+}

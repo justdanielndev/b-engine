@@ -17,8 +17,34 @@ mojom("mojom") {
     "addons.mojom",
     "fields.mojom",
     "hidden.mojom",
+    "link.mojom",
   ]
-  public_deps = [ "//ui/gfx/geometry/mojom" ]
+  public_deps = [
+    "//components/remote_cocoa/common:mojo",
+    "//mojo/public/mojom/base",
+    "//ui/gfx/geometry/mojom",
+  ]
+}
+
+action("bridge") {
+  script = "bridge.py"
+  sources = [ "engine.h" ]
+  outputs = [
+    "$target_gen_dir/names.h",
+    "$target_gen_dir/opened.h",
+    "$target_gen_dir/front.inc",
+    "$target_gen_dir/back.inc",
+    "$target_gen_dir/version.inc",
+  ]
+  args = rebase_path(sources, root_build_dir) +
+         rebase_path(outputs, root_build_dir)
+}
+
+config("near") {
+  cflags = [
+    "-include",
+    rebase_path("$target_gen_dir/names.h", root_build_dir),
+  ]
 }
 
 json_features("addons_features") {
@@ -130,6 +156,8 @@ source_set("library") {
     "//chrome/renderer/extensions/api/tabs_hooks_delegate.h",
     "ahead.cc",
     "ahead.h",
+    "back.cc",
+    "back.h",
     "badge.cc",
     "badge.h",
     "capture.cc",
@@ -165,6 +193,9 @@ source_set("library") {
     "floating.h",
     "fonts.cc",
     "fonts.h",
+    "front.cc",
+    "front.h",
+    "front_mac.mm",
     "host.cc",
     "host.h",
     "keys.cc",
@@ -209,6 +240,8 @@ source_set("library") {
     "sealed_blobs.cc",
     "sealed_files.cc",
     "sealed_files.h",
+    "sent.cc",
+    "sent.h",
     "secure.cc",
     "secure.h",
     "serve.cc",
@@ -234,8 +267,12 @@ source_set("library") {
     "trust.h",
     "visited.cc",
     "visited.h",
+    "words.cc",
+    "words.h",
   ]
+  configs += [ ":near" ]
   deps = [
+    ":bridge",
     ":hidden",
     ":mojom",
     ":addons_features",
@@ -342,6 +379,10 @@ source_set("library") {
     "//ui/native_theme",
     "//url",
     "//v8",
+    "//mojo/core/embedder",
+    "//components/remote_cocoa/app_shim",
+    "//components/remote_cocoa/browser",
+    "//components/remote_cocoa/common:mojo",
   ]
   frameworks = [
     "Cocoa.framework",

@@ -359,6 +359,9 @@ void Arrange(const EngineWindow& wanted) {
                  [&](const Extension& addon) {
                    return List(DescribeTab(contents, &addon));
                  });
+      if (contents->IsLoading()) {
+        Changed(contents, base::DictValue().Set("status", "loading"));
+      }
     } else {
       Tell(context, extensions::events::TABS_ON_ATTACHED, "tabs.onAttached",
            List(NumberOf(contents),

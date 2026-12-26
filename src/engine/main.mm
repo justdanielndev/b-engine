@@ -44,8 +44,10 @@
 #include "content/public/renderer/content_renderer_client.h"
 #include "content/public/utility/content_utility_client.h"
 #include "engine/addons.h"
+#include "engine/back.h"
 #include "engine/client.h"
 #include "engine/engine.h"
+#include "engine/front.h"
 #include "engine/host.h"
 #include "engine/sealed.h"
 #include "engine/sealed_files.h"
@@ -225,19 +227,9 @@ class Main : public content::ContentMainDelegate {
       line->AppendSwitchASCII(switches::kEnableFeatures, kOn);
       line->AppendSwitchASCII(switches::kEnableBlinkFeatures, kWeb);
     }
-    base::FilePath contents;
-    base::PathService::Get(base::FILE_EXE, &contents);
-    for (int i = 0; i < (child ? 9 : 2); ++i) {
-      contents = contents.DirName();
-    }
-    if (contents.BaseName().value() != "Contents") {
+    if (!FindBundles(child || InBack() ? 9 : 2)) {
       return 1;
     }
-    base::apple::SetOverrideOuterBundlePath(contents.DirName());
-    base::apple::SetOverrideFrameworkBundlePath(
-        contents.Append("Frameworks").Append("Engine.framework"));
-    base::apple::SetBaseBundleIDOverride(base::SysNSStringToUTF8(
-        base::apple::OuterBundle().bundleIdentifier));
     base::PathService::OverrideAndCreateIfNeeded(
         content::CHILD_PROCESS_EXE,
         base::apple::FrameworkBundlePath()
@@ -407,6 +399,23 @@ void* NativeView(EngineTab tab) {
 
 }
 
+bool engine::FindBundles(int up) {
+  base::FilePath contents;
+  base::PathService::Get(base::FILE_EXE, &contents);
+  for (int i = 0; i < up; ++i) {
+    contents = contents.DirName();
+  }
+  if (contents.BaseName().value() != "Contents") {
+    return false;
+  }
+  base::apple::SetOverrideOuterBundlePath(contents.DirName());
+  base::apple::SetOverrideFrameworkBundlePath(
+      contents.Append("Frameworks").Append("Engine.framework"));
+  base::apple::SetBaseBundleIDOverride(
+      base::SysNSStringToUTF8(base::apple::OuterBundle().bundleIdentifier));
+  return true;
+}
+
 int EngineRun(const EngineHost* host) {
   static bool used = false;
   if (used || !NSThread.isMainThread || !engine::SetHost(host)) {
@@ -416,6 +425,14 @@ int EngineRun(const EngineHost* host) {
     return 2;
   }
   used = true;
+  if (host->apart) {
+    if (!engine::MakeFrontApplication()) {
+      return 1;
+    }
+    std::string own = NSProcessInfo.processInfo.arguments[0].UTF8String;
+    std::array<const char*, 2> args = {own.c_str(), nullptr};
+    return engine::RunFront(1, args.data());
+  }
   [EngineApplication sharedApplication];
   if (![NSApp isKindOfClass:EngineApplication.class]) {
     return 1;
@@ -427,6 +444,16 @@ int EngineRun(const EngineHost* host) {
 
 extern "C" ENGINE_EXPORT int EngineChild(int argc, const char** argv) {
   for (int i = 1; i < argc; ++i) {
+    if (std::string_view(argv[i]) == "--back") {
+      EngineHost host = {};
+      if (!engine::ReadStart(host) || !engine::SetHost(&host) ||
+          !engine::KeyFits()) {
+        return 1;
+      }
+      [EngineApplication sharedApplication];
+      [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+      return engine::Run(1, argv);
+    }
     if (base::StartsWith(argv[i], "--type=")) {
       return engine::Run(argc, argv);
     }

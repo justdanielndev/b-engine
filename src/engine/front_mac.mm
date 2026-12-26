@@ -1,0 +1,299 @@
+#import <Cocoa/Cocoa.h>
+
+#include <map>
+#include <memory>
+#include <string>
+#include <utility>
+
+#include "base/apple/bundle_locations.h"
+#include "base/apple/foundation_util.h"
+#include "base/apple/scoped_cftyperef.h"
+#include "base/files/file_path.h"
+#include "base/functional/bind.h"
+#include "base/containers/span.h"
+#include "base/no_destructor.h"
+#include "base/strings/string_view_util.h"
+#include "base/strings/sys_string_conversions.h"
+#include "base/task/single_thread_task_runner.h"
+#include "components/remote_cocoa/app_shim/application_bridge.h"
+#import "components/remote_cocoa/app_shim/cr_application.h"
+#include "components/remote_cocoa/app_shim/ns_view_ids.h"
+#include "content/public/browser/remote_cocoa.h"
+#import "content/public/browser/render_widget_host_view_mac_delegate.h"
+#include "content/public/browser/web_contents.h"
+#include "engine/back.h"
+#include "engine/front.h"
+#include "engine/host.h"
+#include "engine/link.mojom.h"
+#include "engine/tab.h"
+#include "mojo/public/cpp/bindings/associated_remote.h"
+#include "ui/accelerated_widget_mac/window_resize_helper_mac.h"
+#include "ui/base/cocoa/views_hostable.h"
+#include "ui/base/resource/resource_bundle.h"
+#include "ui/display/screen.h"
+
+@interface EngineFrontApplication : CrApplication
+@end
+
+@implementation EngineFrontApplication
+
+- (void)terminate:(id)sender {
+  engine::QuitFront();
+}
+
+@end
+
+@interface EnginePlace : NSView
+@end
+
+@implementation EnginePlace
+
+- (void)resizeSubviewsWithOldSize:(NSSize)size {
+  for (NSView* view in self.subviews) {
+    view.frame = self.bounds;
+  }
+}
+
+- (void)didAddSubview:(NSView*)view {
+  view.frame = self.bounds;
+}
+
+@end
+
+namespace engine {
+namespace {
+
+constexpr uint64_t kPlaces = uint64_t{1} << 62;
+
+struct Place {
+  EnginePlace* __strong view;
+  std::unique_ptr<remote_cocoa::ScopedNSViewIdMapping> id;
+};
+
+std::map<EngineTab, Place>& Places() {
+  static base::NoDestructor<std::map<EngineTab, Place>> all;
+  return *all;
+}
+
+mojo::AssociatedRemote<remote_cocoa::mojom::Application>& Cocoa() {
+  static base::NoDestructor<
+      mojo::AssociatedRemote<remote_cocoa::mojom::Application>>
+      remote;
+  return *remote;
+}
+
+class Hosted : public ui::ViewsHostableView::Host {
+ public:
+  Hosted(EngineTab tab, uint64_t place) : tab_(tab), place_(place) {}
+
+  ui::ViewsHostableView* Page() const {
+    Tab* found = Tab::Find(tab_);
+    NSView* view = found ? found->web_contents()
+                               ->GetNativeView()
+                               .GetNativeNSView()
+                         : nil;
+    return [view conformsToProtocol:@protocol(ViewsHostable)]
+               ? [static_cast<NSView<ViewsHostable>*>(view) viewsHostableView]
+               : nullptr;
+  }
+
+  ui::Layer* GetUiLayer() const override { return nullptr; }
+
+  remote_cocoa::mojom::Application* GetRemoteCocoaApplication()
+      const override {
+    return Cocoa().get();
+  }
+
+  uint64_t GetNSViewId() const override { return place_; }
+
+  void OnHostableViewDestroying() override;
+
+  base::ScopedClosureRunner CreateVideoCaptureLock() override {
+    return base::ScopedClosureRunner();
+  }
+
+ private:
+  const EngineTab tab_;
+  const uint64_t place_;
+};
+
+std::map<EngineTab, std::unique_ptr<Hosted>>& HostedPages() {
+  static base::NoDestructor<std::map<EngineTab, std::unique_ptr<Hosted>>> all;
+  return *all;
+}
+
+void Hosted::OnHostableViewDestroying() {
+  if (ui::ViewsHostableView* page = Page()) {
+    page->ViewsHostableDetach();
+  }
+  HostedPages().erase(tab_);
+}
+
+void MakeWidget(uint64_t id,
+                mojo::ScopedInterfaceEndpointHandle host,
+                mojo::ScopedInterfaceEndpointHandle view) {
+  remote_cocoa::CreateRenderWidgetHostNSView(
+      id, std::move(host), std::move(view),
+      base::BindOnce([]() -> NSObject<RenderWidgetHostViewMacDelegate>* {
+        return nil;
+      }));
+}
+
+}
+
+void AttachView(EngineTab tab, uint64_t place, int width, int height) {
+  if (!Cocoa() || HostedPages().contains(tab)) {
+    return;
+  }
+  auto hosted = std::make_unique<Hosted>(tab, place);
+  ui::ViewsHostableView* page = hosted->Page();
+  if (!page) {
+    return;
+  }
+  ui::ViewsHostableView::Host* host = hosted.get();
+  HostedPages()[tab] = std::move(hosted);
+  page->ViewsHostableAttach(host);
+  page->ViewsHostableSetBounds(gfx::Rect(0, 0, width, height), height);
+  page->ViewsHostableSetVisible(true);
+}
+
+void DetachViews() {
+  auto all = std::exchange(HostedPages(), {});
+  for (auto& [tab, hosted] : all) {
+    if (ui::ViewsHostableView* page = hosted->Page()) {
+      page->ViewsHostableDetach();
+    }
+  }
+  Cocoa().reset();
+}
+
+void TakeCocoa(
+    mojo::PendingAssociatedRemote<remote_cocoa::mojom::Application> remote) {
+  Cocoa().reset();
+  Cocoa().Bind(std::move(remote),
+               ui::WindowResizeHelperMac::Get()->task_runner());
+}
+
+mojo::PendingAssociatedRemote<remote_cocoa::mojom::Application> GiveCocoa() {
+  mojo::PendingAssociatedRemote<remote_cocoa::mojom::Application> remote;
+  remote_cocoa::ApplicationBridge* bridge =
+      remote_cocoa::ApplicationBridge::Get();
+  bridge->BindReceiver(remote.InitWithNewEndpointAndPassReceiver());
+  bridge->SetContentNSViewCreateCallbacks(
+      base::BindRepeating(&MakeWidget),
+      base::BindRepeating(&remote_cocoa::CreateWebContentsNSView));
+  return remote;
+}
+
+void* FrontView(EngineTab tab) {
+  Place& place = Places()[tab];
+  if (!place.view) {
+    const uint64_t id = kPlaces + tab;
+    place.view = [[EnginePlace alloc] initWithFrame:NSMakeRect(0, 0, 800, 600)];
+    place.view.autoresizesSubviews = YES;
+    place.id = std::make_unique<remote_cocoa::ScopedNSViewIdMapping>(
+        id, place.view);
+    Words words;
+    words.Int(static_cast<int64_t>(tab));
+    words.Int(static_cast<int64_t>(id));
+    words.Int(800);
+    words.Int(600);
+    Send(kAttach, std::move(words));
+  }
+  return (__bridge void*)place.view;
+}
+
+void DropPlace(EngineTab tab) {
+  auto it = Places().find(tab);
+  if (it != Places().end()) {
+    [it->second.view removeFromSuperview];
+    Places().erase(it);
+  }
+}
+
+void* Floating(EngineTab tab) {
+  return nullptr;
+}
+
+void DeliverRaw(const std::string& text) {}
+
+void RunRaw(const std::string& text) {}
+
+base::FilePath BackProgram() {
+  return base::apple::FrameworkBundlePath()
+      .Append("Helpers")
+      .Append("Engine Helper.app")
+      .Append("Contents")
+      .Append("MacOS")
+      .Append("Engine Helper");
+}
+
+void PrepareFront() {
+  FindBundles(2);
+  remote_cocoa::ApplicationBridge::SetIsOutOfProcessAppShim();
+}
+
+void BeginFront() {
+  ui::ResourceBundle::InitSharedInstanceWithPakPath(
+      base::apple::PathForFrameworkBundleResource("engine.pak"));
+  ui::WindowResizeHelperMac::Get()->Init(
+      base::SingleThreadTaskRunner::GetCurrentDefault());
+  static base::NoDestructor<display::ScopedNativeScreen> screen;
+}
+
+bool MakeFrontApplication() {
+  [EngineFrontApplication sharedApplication];
+  return [NSApp isKindOfClass:EngineFrontApplication.class];
+}
+
+std::string PackImage(void* image) {
+  CGImageRef from = static_cast<CGImageRef>(image);
+  if (!from) {
+    return std::string();
+  }
+  const size_t width = CGImageGetWidth(from);
+  const size_t height = CGImageGetHeight(from);
+  Words words;
+  words.Int(static_cast<int64_t>(width));
+  words.Int(static_cast<int64_t>(height));
+  std::string pixels(width * height * 4, 0);
+  base::apple::ScopedCFTypeRef<CGColorSpaceRef> space(
+      CGColorSpaceCreateWithName(kCGColorSpaceSRGB));
+  base::apple::ScopedCFTypeRef<CGContextRef> context(CGBitmapContextCreate(
+      pixels.data(), width, height, 8, width * 4, space.get(),
+      kCGImageAlphaPremultipliedLast));
+  if (!context) {
+    return std::string();
+  }
+  CGContextDrawImage(context.get(), CGRectMake(0, 0, width, height), from);
+  words.Text(pixels);
+  const mojo_base::BigBuffer raw = words.Take();
+  return std::string(base::as_string_view(base::span<const uint8_t>(raw)));
+}
+
+void* UnpackImage(const std::string& packed) {
+  Reader read(base::as_byte_span(packed));
+  const size_t width = static_cast<size_t>(read.Int());
+  const size_t height = static_cast<size_t>(read.Int());
+  const std::string pixels = read.Text();
+  if (!read.good() || !width || !height ||
+      pixels.size() != width * height * 4) {
+    return nullptr;
+  }
+  base::apple::ScopedCFTypeRef<CFDataRef> data(
+      CFDataCreate(nullptr, reinterpret_cast<const UInt8*>(pixels.data()),
+                   static_cast<CFIndex>(pixels.size())));
+  base::apple::ScopedCFTypeRef<CGDataProviderRef> provider(
+      CGDataProviderCreateWithCFData(data.get()));
+  base::apple::ScopedCFTypeRef<CGColorSpaceRef> space(
+      CGColorSpaceCreateWithName(kCGColorSpaceSRGB));
+  return CGImageCreate(width, height, 8, 32, width * 4, space.get(),
+                       kCGImageAlphaPremultipliedLast, provider.get(), nullptr,
+                       false, kCGRenderingIntentDefault);
+}
+
+void DropImage(void* image) {
+  CGImageRelease(static_cast<CGImageRef>(image));
+}
+
+}

@@ -2008,6 +2008,26 @@ uint32_t EngineGet(EngineTab tab) {
   return found ? found->State() : 0;
 }
 
+size_t EngineTabs(char* out, size_t room) {
+  base::ListValue all;
+  engine::Tab::ForEach(base::BindRepeating(
+      [](base::ListValue* all, content::WebContents* contents) {
+        all->Append(
+            base::DictValue()
+                .Set("tab", base::NumberToString(
+                                engine::Tab::IdOf(contents)))
+                .Set("private",
+                     contents->GetBrowserContext()->IsOffTheRecord())
+                .Set("address", contents->GetLastCommittedURL().spec()));
+      },
+      base::Unretained(&all)));
+  const std::string text = base::WriteJson(all).value_or(std::string());
+  if (out) {
+    text.copy(out, std::min(room, text.size()));
+  }
+  return text.size();
+}
+
 size_t EngineRead(EngineTab tab, EngineChange what, char* out, size_t room) {
   engine::Tab* found = engine::Tab::Find(tab);
   if (!found) {

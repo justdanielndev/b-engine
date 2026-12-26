@@ -400,6 +400,7 @@ typedef struct {
   bool (*_Nonnull swiped)(EngineTab tab, EngineSwipe swipe, double x);
   bool (*_Nonnull want)(const EngineWant* _Nonnull want);
   void (*_Nonnull addon)(EngineText id, EngineTab tab);
+  bool apart;
 } EngineHost;
 
 typedef void (*EngineImageDone)(void* _Nullable context, EngineText png);
@@ -411,6 +412,7 @@ ENGINE_EXPORT EngineTab EngineOpen(bool secret);
 ENGINE_EXPORT EngineTab EngineOpenAlone(void);
 ENGINE_EXPORT EngineTab EngineOpenSpace(EngineText name);
 ENGINE_EXPORT EngineTab EngineReopen(EngineText space, EngineText saved);
+ENGINE_EXPORT size_t EngineTabs(char* _Nullable out, size_t room);
 ENGINE_EXPORT void EngineClose(EngineTab tab);
 ENGINE_EXPORT void* _Nullable EngineView(EngineTab tab);
 ENGINE_EXPORT bool EngineLoad(EngineTab tab, EngineText address);
