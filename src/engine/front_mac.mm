@@ -11,6 +11,7 @@
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/containers/span.h"
+#include "base/memory/raw_ptr.h"
 #include "base/no_destructor.h"
 #include "base/strings/string_view_util.h"
 #include "base/strings/sys_string_conversions.h"
@@ -44,9 +45,21 @@
 @end
 
 @interface EngineStage : NSView
+@property(nonatomic) EngineTab tab;
 @end
 
 @implementation EngineStage
+
+- (void)setFrameSize:(NSSize)size {
+  if (self.tab && !NSEqualSizes(size, self.frame.size)) {
+    engine::Words words;
+    words.Int(static_cast<int64_t>(self.tab));
+    words.Int(static_cast<int64_t>(size.width));
+    words.Int(static_cast<int64_t>(size.height));
+    engine::Send(engine::kPlace, std::move(words));
+  }
+  [super setFrameSize:size];
+}
 
 - (void)resizeSubviewsWithOldSize:(NSSize)size {
   for (NSView* view in self.subviews) {
@@ -84,18 +97,17 @@ mojo::AssociatedRemote<remote_cocoa::mojom::Application>& Cocoa() {
 
 class Hosted : public ui::ViewsHostableView::Host {
  public:
-  Hosted(EngineTab tab, uint64_t place) : tab_(tab), place_(place) {}
+  Hosted(EngineTab tab,
+         uint64_t place,
+         NSView* view,
+         ui::ViewsHostableView* page)
+      : tab_(tab), place_(place), view_(view), page_(page) {}
 
-  ui::ViewsHostableView* Page() const {
-    Tab* found = Tab::Find(tab_);
-    NSView* view = found ? found->web_contents()
-                               ->GetNativeView()
-                               .GetNativeNSView()
-                         : nil;
-    return [view conformsToProtocol:@protocol(ViewsHostable)]
-               ? [static_cast<NSView<ViewsHostable>*>(view) viewsHostableView]
-               : nullptr;
+  void Fit(int width, int height) {
+    view_.frame = NSMakeRect(0, 0, width, height);
   }
+
+  ui::ViewsHostableView* page() const { return page_; }
 
   ui::Layer* GetUiLayer() const override { return nullptr; }
 
@@ -115,6 +127,8 @@ class Hosted : public ui::ViewsHostableView::Host {
  private:
   const EngineTab tab_;
   const uint64_t place_;
+  NSView* __weak view_;
+  const raw_ptr<ui::ViewsHostableView> page_;
 };
 
 std::map<EngineTab, std::unique_ptr<Hosted>>& HostedPages() {
@@ -123,9 +137,7 @@ std::map<EngineTab, std::unique_ptr<Hosted>>& HostedPages() {
 }
 
 void Hosted::OnHostableViewDestroying() {
-  if (ui::ViewsHostableView* page = Page()) {
-    page->ViewsHostableDetach();
-  }
+  page_->ViewsHostableDetach();
   HostedPages().erase(tab_);
 }
 
@@ -145,24 +157,36 @@ void AttachView(EngineTab tab, uint64_t place, int width, int height) {
   if (!Cocoa() || HostedPages().contains(tab)) {
     return;
   }
-  auto hosted = std::make_unique<Hosted>(tab, place);
-  ui::ViewsHostableView* page = hosted->Page();
+  Tab* found = Tab::Find(tab);
+  NSView* view =
+      found ? found->web_contents()->GetNativeView().GetNativeNSView() : nil;
+  if (![view conformsToProtocol:@protocol(ViewsHostable)]) {
+    return;
+  }
+  ui::ViewsHostableView* page =
+      [static_cast<NSView<ViewsHostable>*>(view) viewsHostableView];
   if (!page) {
     return;
   }
-  ui::ViewsHostableView::Host* host = hosted.get();
+  auto hosted = std::make_unique<Hosted>(tab, place, view, page);
+  Hosted* host = hosted.get();
   HostedPages()[tab] = std::move(hosted);
+  host->Fit(width, height);
   page->ViewsHostableAttach(host);
-  page->ViewsHostableSetBounds(gfx::Rect(0, 0, width, height), height);
   page->ViewsHostableSetVisible(true);
+}
+
+void PlaceView(EngineTab tab, int width, int height) {
+  auto it = HostedPages().find(tab);
+  if (it != HostedPages().end()) {
+    it->second->Fit(width, height);
+  }
 }
 
 void DetachViews() {
   auto all = std::exchange(HostedPages(), {});
   for (auto& [tab, hosted] : all) {
-    if (ui::ViewsHostableView* page = hosted->Page()) {
-      page->ViewsHostableDetach();
-    }
+    hosted->page()->ViewsHostableDetach();
   }
   Cocoa().reset();
 }
@@ -199,6 +223,7 @@ void* FrontView(EngineTab tab) {
     words.Int(800);
     words.Int(600);
     Send(kAttach, std::move(words));
+    place.view.tab = tab;
   }
   return (__bridge void*)place.view;
 }

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -201,6 +202,24 @@ std::map<EngineRequest, Place>& Places() {
   static base::NoDestructor<std::map<EngineRequest, Place>> places;
   return *places;
 }
+
+class Had : public content::DocumentUserData<Had> {
+ public:
+  ~Had() override = default;
+
+  bool Add(EngineRequest script) { return scripts_.insert(script).second; }
+
+ private:
+  friend class content::DocumentUserData<Had>;
+  explicit Had(content::RenderFrameHost* frame)
+      : content::DocumentUserData<Had>(frame) {}
+
+  std::set<EngineRequest> scripts_;
+
+  DOCUMENT_USER_DATA_KEY_DECL();
+};
+
+DOCUMENT_USER_DATA_KEY_IMPL(Had);
 
 void Said(EngineRequest page, base::Value value) {
   auto found = Places().find(page);
@@ -1353,7 +1372,25 @@ void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
   Changed(EngineProblem | EngineShield | EngineMotion);
 }
 
+void DropScripts() {
+  Scripts().clear();
+  Places().clear();
+}
+
+void Tab::CatchUp() {
+  contents_->GetPrimaryMainFrame()->ForEachRenderFrameHost(
+      [this](content::RenderFrameHost* frame) {
+        if (frame->IsDOMContentLoaded()) {
+          RunScripts(frame, false);
+        }
+      });
+}
+
 void Tab::DOMContentLoaded(content::RenderFrameHost* frame) {
+  RunScripts(frame, true);
+}
+
+void Tab::RunScripts(content::RenderFrameHost* frame, bool again) {
   if (!frame->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() || locked_ ||
       frame->IsErrorDocument()) {
     return;
@@ -1361,7 +1398,8 @@ void Tab::DOMContentLoaded(content::RenderFrameHost* frame) {
   const bool secret = frame->GetBrowserContext()->IsOffTheRecord();
   for (const auto& [id, script] : Scripts()) {
     if ((script.frames || frame->IsInPrimaryMainFrame()) &&
-        (script.secret || !secret)) {
+        (script.secret || !secret) &&
+        (Had::GetOrCreateForCurrentDocument(frame)->Add(id) || again)) {
       if (Places().size() > kMostPlaces) {
         std::erase_if(Places(), [](const auto& entry) {
           return !entry.second.frame.AsRenderFrameHostIfValid();
@@ -2074,6 +2112,15 @@ EngineRequest EngineAddScript(EngineText code, bool frames, bool secret) {
 void EngineRemoveScript(EngineRequest script) {
   CHECK_CURRENTLY_ON(content::BrowserThread::UI);
   engine::Scripts().erase(script);
+}
+
+void EngineRunScripts(void) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  engine::Tab::ForEach(base::BindRepeating([](content::WebContents* contents) {
+    if (engine::Tab* tab = engine::Tab::Find(engine::Tab::IdOf(contents))) {
+      tab->CatchUp();
+    }
+  }));
 }
 
 void EngineSay(EngineRequest page, EngineText code) {

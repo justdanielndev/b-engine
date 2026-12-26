@@ -58,6 +58,7 @@ class Tab : public content::WebContentsDelegate,
   ~Tab() override;
 
   bool Load(std::string_view address);
+  void CatchUp();
   void Expect(std::string_view address, bool load);
   void Do(EngineAction action);
   uint32_t State();
@@ -197,6 +198,7 @@ class Tab : public content::WebContentsDelegate,
   void NavigationListPruned(const content::PrunedDetails& details) override;
   void NavigationEntriesDeleted() override;
   void DOMContentLoaded(content::RenderFrameHost* frame) override;
+  void RunScripts(content::RenderFrameHost* frame, bool again);
   void PrimaryMainFrameRenderProcessGone(
       base::TerminationStatus status) override;
   void OnAudioStateChanged(bool audible) override;
@@ -261,6 +263,8 @@ class Tab : public content::WebContentsDelegate,
 bool KeepsShots();
 std::unique_ptr<content::CommitDeferringCondition> MakeShooter(
     content::NavigationHandle& handle);
+
+void DropScripts();
 
 }
 

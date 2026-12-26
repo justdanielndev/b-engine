@@ -517,6 +517,8 @@ void Client::ConfigureNetworkContextParams(
     params->encryption_provider = SealCache();
   }
   params->file_paths->cookie_database_name = base::FilePath("Cookies");
+  params->file_paths->reporting_and_nel_store_database_name =
+      base::FilePath("Reports");
   params->file_paths->http_server_properties_file_name =
       base::FilePath("Servers");
   params->file_paths->transport_security_persister_file_name =

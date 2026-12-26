@@ -147,6 +147,8 @@ source_set("library") {
     "addons_page.cc",
     "addons_page.h",
     "addons_privacy.cc",
+    "addons_program.cc",
+    "addons_program.h",
     "addons_requests.cc",
     "addons_tabs.cc",
     "addons_web.cc",

@@ -18,6 +18,7 @@ void Dispatch(uint32_t what, Reader& in, Words& out, Later later);
 EngineHost MakeBackHost();
 void RunRaw(const std::string& text);
 void AttachView(EngineTab tab, uint64_t place, int width, int height);
+void PlaceView(EngineTab tab, int width, int height);
 void DetachViews();
 
 }

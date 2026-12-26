@@ -49,6 +49,7 @@ EngineRequest Ask(EngineTab tab,
                   std::string_view detail,
                   Answer answer);
 EngineRequest Expect(EngineTab tab, Reply reply);
+void AskAll();
 void Update(EngineRequest request, std::string_view detail);
 void Forget(EngineRequest request);
 void ForgetQuestions(EngineTab tab);

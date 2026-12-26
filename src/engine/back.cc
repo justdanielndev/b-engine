@@ -84,6 +84,7 @@ class Door : public mojom::Back {
  private:
   void Left() {
     DetachViews();
+    DropScripts();
     front_.reset();
     receiver_.reset();
     connection_.reset();
@@ -113,7 +114,11 @@ class Door : public mojom::Back {
     front_.Bind(std::move(front));
     seen_ = 0;
     sent_.Clear();
-    std::move(callback).Run(!std::exchange(used_, true));
+    const bool fresh = !std::exchange(used_, true);
+    std::move(callback).Run(fresh);
+    if (!fresh) {
+      AskAll();
+    }
   }
 
   void Send(uint64_t number,
@@ -143,6 +148,15 @@ class Door : public mojom::Back {
       const int height = static_cast<int>(in.Int());
       if (in.good()) {
         AttachView(tab, place, width, height);
+      }
+      return;
+    }
+    if (what == kPlace) {
+      const EngineTab tab = static_cast<EngineTab>(in.Int());
+      const int width = static_cast<int>(in.Int());
+      const int height = static_cast<int>(in.Int());
+      if (in.good()) {
+        PlaceView(tab, width, height);
       }
       return;
     }

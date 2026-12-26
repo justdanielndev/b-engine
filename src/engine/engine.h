@@ -208,6 +208,7 @@ typedef enum : uint32_t {
   EngineAskDanger,
   EngineAskAddon,
   EngineAskAway,
+  EngineAskProgram,
 } EngineQuestion;
 
 typedef enum : uint32_t {
@@ -489,6 +490,7 @@ ENGINE_EXPORT EngineRequest EngineAddScript(EngineText code,
                                             bool frames,
                                             bool secret);
 ENGINE_EXPORT void EngineRemoveScript(EngineRequest script);
+ENGINE_EXPORT void EngineRunScripts(void);
 ENGINE_EXPORT void EngineMenuDo(EngineTab tab, EngineMenuAction action);
 ENGINE_EXPORT void EngineSeek(EngineTab tab, double seconds);
 ENGINE_EXPORT void EngineVolume(EngineTab tab, double volume);

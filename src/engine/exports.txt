@@ -98,3 +98,4 @@ _EngineAskAgain
 _EngineSweep
 _EngineUnsaved
 _EngineTabs
+_EngineRunScripts

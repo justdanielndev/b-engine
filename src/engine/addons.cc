@@ -55,6 +55,7 @@
 #include "engine/addons_calls.h"
 #include "engine/addons_common.h"
 #include "engine/addons_inside.h"
+#include "engine/addons_program.h"
 #include "engine/client.h"
 #include "engine/engine.h"
 #include "engine/fence.h"
@@ -437,7 +438,20 @@ class Messages : public extensions::MessagingDelegate {
   PolicyPermission IsNativeMessagingHostAllowed(
       BrowserContext* context,
       const std::string& name) override {
-    return PolicyPermission::DISALLOW;
+    return PolicyPermission::ALLOW_ALL;
+  }
+
+  std::unique_ptr<extensions::MessagePort> CreateReceiverForNativeApp(
+      BrowserContext* context,
+      base::WeakPtr<extensions::MessagePort::ChannelDelegate> channel,
+      content::RenderFrameHost* source,
+      const extensions::ExtensionId& addon,
+      const extensions::PortId& port,
+      const std::string& name,
+      bool all,
+      const extensions::SigningCertificates& certificates,
+      std::string* problem) override {
+    return OpenProgram(context, std::move(channel), addon, port, name);
   }
 
   std::optional<base::DictValue> MaybeGetTabInfo(

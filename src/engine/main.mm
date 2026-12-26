@@ -167,7 +167,7 @@ constexpr char kOff[] =
     "AttributionReporting,FencedFrames,PrivacySandboxAdsAPIsOverride,"
     "TopicsAPI,PrivateStateTokens,AIPromptAPI,AISummarizationAPI,"
     "TranslationAPI,LanguageDetectionAPI,AIWriterAPI,AIRewriterAPI,"
-    "AIProofreadingAPI,WebOTP,WebPayments,NetworkErrorLogging,Reporting";
+    "AIProofreadingAPI,WebOTP,WebPayments";
 
 constexpr char kOn[] =
     "WebContentsDiscard,HideDelegatedFrameHostMac,AdjustGpuProcessPriority,"
@@ -409,6 +409,9 @@ bool engine::FindBundles(int up) {
     return false;
   }
   base::apple::SetOverrideOuterBundlePath(contents.DirName());
+  if (InBack()) {
+    base::apple::SetOverrideMainBundlePath(contents.DirName());
+  }
   base::apple::SetOverrideFrameworkBundlePath(
       contents.Append("Frameworks").Append("Engine.framework"));
   base::apple::SetBaseBundleIDOverride(

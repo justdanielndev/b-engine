@@ -23,6 +23,7 @@ inline constexpr char kBack[] = "back";
 inline constexpr uint32_t kRaw = 1u << 30;
 inline constexpr uint32_t kFacts = kRaw + 1;
 inline constexpr uint32_t kAttach = kRaw + 2;
+inline constexpr uint32_t kPlace = kRaw + 3;
 
 bool InFront();
 int RunFront(int argc, const char** argv);

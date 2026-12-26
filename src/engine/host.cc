@@ -36,6 +36,8 @@ struct Question {
   std::optional<EngineQuestion> kind;
   Answer answer;
   Reply reply;
+  std::string site;
+  std::string detail;
 };
 
 State& GetState() {
@@ -171,21 +173,40 @@ EngineRequest Ask(EngineTab tab,
         FROM_HERE, base::BindOnce(std::move(answer), false, std::string(kLater)));
     return request;
   }
-  Questions().emplace(request, Question{tab, question, std::move(answer), {}});
+  Questions().emplace(request,
+                      Question{tab, question, std::move(answer), {},
+                               std::string(site), std::string(detail)});
   base::AutoReset<bool> asking(&Asking(), true);
   Host().ask(tab, request, question, Text(site), Text(detail));
   return request;
 }
 
+void AskAll() {
+  std::vector<EngineRequest> all;
+  for (const auto& [request, question] : Questions()) {
+    all.push_back(request);
+  }
+  for (const EngineRequest request : all) {
+    auto it = Questions().find(request);
+    if (it != Questions().end() && it->second.kind) {
+      const std::string site = it->second.site;
+      const std::string detail = it->second.detail;
+      Host().ask(it->second.tab, request, *it->second.kind, Text(site),
+                 Text(detail));
+    }
+  }
+}
+
 EngineRequest Expect(EngineTab tab, Reply reply) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
   const EngineRequest request = NextRequest();
-  Questions().emplace(request, Question{tab, std::nullopt, {}, std::move(reply)});
+  Questions().emplace(request, Question{tab, std::nullopt, {}, std::move(reply), {}, {}});
   return request;
 }
 
 void Update(EngineRequest request, std::string_view detail) {
-  if (Questions().contains(request)) {
+  if (auto it = Questions().find(request); it != Questions().end()) {
+    it->second.detail = std::string(detail);
     base::AutoReset<bool> asking(&Asking(), true);
     Host().updated(request, Text(detail));
   }

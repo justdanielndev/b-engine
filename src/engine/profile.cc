@@ -39,6 +39,7 @@
 #include "content/public/browser/zoom_level_delegate.h"
 #include "engine/addons.h"
 #include "engine/addons_inside.h"
+#include "engine/addons_program.h"
 #include "engine/client.h"
 #include "engine/host.h"
 #include "engine/tab.h"
@@ -49,6 +50,7 @@
 #include "net/cookies/cookie_options.h"
 #include "net/cookies/cookie_partition_key_collection.h"
 #include "net/http/http_content_disposition.h"
+#include "services/network/public/mojom/clear_data_filter.mojom.h"
 #include "services/network/public/mojom/cookie_manager.mojom.h"
 #include "services/network/public/mojom/network_context.mojom.h"
 #include "third_party/blink/public/common/notifications/notification_resources.h"
@@ -739,6 +741,8 @@ void EngineAskAgain(EngineText host) {
           ->AskAgain(engine::View(host));
     }
   }
+  engine::ForgetPrograms(engine::Client::Get()->profile(false),
+                         engine::View(host));
 }
 
 void EngineClear(EngineText site, bool data, bool cache, double seconds) {
@@ -763,9 +767,21 @@ void EngineClear(EngineText site, bool data, bool cache, double seconds) {
             },
             domain));
     profile->ForEachLoadedStoragePartition(
-        [](content::StoragePartition* partition) {
-          partition->GetNetworkContext()->CloseIdleConnections(
-              base::DoNothing());
+        [&domain](content::StoragePartition* partition) {
+          network::mojom::NetworkContext* web = partition->GetNetworkContext();
+          web->CloseIdleConnections(base::DoNothing());
+          auto which = [&domain] {
+            return domain.empty()
+                       ? nullptr
+                       : network::mojom::ClearDataFilter::New(
+                             network::mojom::ClearDataFilter::Type::
+                                 DELETE_MATCHES,
+                             std::vector<std::string>{domain},
+                             std::vector<url::Origin>());
+          };
+          web->ClearReportingCacheReports(which(), base::DoNothing());
+          web->ClearReportingCacheClients(which(), base::DoNothing());
+          web->ClearNetworkErrorLogging(which(), base::DoNothing());
         });
     what |= Remover::DATA_TYPE_COOKIES | Remover::DATA_TYPE_DOM_STORAGE;
   }
