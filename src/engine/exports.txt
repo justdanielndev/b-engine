@@ -99,3 +99,10 @@ _EngineSweep
 _EngineUnsaved
 _EngineTabs
 _EngineRunScripts
+_EngineScreens
+_EngineCastTo
+_EngineCastSay
+_EngineCastEnd
+_EngineMirror
+_EngineMirrorSay
+_EngineMirrorEnd

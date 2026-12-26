@@ -20,6 +20,8 @@
 #include "engine/front.h"
 #include "engine/host.h"
 #include "engine/link.mojom.h"
+#include "engine/mirror.h"
+#include "engine/screens.h"
 #include "engine/sent.h"
 #include "engine/tab.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
@@ -85,6 +87,8 @@ class Door : public mojom::Back {
   void Left() {
     DetachViews();
     DropScripts();
+    Screens::Drop();
+    DropMirrors();
     front_.reset();
     receiver_.reset();
     connection_.reset();

@@ -38,6 +38,9 @@ class Client : public AddonClient,
   ~Client() override;
 
   content::FeatureObserverClient* GetFeatureObserverClient() override;
+  content::ControllerPresentationServiceDelegate*
+  GetControllerPresentationServiceDelegate(
+      content::WebContents* contents) override;
   void Start();
   void Sweep(std::string_view kept);
   void Stop();

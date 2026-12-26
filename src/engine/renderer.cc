@@ -25,6 +25,7 @@
 #include "chrome/renderer/loadtimes_bindings.h"
 #include "components/network_hints/renderer/web_prescient_networking_impl.h"
 #include "components/printing/renderer/print_render_frame_helper.h"
+#include "components/mirroring/service/mirroring_service.h"
 #include "components/services/print_compositor/print_compositor_impl.h"
 #include "components/spellcheck/renderer/spellcheck.h"
 #include "components/spellcheck/renderer/spellcheck_provider.h"
@@ -731,6 +732,12 @@ auto RunCompositor(
 class Utility : public content::ContentUtilityClient {
  public:
   void RegisterMainThreadServices(mojo::ServiceFactory& services) override {
+    services.Add(+[](mojo::PendingReceiver<mirroring::mojom::MirroringService>
+                         receiver) {
+      return std::make_unique<mirroring::MirroringService>(
+          std::move(receiver),
+          content::UtilityThread::Get()->GetIOTaskRunner());
+    });
     services.Add(RunCompositor);
   }
 };

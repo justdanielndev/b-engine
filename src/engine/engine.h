@@ -209,7 +209,18 @@ typedef enum : uint32_t {
   EngineAskAddon,
   EngineAskAway,
   EngineAskProgram,
+  EngineAskCast,
 } EngineQuestion;
+
+typedef enum : uint32_t {
+  EngineCastWanted,
+  EngineCastSaid,
+  EngineCastLeft,
+  EngineCastEnded,
+  EngineCastStream,
+  EngineCastRuns,
+  EngineCastFailed,
+} EngineCast;
 
 typedef enum : uint32_t {
   EngineDoNotSell,
@@ -401,6 +412,10 @@ typedef struct {
   bool (*_Nonnull swiped)(EngineTab tab, EngineSwipe swipe, double x);
   bool (*_Nonnull want)(const EngineWant* _Nonnull want);
   void (*_Nonnull addon)(EngineText id, EngineTab tab);
+  void (*_Nonnull play)(EngineTab tab,
+                        EngineRequest request,
+                        EngineCast what,
+                        EngineText text);
   bool apart;
   void (*_Nullable lost)(void);
 } EngineHost;
@@ -491,6 +506,18 @@ ENGINE_EXPORT EngineRequest EngineAddScript(EngineText code,
                                             bool secret);
 ENGINE_EXPORT void EngineRemoveScript(EngineRequest script);
 ENGINE_EXPORT void EngineRunScripts(void);
+ENGINE_EXPORT void EngineScreens(bool any);
+ENGINE_EXPORT bool EngineCastTo(EngineTab tab);
+ENGINE_EXPORT void EngineCastSay(EngineRequest request, EngineText text);
+ENGINE_EXPORT void EngineCastEnd(EngineRequest request, bool over);
+ENGINE_EXPORT EngineRequest EngineMirror(EngineTab tab,
+                                         EngineText address,
+                                         EngineText name,
+                                         EngineText to);
+ENGINE_EXPORT void EngineMirrorSay(EngineRequest request,
+                                   EngineText space,
+                                   EngineText text);
+ENGINE_EXPORT void EngineMirrorEnd(EngineRequest request);
 ENGINE_EXPORT void EngineMenuDo(EngineTab tab, EngineMenuAction action);
 ENGINE_EXPORT void EngineSeek(EngineTab tab, double seconds);
 ENGINE_EXPORT void EngineVolume(EngineTab tab, double volume);

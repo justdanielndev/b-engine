@@ -79,6 +79,7 @@
 #include "engine/route.h"
 #include "engine/safety.h"
 #include "engine/saver.h"
+#include "engine/screens.h"
 #include "engine/secure.h"
 #include "engine/serve.h"
 #include "engine/share.h"
@@ -942,6 +943,16 @@ void Client::AppendExtraCommandLineSwitches(base::CommandLine* line,
 
 void Client::RenderProcessWillLaunch(content::RenderProcessHost* process) {
   SaveEnergyIn(process);
+}
+
+content::ControllerPresentationServiceDelegate*
+Client::GetControllerPresentationServiceDelegate(
+    content::WebContents* contents) {
+  if (!Tab::Find(Tab::IdOf(contents))) {
+    return nullptr;
+  }
+  Screens::CreateForWebContents(contents);
+  return Screens::FromWebContents(contents);
 }
 
 content::FeatureObserverClient* Client::GetFeatureObserverClient() {
