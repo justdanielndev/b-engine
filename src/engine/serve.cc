@@ -141,6 +141,14 @@ class Served : public network::mojom::URLLoader {
     return waiting_;
   }
 
+  void Leave() {
+    if (!started_ && request_.method != "GET" && request_.method != "HEAD") {
+      Finish(net::ERR_CONNECTION_CLOSED);
+      return;
+    }
+    End(false);
+  }
+
   void End(bool ok) {
     if (ended_) {
       return;
@@ -410,7 +418,7 @@ void ServeNothing() {
   }
   for (const EngineRequest request : all) {
     if (Served* served = Find(request)) {
-      served->End(false);
+      served->Leave();
     }
   }
 }

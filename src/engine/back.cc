@@ -152,6 +152,7 @@ class Door : public mojom::Back {
     const bool fresh = !std::exchange(used_, true);
     std::move(callback).Run(fresh);
     if (!fresh) {
+      LeaveReplies();
       AskAll();
     }
   }
