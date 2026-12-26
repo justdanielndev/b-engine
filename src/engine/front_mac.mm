@@ -14,6 +14,7 @@
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/containers/span.h"
+#include "base/containers/to_vector.h"
 #include "base/memory/raw_ptr.h"
 #include "base/no_destructor.h"
 #include "base/strings/string_view_util.h"
@@ -36,6 +37,7 @@
 #include "mojo/public/cpp/bindings/associated_remote.h"
 #include "ui/accelerated_widget_mac/display_ca_layer_tree.h"
 #include "ui/accelerated_widget_mac/window_resize_helper_mac.h"
+#import "ui/base/cocoa/remote_accessibility_api.h"
 #include "ui/base/cocoa/views_hostable.h"
 #include "ui/base/resource/resource_bundle.h"
 #include "ui/display/screen.h"
@@ -78,6 +80,7 @@
 
 @interface EngineStage : NSView
 @property(nonatomic) EngineTab tab;
+@property(nonatomic, strong) id far;
 @end
 
 @implementation EngineStage
@@ -91,6 +94,35 @@
     engine::Send(engine::kPlace, std::move(words));
   }
   [super setFrameSize:size];
+}
+
+- (void)viewDidMoveToWindow {
+  [super viewDidMoveToWindow];
+  if (self.tab && self.window) {
+    const std::vector<uint8_t> me =
+        ui::RemoteAccessibility::GetTokenForLocalElement(self);
+    const std::vector<uint8_t> window =
+        ui::RemoteAccessibility::GetTokenForLocalElement(self.window);
+    engine::Words words;
+    words.Int(static_cast<int64_t>(self.tab));
+    words.Text(base::as_string_view(base::span<const uint8_t>(me)));
+    words.Text(base::as_string_view(base::span<const uint8_t>(window)));
+    engine::Send(engine::kEars, std::move(words));
+  }
+}
+
+- (NSArray*)accessibilityChildren {
+  return self.far ? @[ self.far ] : [super accessibilityChildren];
+}
+
+- (id)accessibilityHitTest:(NSPoint)point {
+  return self.far ? [self.far accessibilityHitTest:point]
+                  : [super accessibilityHitTest:point];
+}
+
+- (id)accessibilityFocusedUIElement {
+  return self.far ? [self.far accessibilityFocusedUIElement]
+                  : [super accessibilityFocusedUIElement];
 }
 
 - (void)resizeSubviewsWithOldSize:(NSSize)size {
@@ -455,6 +487,48 @@ void TakeNative(uint32_t what, Reader& in) {
     auto it = Panes().find(tab);
     if (in.good() && it != Panes().end()) {
       [it->second.view open:boxes];
+    }
+    return;
+  }
+  if (what == kEars) {
+    const EngineTab tab = static_cast<EngineTab>(in.Int());
+    const std::string stage = in.Text();
+    const std::string window = in.Text();
+    Tab* found = in.good() ? Tab::Find(tab) : nullptr;
+    if (!found) {
+      return;
+    }
+    [NSAccessibilityRemoteUIElement setRemoteUIApp:YES];
+    NSAccessibilityRemoteUIElement* above =
+        ui::RemoteAccessibility::GetRemoteElementFromToken(
+            base::ToVector(base::as_byte_span(stage)));
+    NSAccessibilityRemoteUIElement* around =
+        ui::RemoteAccessibility::GetRemoteElementFromToken(
+            base::ToVector(base::as_byte_span(window)));
+    above.windowUIElement = around;
+    above.topLevelUIElement = around;
+    NSView* view = found->web_contents()->GetNativeView().GetNativeNSView();
+    view.accessibilityElement = YES;
+    view.accessibilityRole = NSAccessibilityGroupRole;
+    view.accessibilityParent = above;
+    const std::vector<uint8_t> token =
+        ui::RemoteAccessibility::GetTokenForLocalElement(view);
+    Words words;
+    words.Int(static_cast<int64_t>(tab));
+    words.Int(getpid());
+    words.Text(base::as_string_view(base::span<const uint8_t>(token)));
+    Tell(kEarsHere, std::move(words));
+    return;
+  }
+  if (what == kEarsHere) {
+    const EngineTab tab = static_cast<EngineTab>(in.Int());
+    const int pid = static_cast<int>(in.Int());
+    const std::string token = in.Text();
+    auto it = Places().find(tab);
+    if (in.good() && it != Places().end()) {
+      [NSAccessibilityRemoteUIElement registerRemoteUIProcessIdentifier:pid];
+      it->second.view.far = ui::RemoteAccessibility::GetRemoteElementFromToken(
+          base::ToVector(base::as_byte_span(token)));
     }
     return;
   }

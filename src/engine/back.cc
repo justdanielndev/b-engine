@@ -170,7 +170,8 @@ class Door : public mojom::Back {
       RunRaw(in.Text());
       return;
     }
-    if (what == kFloatSize || what == kVoice || what == kPaneHere) {
+    if (what == kFloatSize || what == kVoice || what == kPaneHere ||
+        what == kEars) {
       TakeNative(what, in);
       return;
     }

@@ -279,7 +279,8 @@ class Link : public mojom::Front {
       DeliverRaw(in.Text());
       return;
     }
-    if (what == kKey || what == kFloat || what == kPane) {
+    if (what == kKey || what == kFloat || what == kPane ||
+        what == kEarsHere) {
       TakeNative(what, in);
       return;
     }
