@@ -583,7 +583,7 @@ bool Client::CanCreateWindow(content::RenderFrameHost* opener,
                              bool opener_suppressed,
                              bool* no_javascript_access) {
   *no_javascript_access = false;
-  if (clicked || popup_sites_.contains(source)) {
+  if (clicked || popup_sites_.contains(source.host())) {
     return true;
   }
   if (Tab* tab =
@@ -1043,11 +1043,11 @@ void Client::AllowStorage(content::RenderFrameHost* frame,
       ContentSettingsType::STORAGE_ACCESS, list, base::DoNothing());
 }
 
-void Client::AllowPopups(const url::Origin& site, bool allow) {
+void Client::AllowPopups(const std::string& host, bool allow) {
   if (allow) {
-    popup_sites_.insert(site);
+    popup_sites_.insert(host);
   } else {
-    popup_sites_.erase(site);
+    popup_sites_.erase(host);
   }
 }
 
@@ -1187,6 +1187,6 @@ void EngineAllowPopups(EngineText site, bool allow) {
   CHECK_CURRENTLY_ON(content::BrowserThread::UI);
   const GURL url(engine::View(site));
   if (url.SchemeIsHTTPOrHTTPS()) {
-    engine::Client::Get()->AllowPopups(url::Origin::Create(url), allow);
+    engine::Client::Get()->AllowPopups(url.GetHost(), allow);
   }
 }
