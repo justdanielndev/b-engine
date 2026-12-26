@@ -1,0 +1,8 @@
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ arm64-macos ]
+install-name:    '@executable_path/../../../../Engine'
+exports:
+  - targets:         [ arm64-macos ]
+    symbols:         [ _EngineChild ]
+...

@@ -496,14 +496,28 @@ bundle_data("helpers") {
   outputs = [ "{{bundle_contents_dir}}/Helpers/{{source_file_part}}" ]
 }
 
+shared_library("box") {
+  sources = [ "box.cc" ]
+  deps = [
+    "//base/allocator:early_zone_registration_apple",
+    "//sandbox/mac:seatbelt",
+  ]
+  ldflags =
+      [ "-Wl,-install_name,@executable_path/../../../../Libraries/libbox.dylib" ]
+}
+
+bundle_data("libraries") {
+  sources = [ "$root_out_dir/libbox.dylib" ]
+  public_deps = [ ":box" ]
+  outputs = [ "{{bundle_contents_dir}}/Libraries/{{source_file_part}}" ]
+}
+
 foreach(helper, content_mac_helpers) {
   mac_app_bundle("helper_${helper[0]}") {
     output_name = "Engine Helper${helper[2]}"
     sources = [ "helper.cc" ]
-    deps = [
-      "//base/allocator:early_zone_registration_apple",
-      "//sandbox/mac:seatbelt",
-    ]
+    deps = [ ":box" ]
+    libs = [ "//engine/engine.tbd" ]
     info_plist = "helper.plist"
     extra_substitutions = [ "HELPER_ID=engine.helper${helper[1]}" ]
   }
@@ -515,6 +529,7 @@ mac_framework_bundle("engine") {
   framework_contents = [
     "Headers",
     "Helpers",
+    "Libraries",
     "Modules",
     "Resources",
   ]
@@ -523,6 +538,7 @@ mac_framework_bundle("engine") {
   bundle_deps = [
     ":headers",
     ":helpers",
+    ":libraries",
     ":modules",
     ":resources",
   ]
