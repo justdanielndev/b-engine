@@ -240,6 +240,14 @@ ExtensionsBrowserClient::CreateUpdateClientConfigurator(
          '    in += todo;\n'
          '    in_len -= todo;\n'),
     ],
+    'base/apple/foundation_util.mm': [
+        ('  NSBundle* bundle = apple::FrameworkBundle();\n'
+         '  NSURL* resource_url = [bundle URLForResource:@(resource_name)\n'
+         '                                 withExtension:nil];\n'
+         '  return NSURLToFilePath(resource_url);\n',
+         '  return apple::FrameworkBundlePath().Append("Resources").Append(\n'
+         '      resource_name);\n'),
+    ],
     'components/remote_cocoa/app_shim/application_bridge.mm': [
         ('  receiver_.Bind(std::move(receiver),\n',
          '  receiver_.reset();\n  receiver_.Bind(std::move(receiver),\n'),

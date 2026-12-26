@@ -452,6 +452,8 @@ int EngineRun(const EngineHost* host) {
   }
   used = true;
   if (host->apart) {
+    engine::FindBundles(2);
+    engine::StartEarly();
     if (!engine::MakeFrontApplication()) {
       return 1;
     }

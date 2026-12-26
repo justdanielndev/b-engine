@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/functional/bind.h"
 #include "base/json/json_writer.h"
 #include "base/no_destructor.h"
 #include "base/strings/string_split.h"
@@ -18,6 +19,7 @@
 #include "base/strings/stringprintf.h"
 #include "base/task/bind_post_task.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/values.h"
@@ -83,8 +85,31 @@ namespace blink {
 extern void (*g_wanted_keys)(const WebString&);
 }
 
+#if BUILDFLAG(IS_MAC)
+#include <CoreText/CoreText.h>
+
+#include "base/apple/scoped_cftyperef.h"
+#endif
+
 namespace engine {
 namespace {
+
+#if BUILDFLAG(IS_MAC)
+void WarmFonts() {
+  for (CFStringRef name :
+       {CFSTR("Times"), CFSTR("Helvetica"), CFSTR("Arial")}) {
+    base::apple::ScopedCFTypeRef<CTFontRef> font(
+        CTFontCreateWithName(name, 16, nullptr));
+    const UniChar letter = 'a';
+    CGGlyph glyph = 0;
+    CTFontGetGlyphsForCharacters(font.get(), &letter, &glyph, 1);
+    base::apple::ScopedCFTypeRef<CFStringRef> family(
+        CTFontCopyFamilyName(font.get()));
+  }
+  base::apple::ScopedCFTypeRef<CTFontRef> own(
+      CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, 13, nullptr));
+}
+#endif
 
 constexpr size_t kMostTold = 1000;
 
@@ -639,6 +664,10 @@ class Renderer : public AddonRenderer,
                  public service_manager::LocalInterfaceProvider {
  public:
   void RenderThreadStarted() override {
+#if BUILDFLAG(IS_MAC)
+    base::ThreadPool::PostTask(FROM_HERE, {base::TaskPriority::USER_VISIBLE},
+                               base::BindOnce(&WarmFonts));
+#endif
     spelling_ = std::make_unique<SpellCheck>(this);
     StartAddons();
     blink::g_wanted_keys = &Wants;

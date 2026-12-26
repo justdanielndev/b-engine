@@ -34,6 +34,7 @@ inline constexpr uint32_t kEars = kRaw + 10;
 inline constexpr uint32_t kEarsHere = kRaw + 11;
 
 bool InFront();
+void StartEarly();
 int RunFront(int argc, const char** argv);
 void QuitFront();
 void Send(uint32_t what, Words words);

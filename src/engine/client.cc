@@ -38,6 +38,7 @@
 #include "content/public/browser/service_worker_version_base_info.h"
 #include "content/public/browser/dom_storage_context.h"
 #include "content/public/browser/session_storage_namespace_handle.h"
+#include "content/public/browser/spare_render_process_host_manager.h"
 #include "content/public/browser/download_manager.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/storage_partition_config.h"
@@ -218,6 +219,8 @@ class Parts : public content::BrowserMainParts {
     Quit() = loop->QuitClosure();
     WatchRoom();
     Host().ready();
+    content::SpareRenderProcessHostManager::Get().WarmupSpare(
+        Client::Get()->profile(false));
   }
 
   void PostMainMessageLoopRun() override {

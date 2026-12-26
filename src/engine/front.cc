@@ -54,12 +54,38 @@ namespace engine {
 namespace {
 
 constexpr char kFront[] = "front";
-constexpr base::TimeDelta kAgain = base::Milliseconds(20);
-constexpr int kTries = 1000;
+constexpr base::TimeDelta kAgain = base::Milliseconds(4);
+constexpr int kTries = 5000;
 constexpr base::TimeDelta kLongest = base::Seconds(30);
 constexpr base::TimeDelta kMinute = base::Minutes(1);
 constexpr base::TimeDelta kLongestKept = base::Seconds(2);
 constexpr size_t kMostLosses = 5;
+
+bool g_early = false;
+
+bool Launch() {
+  int ends[2];
+  if (pipe(ends) != 0) {
+    return false;
+  }
+  base::ScopedFD out(ends[0]);
+  base::ScopedFD in(ends[1]);
+  base::LaunchOptions options;
+  options.fds_to_remap.emplace_back(out.get(), STDIN_FILENO);
+  base::CommandLine line(BackProgram());
+  line.AppendSwitch(kBack);
+  if (!base::LaunchProcess(line, options).IsValid()) {
+    return false;
+  }
+  out.reset();
+  Words words;
+  words.Text(Folder().value());
+  words.Text(Languages());
+  words.Text(base::as_string_view(base::span(FileKey())));
+  const mojo_base::BigBuffer raw = words.Take();
+  return base::WriteFileDescriptor(in.get(),
+                                   base::span<const uint8_t>(raw));
+}
 
 class Link : public mojom::Front {
  public:
@@ -71,7 +97,7 @@ class Link : public mojom::Front {
         mojo::NamedPlatformChannel::ConnectToServer(LinkName());
     if (!endpoint.is_valid()) {
       if (!launched_) {
-        launched_ = Launch();
+        launched_ = std::exchange(g_early, false) || Launch();
       }
       if (++tries_ > kTries) {
         End();
@@ -247,30 +273,6 @@ class Link : public mojom::Front {
     if (end_) {
       std::move(end_).Run();
     }
-  }
-
-  bool Launch() {
-    int ends[2];
-    if (pipe(ends) != 0) {
-      return false;
-    }
-    base::ScopedFD out(ends[0]);
-    base::ScopedFD in(ends[1]);
-    base::LaunchOptions options;
-    options.fds_to_remap.emplace_back(out.get(), STDIN_FILENO);
-    base::CommandLine line(BackProgram());
-    line.AppendSwitch(kBack);
-    if (!base::LaunchProcess(line, options).IsValid()) {
-      return false;
-    }
-    out.reset();
-    Words words;
-    words.Text(Folder().value());
-    words.Text(Languages());
-    words.Text(base::as_string_view(base::span(FileKey())));
-    const mojo_base::BigBuffer raw = words.Take();
-    return base::WriteFileDescriptor(in.get(),
-                                     base::span<const uint8_t>(raw));
   }
 
   void Take(uint64_t number, uint32_t what, base::span<const uint8_t> words) {
@@ -454,6 +456,12 @@ class FrontMain : public content::ContentMainDelegate {
 
 bool InFront() {
   return g_front;
+}
+
+void StartEarly() {
+  g_early =
+      !mojo::NamedPlatformChannel::ConnectToServer(LinkName()).is_valid() &&
+      Launch();
 }
 
 int RunFront(int argc, const char** argv) {
