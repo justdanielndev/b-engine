@@ -63,6 +63,8 @@ _EnginePrint
 _EnginePrivately
 _EnginePush
 _EngineQuit
+_EngineRenew
+_EngineRenewed
 _EngineRead
 _EngineReadAddon
 _EngineReadAddonMenu

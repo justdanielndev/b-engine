@@ -26,6 +26,8 @@
 #include "base/numerics/checked_math.h"
 #include "base/process/launch.h"
 #include "base/run_loop.h"
+#include "base/posix/eintr_wrapper.h"
+#include "base/process/process.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_view_util.h"
 #include "base/task/single_thread_task_executor.h"
@@ -63,12 +65,25 @@ constexpr base::TimeDelta kLongest = base::Seconds(30);
 constexpr base::TimeDelta kMinute = base::Minutes(1);
 constexpr base::TimeDelta kLongestKept = base::Seconds(2);
 constexpr size_t kMostLosses = 5;
+constexpr int kTrialTries = 2000;
+constexpr int kLook = 16;
+constexpr base::TimeDelta kLongestQuit = base::Seconds(10);
 
 bool g_early = false;
 
 base::ScopedFD& Warmed() {
   static base::NoDestructor<base::ScopedFD> pipe;
   return *pipe;
+}
+
+base::FilePath& Chosen() {
+  static base::NoDestructor<base::FilePath> program;
+  return *program;
+}
+
+base::Process& Child() {
+  static base::NoDestructor<base::Process> child;
+  return *child;
 }
 
 base::ScopedFD Spawn() {
@@ -84,10 +99,10 @@ base::ScopedFD Spawn() {
 #endif
   base::LaunchOptions options;
   options.fds_to_remap.emplace_back(out.get(), STDIN_FILENO);
-  base::CommandLine line(BackProgram());
+  base::CommandLine line(Chosen().empty() ? BackProgram() : Chosen());
   line.AppendSwitch(kBack);
-  return base::LaunchProcess(line, options).IsValid() ? std::move(in)
-                                                      : base::ScopedFD();
+  Child() = base::LaunchProcess(line, options);
+  return Child().IsValid() ? std::move(in) : base::ScopedFD();
 }
 
 bool Launch() {
@@ -125,6 +140,12 @@ class Link : public mojom::Front {
         End();
         return;
       }
+      if (trial_ && (tries_ > kTrialTries ||
+                     (tries_ % kLook == 0 && Child().IsValid() &&
+                      Child().WaitForExitWithTimeout({}, nullptr)))) {
+        Return();
+        return;
+      }
       base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
           FROM_HERE, base::BindOnce(&Link::Try, weak_.GetWeakPtr()), kAgain);
       return;
@@ -135,7 +156,8 @@ class Link : public mojom::Front {
     back_.set_disconnect_handler(
         base::BindOnce(&Link::Lost, base::Unretained(this)));
     slow_.Start(FROM_HERE, kLongest,
-                base::BindOnce(&Link::End, base::Unretained(this)));
+                base::BindOnce(trial_ ? &Link::Return : &Link::End,
+                               base::Unretained(this)));
     crypto::RandBytes(nonce_);
     back_->Greet(nonce_,
                  base::BindOnce(&Link::Greeted, base::Unretained(this)));
@@ -224,6 +246,65 @@ class Link : public mojom::Front {
     DropImage(image);
   }
 
+  bool Renew(const base::FilePath& program) {
+    int ends[2];
+    if (!in_ || leaving_ || !next_.empty() || !asked_.empty() || trial_ ||
+        !base::PathExists(program) || pipe(ends) != 0) {
+      return false;
+    }
+    answer_.reset(ends[0]);
+    const base::ScopedFD out(ends[1]);
+    fcntl(ends[0], F_SETFD, FD_CLOEXEC);
+    fcntl(ends[0], F_SETFL, O_NONBLOCK);
+    base::LaunchOptions options;
+    options.fds_to_remap.emplace_back(out.get(), STDOUT_FILENO);
+    base::CommandLine line(program);
+    line.AppendSwitch(kLink);
+    teller_ = base::LaunchProcess(line, options);
+    if (!teller_.IsValid()) {
+      answer_.reset();
+      return false;
+    }
+    asked_ = program;
+    heard_.clear();
+    looks_ = 0;
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&Link::Listen, weak_.GetWeakPtr()));
+    return true;
+  }
+
+  void Listen() {
+    std::array<char, 16> text;
+    const ssize_t got = HANDLE_EINTR(
+        read(answer_.get(), text.data(), text.size()));
+    if (got > 0) {
+      heard_.append(text.begin(), text.begin() + got);
+    }
+    const bool over = got == 0 || heard_.size() > text.size() ||
+                      heard_.ends_with('\n') || ++looks_ > kTrialTries;
+    if (!over) {
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+          FROM_HERE, base::BindOnce(&Link::Listen, weak_.GetWeakPtr()), kAgain);
+      return;
+    }
+    answer_.reset();
+    if (!teller_.WaitForExitWithTimeout({}, nullptr)) {
+      teller_.Terminate(0, false);
+    }
+    teller_ = base::Process();
+    const base::FilePath program = std::exchange(asked_, base::FilePath());
+    if (!in_ || leaving_ ||
+        heard_ != base::NumberToString(LinkVersion()) + "\n") {
+      return;
+    }
+    next_ = program;
+    back_->Quit();
+    given_up_.Start(FROM_HERE, kLongestQuit,
+                    base::BindOnce(&Link::Stay, base::Unretained(this)));
+  }
+
+  bool Renewed() const { return in_ && !Chosen().empty(); }
+
   void Quit() {
     leaving_ = true;
     if (!in_) {
@@ -240,7 +321,11 @@ class Link : public mojom::Front {
   void Greeted(const std::vector<uint8_t>& nonce,
                const std::vector<uint8_t>& proof) {
     if (proof != Proof("back", nonce_, nonce)) {
-      End();
+      if (trial_) {
+        Return();
+      } else {
+        End();
+      }
       return;
     }
     back_->Enter(LinkVersion(), Proof("front", nonce, nonce_),
@@ -248,8 +333,46 @@ class Link : public mojom::Front {
                  base::BindOnce(&Link::Entered, base::Unretained(this)));
   }
 
+  void Stay() { next_.clear(); }
+
+  void Return() {
+    slow_.Stop();
+    proven_.Stop();
+    trial_ = false;
+    Chosen().clear();
+    if (Child().IsValid()) {
+      Child().Terminate(0, false);
+    }
+    back_.reset();
+    receiver_.reset();
+    connection_.reset();
+    launched_ = false;
+    tries_ = 0;
+    After();
+  }
+
+  void After() {
+    if (leaving_) {
+      End();
+      return;
+    }
+    if (Child().IsValid() && ++waits_ < kTrialTries &&
+        !Child().WaitForExitWithTimeout({}, nullptr)) {
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+          FROM_HERE, base::BindOnce(&Link::After, weak_.GetWeakPtr()), kAgain);
+      return;
+    }
+    waits_ = 0;
+    Child() = base::Process();
+    Try();
+  }
+
   void Entered(bool fresh) {
     slow_.Stop();
+    if (trial_) {
+      proven_.Start(FROM_HERE, kMinute,
+                    base::BindOnce(&Link::Prove, base::Unretained(this)));
+    }
     in_ = true;
     launched_ = false;
     tries_ = 0;
@@ -280,6 +403,20 @@ class Link : public mojom::Front {
     whole_.clear();
     DropShot();
     DropPlaces();
+    given_up_.Stop();
+    if (!next_.empty() && !leaving_) {
+      Chosen() = std::exchange(next_, base::FilePath());
+      trial_ = true;
+      Warmed().reset();
+      launched_ = false;
+      tries_ = 0;
+      After();
+      return;
+    }
+    if (trial_ && !leaving_) {
+      Return();
+      return;
+    }
     const base::TimeTicks now = base::TimeTicks::Now();
     std::erase_if(losses_, [&](base::TimeTicks one) {
       return now - one > kMinute;
@@ -293,6 +430,8 @@ class Link : public mojom::Front {
     tries_ = 0;
     Try();
   }
+
+  void Prove() { trial_ = false; }
 
   void End() {
     if (end_) {
@@ -405,6 +544,16 @@ class Link : public mojom::Front {
   bool in_ = false;
   bool told_ = false;
   bool leaving_ = false;
+  base::FilePath asked_;
+  base::Process teller_;
+  base::ScopedFD answer_;
+  std::string heard_;
+  int looks_ = 0;
+  base::FilePath next_;
+  bool trial_ = false;
+  int waits_ = 0;
+  base::OneShotTimer given_up_;
+  base::OneShotTimer proven_;
   std::vector<base::TimeTicks> losses_;
   struct Fact {
     uint32_t state = 0;
@@ -560,6 +709,14 @@ bool KnownText(EngineTab tab, uint32_t what, std::string& text) {
   return g_link && g_link->KnownText(tab, what, text);
 }
 
+bool RenewFront(const base::FilePath& folder) {
+  return g_link && folder.IsAbsolute() && g_link->Renew(ProgramIn(folder));
+}
+
+bool RenewedFront() {
+  return g_link && g_link->Renewed();
+}
+
 void GiveShot(EngineTab tab, void* context, EngineShotDone done) {
   if (g_link) {
     g_link->GiveShot(tab, context, done);
@@ -611,6 +768,14 @@ ENGINE_EXPORT void EngineQuit() {
   } else {
     NearEngineQuit();
   }
+}
+
+ENGINE_EXPORT bool EngineRenew(EngineText folder) {
+  return engine::RenewFront(base::FilePath(engine::View(folder)));
+}
+
+ENGINE_EXPORT bool EngineRenewed(void) {
+  return engine::RenewedFront();
 }
 
 ENGINE_EXPORT void EngineShot(EngineTab tab,

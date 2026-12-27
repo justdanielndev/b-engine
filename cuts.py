@@ -2321,24 +2321,31 @@ namespace blink {
     'third_party/blink/public/web/web_frame_widget.h': [
         ('  virtual float GetOriginalDeviceScaleFactor() = 0;\n',
          '  virtual float GetOriginalDeviceScaleFactor() = 0;\n\n'
-         '  virtual void Hold(base::TimeDelta longest) = 0;\n'),
+         '  virtual bool Hold(base::TimeDelta longest) = 0;\n\n'
+         '  virtual void Show() = 0;\n'),
     ],
     'third_party/blink/renderer/core/frame/web_frame_widget_impl.h': [
         ('  bool StartDeferringCommits(base::TimeDelta timeout,\n'
          '                             cc::PaintHoldingReason reason);\n',
          '  bool StartDeferringCommits(base::TimeDelta timeout,\n'
          '                             cc::PaintHoldingReason reason);\n'
-         '  void Hold(base::TimeDelta longest) override;\n'),
+         '  bool Hold(base::TimeDelta longest) override;\n'
+         '  void Show() override;\n'),
     ],
     'third_party/blink/renderer/core/frame/web_frame_widget_impl.cc': [
         ('void WebFrameWidgetImpl::StopDeferringCommits() {\n',
-         'void WebFrameWidgetImpl::Hold(base::TimeDelta longest) {\n'
+         'bool WebFrameWidgetImpl::Hold(base::TimeDelta longest) {\n'
          '  if (longest.is_zero()) {\n'
          '    StopDeferringCommits();\n'
-         '    return;\n'
+         '    return false;\n'
          '  }\n'
-         '  StartDeferringCommits(longest, '
-         'cc::PaintHoldingReason::kViewTransition);\n'
+         '  return StartDeferringCommits(\n'
+         '      longest, cc::PaintHoldingReason::kViewTransition);\n'
+         '}\n\n'
+         'void WebFrameWidgetImpl::Show() {\n'
+         '  if (View()->does_composite()) {\n'
+         '    widget_base_->LayerTreeHost()->SetNeedsCommit();\n'
+         '  }\n'
          '}\n\n'
          'void WebFrameWidgetImpl::StopDeferringCommits() {\n'),
     ],

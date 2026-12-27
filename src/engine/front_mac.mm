@@ -175,6 +175,10 @@
 
 @end
 
+namespace engine {
+EngineStage* StageUnder(NSPoint point);
+}
+
 @implementation EngineFrontApplication (Focus)
 
 - (id)accessibilityFocusedUIElement {
@@ -190,7 +194,14 @@
 
 - (id)accessibilityHitTest:(NSPoint)point {
   id found = [super accessibilityHitTest:point];
-  EngineStage* stage = base::apple::ObjCCast<EngineStage>(found);
+  EngineStage* stage = nil;
+  for (NSView* view = base::apple::ObjCCast<NSView>(found); view && !stage;
+       view = view.superview) {
+    stage = base::apple::ObjCCast<EngineStage>(view);
+  }
+  if (!stage && [found isKindOfClass:NSAccessibilityRemoteUIElement.class]) {
+    stage = engine::StageUnder(point);
+  }
   return stage.far ?: found;
 }
 
@@ -571,6 +582,32 @@ EngineTab StageAt(NSEvent* event) {
   return 0;
 }
 
+EngineStage* StageUnder(NSPoint point) {
+  EngineStage* best = nil;
+  for (auto& [tab, place] : Places()) {
+    EngineStage* one = place.view;
+    NSWindow* window = one.window;
+    if (!one.far || !window.visible || one.hiddenOrHasHiddenAncestor ||
+        !NSPointInRect(point, [window convertRectToScreen:
+                                          [one convertRect:one.bounds
+                                                    toView:nil]])) {
+      continue;
+    }
+    NSView* all = window.contentView;
+    NSView* hit =
+        [all hitTest:[all.superview
+                         convertPoint:[window convertPointFromScreen:point]
+                             fromView:nil]];
+    if (![hit isDescendantOf:one]) {
+      continue;
+    }
+    if (!best || window.orderedIndex < best.window.orderedIndex) {
+      best = one;
+    }
+  }
+  return best;
+}
+
 void HoldFocus(EngineTab tab) {
   if (Tab* found = Tab::Find(tab)) {
     NSView* place = found->web_contents()->GetNativeView().GetNativeNSView();
@@ -704,6 +741,13 @@ void TakeNative(uint32_t what, Reader& in) {
     ears.tab = tab;
     ears.above = above;
     ears.around = around;
+    for (const uint64_t place : {kPlaces + tab, kPanes + tab}) {
+      auto hosted = HostedPages().find(place);
+      if (hosted != HostedPages().end()) {
+        hosted->second->page()->ViewsHostableSetParentAccessible(
+            gfx::NativeViewAccessible(ears));
+      }
+    }
     static char kKey;
     objc_setAssociatedObject(
         found->web_contents()->GetNativeView().GetNativeNSView(), &kKey, ears,
@@ -762,13 +806,24 @@ void DeliverRaw(const std::string& text) {}
 
 void RunRaw(const std::string& text) {}
 
-base::FilePath BackProgram() {
-  return base::apple::FrameworkBundlePath()
-      .Append("Helpers")
+namespace {
+
+base::FilePath HelperIn(const base::FilePath& framework) {
+  return framework.Append("Helpers")
       .Append("Engine Helper.app")
       .Append("Contents")
       .Append("MacOS")
       .Append("Engine Helper");
+}
+
+}
+
+base::FilePath BackProgram() {
+  return HelperIn(base::apple::FrameworkBundlePath());
+}
+
+base::FilePath ProgramIn(const base::FilePath& folder) {
+  return HelperIn(folder.Append("Engine.framework"));
 }
 
 void PrepareFront() {

@@ -91,7 +91,10 @@ class Tab : public content::WebContentsDelegate,
   void Picture(int width, void* context, EngineImageDone done);
   void Shot(void* context, EngineShotDone done);
   bool KeepShot(base::OnceClosure resume);
-  bool TakeShot(base::OnceClosure resume, base::TimeDelta longest);
+  bool TakeShot(base::OnceClosure resume,
+                base::TimeDelta longest,
+                const GURL& shows = GURL());
+  void AskAgain(content::WeakDocumentPtr page);
   void Drawn();
   std::optional<base::TimeDelta> Took();
   void MovesInPlace();
@@ -285,7 +288,9 @@ class Tab : public content::WebContentsDelegate,
   base::OneShotTimer covered_;
   base::OneShotTimer settles_;
   bool old_ = false;
+  bool words_ = false;
   base::TimeTicks arrived_at_;
+  base::TimeTicks pressed_at_;
   SkBitmap shot_;
   GURL shot_of_;
   base::TimeTicks shot_at_;

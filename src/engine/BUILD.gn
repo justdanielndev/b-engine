@@ -32,6 +32,12 @@ action("bridge") {
     "engine.h",
     "link.mojom",
     "front.h",
+    "//chrome/VERSION",
+    "//components/remote_cocoa/common/alert.mojom",
+    "//components/remote_cocoa/common/application.mojom",
+    "//components/remote_cocoa/common/text_input_host.mojom",
+    "//content/common/render_widget_host_ns_view.mojom",
+    "//content/common/web_contents_ns_view_bridge.mojom",
   ]
   outputs = [
     "$target_gen_dir/names.h",

@@ -20,6 +20,7 @@
 namespace engine {
 
 inline constexpr char kBack[] = "back";
+inline constexpr char kLink[] = "link";
 inline constexpr uint32_t kRaw = 1u << 30;
 inline constexpr uint32_t kFacts = kRaw + 1;
 inline constexpr uint32_t kAttach = kRaw + 2;
@@ -56,6 +57,9 @@ std::vector<uint8_t> Proof(std::string_view who,
 uint32_t LinkVersion();
 
 base::FilePath BackProgram();
+base::FilePath ProgramIn(const base::FilePath& folder);
+bool RenewFront(const base::FilePath& folder);
+bool RenewedFront();
 void PrepareFront();
 void BeginFront();
 void DeliverRaw(const std::string& text);

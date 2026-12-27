@@ -73,6 +73,7 @@
 #include "third_party/blink/public/web/web_css_origin.h"
 #include "third_party/blink/public/web/web_custom_element.h"
 #include "third_party/blink/public/web/web_document.h"
+#include "third_party/blink/public/web/web_document_loader.h"
 #include "third_party/blink/public/web/web_element.h"
 #include "third_party/blink/public/web/web_form_control_element.h"
 #include "third_party/blink/public/web/web_frame_widget.h"
@@ -480,6 +481,7 @@ addEventListener('mousedown', e => {
 constexpr base::TimeDelta kLook = base::Milliseconds(16);
 constexpr base::TimeDelta kLongestHold = base::Milliseconds(160);
 constexpr int kLooks = 4;
+constexpr base::TimeDelta kCalm = base::Seconds(1);
 
 class InPlace : public content::RenderFrameObserver,
                 public content::RenderFrameObserverTracker<InPlace>,
@@ -495,8 +497,10 @@ class InPlace : public content::RenderFrameObserver,
   void Hold() {
     if (blink::WebFrameWidget* widget =
             render_frame()->GetWebFrame()->FrameWidget()) {
-      held_at_ = base::TimeTicks::Now();
-      widget->Hold(kLongestHold);
+      last_ = base::TimeTicks::Now();
+      if (widget->Hold(kLongestHold)) {
+        held_at_ = last_;
+      }
     }
   }
 
@@ -528,12 +532,22 @@ class InPlace : public content::RenderFrameObserver,
     blink::WebLocalFrame* web = render_frame()->GetWebFrame();
     const GURL now = web->GetDocument().Url();
     const GURL before = std::exchange(at_, now);
-    if (web->HasTransientUserActivation() && !now.EqualsIgnoringRef(before)) {
+    if (web->GetDocumentLoader()->ReplacesCurrentHistoryItem() ||
+        now.EqualsIgnoringRef(before)) {
+      return;
+    }
+    weak_.InvalidateWeakPtrs();
+    left_ = kLooks;
+    if (!Look() && web->HasTransientUserActivation() &&
+        base::TimeTicks::Now() - last_ > kCalm) {
       Hold();
     }
-    if (!again_.IsRunning()) {
-      left_ = kLooks;
-      Look();
+  }
+
+  void DidSetPageLifecycleState(blink::BFCacheStateChange change) override {
+    if (change == blink::BFCacheStateChange::kStoredToBFCache) {
+      again_.Stop();
+      weak_.InvalidateWeakPtrs();
     }
   }
 
@@ -544,6 +558,7 @@ class InPlace : public content::RenderFrameObserver,
     if (on_ && widget) {
       widget->NotifyPresentationTime(
           base::BindOnce(&InPlace::Shown, weak_.GetWeakPtr()));
+      widget->Show();
     }
   }
 
@@ -560,7 +575,7 @@ class InPlace : public content::RenderFrameObserver,
     return *browser_.get();
   }
 
-  void Look() {
+  bool Look() {
     blink::WebLocalFrame* web = render_frame()->GetWebFrame();
     v8::HandleScope scope(web->GetAgentGroupScheduler()->Isolate());
     v8::Local<v8::Value> moves =
@@ -570,17 +585,24 @@ class InPlace : public content::RenderFrameObserver,
                 blink::WebString::FromUtf8("!!document.activeViewTransition")),
             blink::BackForwardCacheAware::kAllow);
     if (!moves.IsEmpty() && moves->IsTrue()) {
+      again_.Stop();
       Browser().MovesItself();
-    } else if (--left_ > 0) {
-      again_.Start(FROM_HERE, kLook,
-                   base::BindOnce(&InPlace::Look, base::Unretained(this)));
+      return true;
     }
+    if (--left_ > 0) {
+      again_.Start(FROM_HERE, kLook,
+                   base::BindOnce(&InPlace::LookAgain, base::Unretained(this)));
+    }
+    return false;
   }
+
+  void LookAgain() { Look(); }
 
   bool next_ = false;
   bool on_ = false;
   GURL at_;
   base::TimeTicks held_at_;
+  base::TimeTicks last_;
   int left_ = 0;
   base::OneShotTimer again_;
   mojo::AssociatedRemote<mojom::Arrivals> browser_;

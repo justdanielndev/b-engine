@@ -104,6 +104,7 @@
 #include "services/service_manager/public/cpp/interface_provider.h"
 #include "third_party/blink/public/common/context_menu_data/context_menu_data.h"
 #include "third_party/blink/public/common/context_menu_data/edit_flags.h"
+#include "third_party/blink/public/common/input/web_keyboard_event.h"
 #include "third_party/blink/public/common/input/web_mouse_event.h"
 #include "third_party/blink/public/common/manifest/manifest.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
@@ -123,6 +124,7 @@
 #include "third_party/blink/public/mojom/peerconnection/webrtc_ip_handling_policy.mojom.h"
 #include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
 #include "third_party/skia/include/core/SkBitmap.h"
+#include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/gfx/codec/png_codec.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/size.h"
@@ -160,19 +162,51 @@ constexpr base::TimeDelta kLongestPlace = base::Milliseconds(500);
 constexpr base::TimeDelta kLongestBack = base::Milliseconds(160);
 
 bool Refused(int error) {
-  constexpr int kOthers[] = {net::OK,
-                             net::ERR_ABORTED,
-                             net::ERR_TIMED_OUT,
-                             net::ERR_BLOCKED_BY_CLIENT,
-                             net::ERR_BLOCKED_BY_ADMINISTRATOR,
-                             net::ERR_INTERNET_DISCONNECTED,
-                             net::ERR_NETWORK_ACCESS_DENIED,
-                             net::ERR_NAME_NOT_RESOLVED,
-                             net::ERR_ADDRESS_UNREACHABLE,
-                             net::ERR_CONNECTION_REFUSED,
-                             net::ERR_CONNECTION_TIMED_OUT,
-                             net::ERR_PROXY_CONNECTION_FAILED};
-  return !std::ranges::contains(kOthers, error);
+  constexpr int kBroken[] = {net::ERR_FAILED,
+                             net::ERR_CONNECTION_CLOSED,
+                             net::ERR_CONNECTION_RESET,
+                             net::ERR_EMPTY_RESPONSE,
+                             net::ERR_CONTENT_LENGTH_MISMATCH,
+                             net::ERR_INCOMPLETE_CHUNKED_ENCODING,
+                             net::ERR_CONTENT_DECODING_FAILED,
+                             net::ERR_HTTP2_PROTOCOL_ERROR,
+                             net::ERR_QUIC_PROTOCOL_ERROR,
+                             net::ERR_HTTP_RESPONSE_CODE_FAILURE,
+                             net::ERR_CACHE_READ_FAILURE};
+  return std::ranges::contains(kBroken, error);
+}
+
+bool Presses(const blink::WebKeyboardEvent& event) {
+  return event.windows_key_code == ui::VKEY_RETURN ||
+         event.windows_key_code == ui::VKEY_SPACE;
+}
+
+bool HoldsWords(const blink::PageState& state) {
+  blink::ExplodedPageState page;
+  if (!state.IsValid() ||
+      !blink::DecodePageState(state.ToEncodedData(), &page)) {
+    return false;
+  }
+  const auto& all = page.top.document_state;
+  size_t at = 1;
+  auto number = [&]() -> size_t {
+    unsigned value = 0;
+    if (at < all.size() && all[at]) {
+      base::StringToUint(*all[at], &value);
+    }
+    ++at;
+    return value;
+  };
+  while (at < all.size()) {
+    ++at;
+    for (size_t left = number(); left > 0 && at < all.size(); --left) {
+      at += 2;
+      if (number() > 0) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 class Arrivals : public mojom::Arrivals {
@@ -1104,24 +1138,32 @@ bool Tab::Fresh() const {
 }
 
 void Tab::ChangedInPlace(content::NavigationHandle* handle) {
-  const GURL& before = handle->GetPreviousPrimaryMainFrameURL();
-  const bool asked =
-      !handle->IsRendererInitiated() ||
-      base::TimeTicks::Now() - touched_at_ < kLongestKept;
   if (!KeepsShots()) {
     return;
   }
-  if (!asked || handle->DidReplaceEntry() ||
-      handle->GetURL().EqualsIgnoringRef(before) ||
-      contents_->GetVisibility() != content::Visibility::VISIBLE) {
+  const bool ours = handle->IsRendererInitiated();
+  const GURL& before = handle->GetPreviousPrimaryMainFrameURL();
+  if (!handle->HasCommitted() || handle->DidReplaceEntry() ||
+      handle->GetURL().EqualsIgnoringRef(before)) {
+    if (!ours) {
+      LetGo();
+    }
+    return;
+  }
+  const bool asked =
+      !ours || ((handle->HasUserGesture() ||
+                 handle->StartedWithTransientActivation()) &&
+                pressed_at_ > arrived_at_ &&
+                base::TimeTicks::Now() - pressed_at_ < kLongestKept);
+  if (!asked || contents_->GetVisibility() != content::Visibility::VISIBLE) {
     LetGo();
     return;
   }
-  const base::TimeDelta longest =
-      handle->IsRendererInitiated() ? kLongestPlace : kLongestBack;
+  const base::TimeDelta longest = ours ? kLongestPlace : kLongestBack;
   if (!shot_.drawsNothing() && shot_of_ == before) {
     CoverPlace(longest);
-  } else if (taking_ == before || TakeShot(base::DoNothing(), kLongestPlaceShot)) {
+  } else if (taking_ == before ||
+             TakeShot(base::DoNothing(), kLongestPlaceShot, before)) {
     awaits_ = longest;
   } else {
     LetGo();
@@ -1141,6 +1183,9 @@ void Tab::CoverPlace(base::TimeDelta longest) {
   motion_ = wanted_;
   covers_ = true;
   Changed(EngineMotion);
+  if (InBack()) {
+    shot_ = SkBitmap();
+  }
   covered_.Start(FROM_HERE, longest,
                  base::BindOnce(&Tab::Drawn, base::Unretained(this)));
   settles_.Start(FROM_HERE, kSettle,
@@ -1148,7 +1193,9 @@ void Tab::CoverPlace(base::TimeDelta longest) {
 }
 
 void Tab::Drawn() {
-  awaits_.reset();
+  if (std::exchange(awaits_, std::nullopt)) {
+    LetGo();
+  }
   if (std::exchange(covers_, false)) {
     covered_.Stop();
     Changed(EnginePainted);
@@ -1165,14 +1212,16 @@ void Tab::MovesInPlace() {
   }
 }
 
-bool Tab::TakeShot(base::OnceClosure resume, base::TimeDelta longest) {
+bool Tab::TakeShot(base::OnceClosure resume,
+                   base::TimeDelta longest,
+                   const GURL& shows) {
   content::RenderWidgetHostView* view = contents_->GetRenderWidgetHostView();
   if (Hidden() || !view || view->GetVisibleViewportSize().IsEmpty() ||
       contents_->GetVisibility() != content::Visibility::VISIBLE ||
       !IsWeb(contents_->GetLastCommittedURL())) {
     return false;
   }
-  taking_ = contents_->GetLastCommittedURL();
+  taking_ = shows.is_empty() ? contents_->GetLastCommittedURL() : shows;
   auto [taken, late] = base::SplitOnceCallback(std::move(resume));
   auto once = base::MakeRefCounted<base::RefCountedData<bool>>(false);
   view->CopyFromSurface(
@@ -1206,7 +1255,7 @@ bool Tab::TakeShot(base::OnceClosure resume, base::TimeDelta longest) {
             }
             std::move(resume).Run();
           },
-          weak_.GetWeakPtr(), once, contents_->GetLastCommittedURL(),
+          weak_.GetWeakPtr(), once, taking_,
           contents_->GetPrimaryMainFrame()->GetWeakDocumentPtr(),
           std::move(taken)));
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
@@ -1504,6 +1553,8 @@ void Tab::ReadyToCommitNavigation(content::NavigationHandle* handle) {
   }
   if (handle->IsInPrimaryMainFrame() && !handle->IsSameDocument()) {
     Guard(handle->GetURL());
+    content::NavigationEntry* entry = handle->GetNavigationEntry();
+    words_ = entry && HoldsWords(entry->GetPageState());
   }
 }
 
@@ -1591,12 +1642,26 @@ void Tab::DidFinishLoad(content::RenderFrameHost* frame, const GURL& url) {
 
 void Tab::DidGetUserInteraction(const blink::WebInputEvent& event) {
   touched_at_ = base::TimeTicks::Now();
-  if (event.GetType() == blink::WebInputEvent::Type::kMouseDown &&
+  const bool clicked =
+      event.GetType() == blink::WebInputEvent::Type::kMouseDown &&
       static_cast<const blink::WebMouseEvent&>(event).button ==
-          blink::WebPointerProperties::Button::kLeft &&
-      KeepsShots() && hover_.is_valid() &&
+          blink::WebPointerProperties::Button::kLeft;
+  if (clicked || event.GetType() == blink::WebInputEvent::Type::kTouchStart ||
+      (event.GetType() == blink::WebInputEvent::Type::kRawKeyDown &&
+       Presses(static_cast<const blink::WebKeyboardEvent&>(event)))) {
+    pressed_at_ = touched_at_;
+  }
+  if (clicked && KeepsShots() && hover_.is_valid() &&
       url::IsSameOriginWith(hover_, contents_->GetLastCommittedURL())) {
     TakeShot(base::DoNothing(), kLongestPlaceShot);
+  }
+}
+
+void Tab::AskAgain(content::WeakDocumentPtr page) {
+  content::RenderFrameHost* frame = page.AsRenderFrameHostIfValid();
+  if (frame && frame->IsInPrimaryMainFrame() && touched_at_ < arrived_at_ &&
+      !contents_->GetController().GetPendingEntry()) {
+    Do(EngineReload);
   }
 }
 
@@ -1606,15 +1671,14 @@ void Tab::ResourceLoadComplete(content::RenderFrameHost* frame,
                                const blink::mojom::ResourceLoadInfo& info) {
   if (!old_ || !frame->IsInPrimaryMainFrame() ||
       info.request_destination !=
-          network::mojom::RequestDestination::kStyle ||
-      touched_at_ > arrived_at_) {
+          network::mojom::RequestDestination::kStyle) {
     return;
   }
   if (info.http_status_code >= 400 || Refused(info.net_error)) {
     old_ = false;
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE,
-        base::BindOnce(&Tab::Do, weak_.GetWeakPtr(), EngineReload));
+        FROM_HERE, base::BindOnce(&Tab::AskAgain, weak_.GetWeakPtr(),
+                                  frame->GetWeakDocumentPtr()));
   }
 }
 
@@ -1633,11 +1697,11 @@ void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
     StopCapture(id_, true);
     StopMirrors(id_);
   }
-  if (!handle->IsInPrimaryMainFrame() || !handle->HasCommitted()) {
+  if (handle->IsInPrimaryMainFrame() && handle->IsSameDocument()) {
+    ChangedInPlace(handle);
     return;
   }
-  if (handle->IsSameDocument()) {
-    ChangedInPlace(handle);
+  if (!handle->IsInPrimaryMainFrame() || !handle->HasCommitted()) {
     return;
   }
   covered_.Stop();
@@ -1664,8 +1728,10 @@ void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
     kept_ = handle->GetResponseHeaders()->GetDateValue().value_or(base::Time());
   }
   old_ = !kept_ && !handle->IsErrorPage() && !handle->IsPost() &&
+         !handle->IsServedFromBackForwardCache() &&
          handle->WasResponseCached() &&
-         handle->GetReloadType() == content::ReloadType::NONE;
+         handle->GetReloadType() == content::ReloadType::NONE &&
+         !words_;
   arrived_at_ = base::TimeTicks::Now();
   reopens_ = !handle->IsErrorPage() && !handle->IsPost() &&
              handle->GetRedirectChain().size() < 2 &&

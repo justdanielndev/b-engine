@@ -513,6 +513,10 @@ int EngineRun(const EngineHost* host) {
 
 extern "C" ENGINE_EXPORT int EngineChild(int argc, const char** argv) {
   for (int i = 1; i < argc; ++i) {
+    if (std::string_view(argv[i]) == "--link") {
+      printf("%u\n", engine::LinkVersion());
+      return 0;
+    }
     if (std::string_view(argv[i]) == "--back") {
       SignInAhead();
       if (!engine::Told(60)) {

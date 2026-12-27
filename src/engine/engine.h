@@ -429,6 +429,8 @@ typedef void (*EngineTextDone)(void* _Nullable context, EngineText text);
 ENGINE_EXPORT void EngineWarm(void);
 ENGINE_EXPORT int EngineRun(const EngineHost* _Nonnull host);
 ENGINE_EXPORT void EngineQuit(void);
+ENGINE_EXPORT bool EngineRenew(EngineText folder);
+ENGINE_EXPORT bool EngineRenewed(void);
 ENGINE_EXPORT EngineTab EngineOpen(bool secret);
 ENGINE_EXPORT EngineTab EngineOpenAlone(void);
 ENGINE_EXPORT EngineTab EngineOpenSpace(EngineText name);

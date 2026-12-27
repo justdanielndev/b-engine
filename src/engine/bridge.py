@@ -2,8 +2,9 @@ import re
 import sys
 import zlib
 
-source, link, words = sys.argv[1:4]
-names, opened, front, back, version = sys.argv[4:9]
+source, link, words, release = sys.argv[1:5]
+shared = sys.argv[5:-5]
+names, opened, front, back, version = sys.argv[-5:]
 text = re.sub(r'^#.*$', '', open(source).read(), flags=re.M)
 text = re.sub(r'\b_N(onnull|ullable)\b', '', text)
 text = re.sub(r'\s+', ' ', text)
@@ -15,7 +16,8 @@ STRUCTS = {name: [f.strip() for f in body.split(';') if f.strip()]
 DONES = dict(re.findall(r'typedef void \(\*(Engine\w+)\)\(([^)]*)\);', text))
 WAITS = {'want'}
 FACTS = {'changed': 'tab, changes', 'opened': 'tab, 0'}
-HAND = {'EngineRun', 'EngineWarm', 'EngineQuit', 'EngineView', 'EngineShot'}
+OWN = {'EngineRun', 'EngineWarm', 'EngineRenew', 'EngineRenewed'}
+HAND = OWN | {'EngineQuit', 'EngineView', 'EngineShot'}
 WHOLE = {'bool', 'int32_t', 'uint32_t', 'int64_t', 'uint64_t', 'size_t',
          'EngineTab', 'EngineRequest'} | ENUMS
 
@@ -111,7 +113,7 @@ for ret, name, args in re.findall(
 
 with open(names, 'w') as out:
     for _, name, _ in calls:
-        if name not in ('EngineRun', 'EngineWarm', 'EngineQuit'):
+        if name not in OWN and name != 'EngineQuit':
             out.write(f'#define {name} Near{name}\n')
     out.write('#define EngineQuit NearEngineQuit\n')
 
@@ -128,11 +130,11 @@ def spelled(args):
 
 with open(opened, 'w') as out:
     for _, name, _ in calls:
-        if name not in ('EngineRun', 'EngineWarm'):
+        if name not in OWN:
             out.write(f'#undef {name}\n')
     out.write('extern "C" {\n')
     for ret, name, args in calls:
-        if name not in ('EngineRun', 'EngineWarm'):
+        if name not in OWN:
             out.write(f'ENGINE_EXPORT {ret} {name}({spelled(args)});\n')
     out.write('}\n')
 
@@ -229,4 +231,6 @@ with open(front, 'w') as out, open(back, 'w') as far:
 
 with open(version, 'w') as out:
     spoken = text + open(link).read() + open(words).read()
+    spoken += open(release).read().split('PATCH')[0]
+    spoken += ''.join(open(one).read() for one in sorted(shared))
     out.write(f'return {zlib.crc32(spoken.encode())}u;\n')
