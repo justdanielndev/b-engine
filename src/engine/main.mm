@@ -1,6 +1,7 @@
 #import <Cocoa/Cocoa.h>
 #import <CoreMedia/CoreMedia.h>
 #import <VideoToolbox/VideoToolbox.h>
+#include <pthread.h>
 
 #include <array>
 #include <cmath>
@@ -261,6 +262,14 @@ class Main : public content::ContentMainDelegate {
   }
 
  protected:
+  std::optional<int> PreBrowserMain() override {
+    if (InBack()) {
+      [EngineApplication sharedApplication];
+      [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+    }
+    return content::ContentMainDelegate::PreBrowserMain();
+  }
+
   content::ContentClient* CreateContentClient() override {
     return &resources_;
   }
@@ -442,7 +451,32 @@ bool engine::FindBundles(int up) {
   return true;
 }
 
+namespace {
+
+void SignInAhead() {
+  static bool begun = false;
+  if (std::exchange(begun, true)) {
+    return;
+  }
+  pthread_attr_t kind;
+  pthread_attr_init(&kind);
+  pthread_attr_setdetachstate(&kind, PTHREAD_CREATE_DETACHED);
+  pthread_attr_set_qos_class_np(&kind, QOS_CLASS_USER_INTERACTIVE, 0);
+  pthread_t thread;
+  pthread_create(
+      &thread, &kind,
+      [](void*) -> void* {
+        CGMainDisplayID();
+        return nullptr;
+      },
+      nullptr);
+  pthread_attr_destroy(&kind);
+}
+
+}
+
 void EngineWarm(void) {
+  SignInAhead();
   if (engine::FindBundles(2)) {
     engine::Warm();
   }
@@ -453,6 +487,7 @@ int EngineRun(const EngineHost* host) {
   if (used || !NSThread.isMainThread || !engine::SetHost(host)) {
     return 1;
   }
+  SignInAhead();
   if (!engine::KeyFits()) {
     return 2;
   }
@@ -480,13 +515,15 @@ int EngineRun(const EngineHost* host) {
 extern "C" ENGINE_EXPORT int EngineChild(int argc, const char** argv) {
   for (int i = 1; i < argc; ++i) {
     if (std::string_view(argv[i]) == "--back") {
-      [EngineApplication sharedApplication];
+      SignInAhead();
+      if (!engine::Told(60)) {
+        [EngineApplication sharedApplication];
+      }
       EngineHost host = {};
       if (!engine::ReadStart(host) || !engine::SetHost(&host) ||
           !engine::KeyFits()) {
         return 1;
       }
-      [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
       return engine::Run(1, argv);
     }
     if (base::StartsWith(argv[i], "--type=")) {

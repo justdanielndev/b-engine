@@ -2203,6 +2203,37 @@ namespace blink {
          '    UpdateVolumeMultiplier();\n'
          '  }\n'),
     ],
+    'content/browser/web_contents/web_contents_view_mac.h': [
+        ('#include "base/memory/weak_ptr.h"\n',
+         '#include "base/memory/weak_ptr.h"\n#include "base/timer/timer.h"\n'),
+        ('  raw_ptr<ViewsHostableView::Host> views_host_ = nullptr;\n',
+         '  raw_ptr<ViewsHostableView::Host> views_host_ = nullptr;\n'
+         '  base::OneShotTimer hiding_;\n'),
+    ],
+    'content/browser/web_contents/web_contents_view_mac.mm': [
+        ('    remote_cocoa::mojom::Visibility mojo_visibility) {\n'
+         '  if (!web_contents_ || web_contents_->IsBeingDestroyed())\n'
+         '    return;\n',
+         '    remote_cocoa::mojom::Visibility mojo_visibility) {\n'
+         '  hiding_.Stop();\n'
+         '  if (!web_contents_ || web_contents_->IsBeingDestroyed())\n'
+         '    return;\n'
+         '  if (mojo_visibility == remote_cocoa::mojom::Visibility::kHidden &&\n'
+         '      web_contents_->GetVisibility() == Visibility::VISIBLE) {\n'
+         '    hiding_.Start(\n'
+         '        FROM_HERE, base::Milliseconds(60),\n'
+         '        base::BindOnce(\n'
+         '            [](WebContentsViewMac* view) {\n'
+         '              if (view->web_contents_ &&\n'
+         '                  !view->web_contents_->IsBeingDestroyed()) {\n'
+         '                view->web_contents_->UpdateWebContentsVisibility(\n'
+         '                    Visibility::HIDDEN);\n'
+         '              }\n'
+         '            },\n'
+         '            base::Unretained(this)));\n'
+         '    return;\n'
+         '  }\n'),
+    ],
     'content/app_shim_remote_cocoa/web_contents_ns_view_bridge.mm': [
         ('  CHECK(parent_ns_view);\n',
          '  if (!parent_ns_view) {\n    return;\n  }\n'),

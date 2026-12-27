@@ -9,6 +9,7 @@
 
 namespace engine {
 
+bool Told(int milliseconds);
 bool ReadStart(EngineHost& host);
 bool InBack();
 void OpenBack();

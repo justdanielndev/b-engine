@@ -296,6 +296,11 @@ bool Fill(base::span<uint8_t> out) {
 
 }
 
+bool Told(int milliseconds) {
+  pollfd wait = {STDIN_FILENO, POLLIN, 0};
+  return HANDLE_EINTR(poll(&wait, 1, milliseconds)) > 0;
+}
+
 bool ReadStart(EngineHost& host) {
   Start& start = Began();
   std::array<uint8_t, 4> size;
