@@ -315,6 +315,15 @@ void Files::Allow(const url::Origin& origin,
   allowed_.emplace(origin, path, write);
 }
 
+void Files::Forget(std::string_view host) {
+  std::erase_if(allowed_, [&](const auto& one) {
+    return std::get<0>(one).host() == host;
+  });
+  std::erase_if(last_, [&](const auto& one) {
+    return one.first.first.host() == host;
+  });
+}
+
 scoped_refptr<content::FileSystemAccessPermissionGrant>
 Files::GetReadPermissionGrant(const url::Origin& origin,
                               const content::PathInfo& path,

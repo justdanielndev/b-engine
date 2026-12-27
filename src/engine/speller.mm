@@ -21,6 +21,7 @@ namespace {
 constexpr size_t kLongest = 64;
 
 bool g_on = true;
+NSOrthography* g_script = nil;
 
 class Speller : public spellcheck::mojom::SpellCheckHost {
  public:
@@ -77,39 +78,42 @@ class Speller : public spellcheck::mojom::SpellCheckHost {
 
   void FillSuggestionList(const std::u16string& word,
                           FillSuggestionListCallback callback) override {
-    std::vector<std::u16string> words;
-    if (g_on && !word.empty() && word.size() <= kLongest) {
-      NSSpellChecker* checker = NSSpellChecker.sharedSpellChecker;
-      NSString* wrong = base::SysUTF16ToNSString(word);
-      const NSRange all = NSMakeRange(0, wrong.length);
-      for (NSString* one in [checker
-               guessesForWordRange:all
-                          inString:wrong
-                          language:script_
-                                       ? [checker languageForWordRange:all
-                                                              inString:wrong
-                                                           orthography:script_]
-                                       : checker.language
-            inSpellDocumentWithTag:tag_]) {
-        words.push_back(base::SysNSStringToUTF16(one));
-      }
-    }
-    std::move(callback).Run(words);
+    std::move(callback).Run(Corrections(word));
   }
 
  private:
   void Checked(RequestTextCheckCallback callback,
                std::vector<SpellCheckResult> results,
                NSOrthography* script) {
-    script_ = script;
+    g_script = script;
     std::move(callback).Run(results);
   }
 
   const NSInteger tag_ = [NSSpellChecker uniqueSpellDocumentTag];
-  NSOrthography* script_ = nil;
   base::WeakPtrFactory<Speller> weak_{this};
 };
 
+}
+
+std::vector<std::u16string> Corrections(const std::u16string& word) {
+  std::vector<std::u16string> words;
+  if (!g_on || word.empty() || word.size() > kLongest) {
+    return words;
+  }
+  NSSpellChecker* checker = NSSpellChecker.sharedSpellChecker;
+  NSString* wrong = base::SysUTF16ToNSString(word);
+  const NSRange all = NSMakeRange(0, wrong.length);
+  NSString* language = g_script ? [checker languageForWordRange:all
+                                                       inString:wrong
+                                                    orthography:g_script]
+                                : checker.language;
+  for (NSString* one in [checker guessesForWordRange:all
+                                            inString:wrong
+                                            language:language
+                              inSpellDocumentWithTag:0]) {
+    words.push_back(base::SysNSStringToUTF16(one));
+  }
+  return words;
 }
 
 void SetSpelling(bool on) {

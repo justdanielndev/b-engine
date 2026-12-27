@@ -43,6 +43,8 @@
 #include "engine/addons_inside.h"
 #include "engine/addons_program.h"
 #include "engine/client.h"
+#include "engine/devices.h"
+#include "engine/files.h"
 #include "engine/host.h"
 #include "engine/roads.h"
 #include "engine/salts.h"
@@ -894,8 +896,12 @@ void EngineAskAgain(EngineText host) {
       static_cast<engine::Permissions*>(
           profile->GetPermissionControllerDelegate())
           ->AskAgain(engine::View(host));
+      static_cast<engine::Files*>(
+          profile->GetFileSystemAccessPermissionContext())
+          ->Forget(engine::View(host));
     }
   }
+  engine::ForgetDevices(engine::View(host));
   engine::ForgetPrograms(engine::Client::Get()->profile(false),
                          engine::View(host));
 }

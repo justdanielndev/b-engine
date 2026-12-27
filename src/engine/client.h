@@ -58,7 +58,7 @@ class Client : public AddonClient,
   bool Chosen(std::string_view name) const;
   void AllowCookies(const GURL& site, bool allow);
   void AllowPopups(const std::string& host, bool allow);
-  void CarefulWith(const std::string& site, bool on);
+  void CarefulWith(const GURL& site, bool on);
   void Know(std::set<std::string> sites);
   void DropStorage(Permissions* whose, std::string_view host);
   void AllowStorage(content::RenderFrameHost* frame,
@@ -289,12 +289,12 @@ class Client : public AddonClient,
   bool keep_shot_ = false;
   std::set<int> own_;
   std::set<GURL> cookie_sites_;
-  std::set<std::string> popup_sites_;
+  std::set<std::string, std::less<>> popup_sites_;
   std::map<std::string, std::set<std::pair<url::Origin, url::Origin>>>
       storage_;
   bool careful_ = false;
   bool secure_first_ = false;
-  std::set<std::string> careful_sites_;
+  std::map<std::string, std::string> careful_sites_;
   bool strangers_ = false;
   std::set<std::string> known_;
   std::unique_ptr<Proxy> proxy_;

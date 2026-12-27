@@ -29,6 +29,7 @@ class Files : public content::FileSystemAccessPermissionContext {
            const base::FilePath& path,
            bool write) const;
   void Allow(const url::Origin& origin, const base::FilePath& path, bool write);
+  void Forget(std::string_view host);
   base::WeakPtr<Files> Weak() { return weak_.GetWeakPtr(); }
 
   scoped_refptr<content::FileSystemAccessPermissionGrant>

@@ -1,6 +1,7 @@
 #include "engine/client.h"
 
 #include <map>
+#include <ranges>
 #include <utility>
 
 #include "base/command_line.h"
@@ -487,7 +488,8 @@ bool Client::ShouldEnableStrictSiteIsolation() {
 
 bool Client::IsJitDisabledForSite(content::BrowserContext* context,
                                   const GURL& site) {
-  return careful_ || careful_sites_.contains(DomainOf(site));
+  return careful_ || std::ranges::contains(std::views::values(careful_sites_),
+                                           DomainOf(site));
 }
 
 bool Client::IsClipboardPasteAllowed(content::RenderFrameHost* frame) {
@@ -670,8 +672,16 @@ bool Client::CanCreateWindow(content::RenderFrameHost* opener,
                              bool opener_suppressed,
                              bool* no_javascript_access) {
   *no_javascript_access = false;
-  if (clicked || popup_sites_.contains(source.host())) {
+  if (clicked) {
     return true;
+  }
+  for (std::string_view host = source.host(); !host.empty();) {
+    if (popup_sites_.contains(host)) {
+      return true;
+    }
+    const size_t dot = host.find('.');
+    host = dot == std::string_view::npos ? std::string_view()
+                                         : host.substr(dot + 1);
   }
   if (Tab* tab =
           Tab::Find(Tab::IdOf(content::WebContents::FromRenderFrameHost(
@@ -1243,11 +1253,11 @@ void Client::Know(std::set<std::string> sites) {
   known_ = std::move(sites);
 }
 
-void Client::CarefulWith(const std::string& site, bool on) {
+void Client::CarefulWith(const GURL& site, bool on) {
   if (on) {
-    careful_sites_.insert(site);
+    careful_sites_[site.GetHost()] = DomainOf(site);
   } else {
-    careful_sites_.erase(site);
+    careful_sites_.erase(site.GetHost());
   }
 }
 
@@ -1385,7 +1395,7 @@ void EngineCarefulWith(EngineText site, bool on) {
   CHECK_CURRENTLY_ON(content::BrowserThread::UI);
   const GURL url(engine::View(site));
   if (url.SchemeIsHTTPOrHTTPS()) {
-    engine::Client::Get()->CarefulWith(engine::DomainOf(url), on);
+    engine::Client::Get()->CarefulWith(url, on);
   }
 }
 

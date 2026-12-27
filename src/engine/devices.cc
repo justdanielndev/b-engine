@@ -5,6 +5,8 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -49,6 +51,41 @@ namespace {
 constexpr uint16_t kSecurityKeys = 0xf1d0;
 
 using Names = std::vector<std::pair<std::string, std::string>>;
+
+template <typename Id>
+class Given {
+ public:
+  void Add(const std::string& profile, const url::Origin& site, const Id& id) {
+    all_.emplace(profile, site, id);
+  }
+
+  bool Has(content::BrowserContext* profile,
+           const url::Origin& site,
+           const Id& id) const {
+    return all_.contains({profile->UniqueId(), site, id});
+  }
+
+  void Drop(content::BrowserContext* profile,
+            const url::Origin& site,
+            const Id& id) {
+    all_.erase({profile->UniqueId(), site, id});
+  }
+
+  std::set<url::Origin> Forget(std::string_view host) {
+    std::set<url::Origin> sites;
+    std::erase_if(all_, [&](const auto& one) {
+      const bool same = std::get<1>(one).host() == host;
+      if (same) {
+        sites.insert(std::get<1>(one));
+      }
+      return same;
+    });
+    return sites;
+  }
+
+ private:
+  std::set<std::tuple<std::string, url::Origin, Id>> all_;
+};
 
 class Picker {
  public:
@@ -133,6 +170,15 @@ class Holder : public Base {
 
 class Ports : public content::SerialDelegate,
               public device::mojom::SerialPortManagerClient {
+ public:
+  void Forget(std::string_view host) {
+    for (const url::Origin& origin : allowed_.Forget(host)) {
+      for (Observer& observer : observers_) {
+        observer.OnPermissionRevoked(origin);
+      }
+    }
+  }
+
  private:
   using Info = device::mojom::SerialPortInfo;
 
@@ -240,15 +286,17 @@ class Ports : public content::SerialDelegate,
         base::BindRepeating(list, base::Unretained(this), std::move(filters),
                             std::move(classes)),
         base::BindOnce(&Ports::Chosen, base::Unretained(this),
+                       frame->GetBrowserContext()->UniqueId(),
                        frame->GetLastCommittedOrigin(), std::move(callback)));
   }
 
-  void Chosen(url::Origin origin,
+  void Chosen(const std::string& profile,
+              url::Origin origin,
               content::SerialChooser::Callback callback,
               const std::string& id) {
     for (const auto& [token, port] : ports_) {
       if (token.ToString() == id) {
-        allowed_.emplace(origin, token);
+        allowed_.Add(profile, origin, token);
         std::move(callback).Run(port.Clone());
         return;
       }
@@ -262,14 +310,15 @@ class Ports : public content::SerialDelegate,
 
   bool HasPortPermission(content::RenderFrameHost* frame,
                          const Info& port) override {
-    return allowed_.contains({frame->GetLastCommittedOrigin(), port.token});
+    return allowed_.Has(frame->GetBrowserContext(),
+                        frame->GetLastCommittedOrigin(), port.token);
   }
 
   void RevokePortPermissionWebInitiated(
       content::RenderFrameHost* frame,
       const base::UnguessableToken& token) override {
     const url::Origin origin = frame->GetLastCommittedOrigin();
-    allowed_.erase({origin, token});
+    allowed_.Drop(frame->GetBrowserContext(), origin, token);
     for (Observer& observer : observers_) {
       observer.OnPermissionRevoked(origin);
     }
@@ -297,7 +346,7 @@ class Ports : public content::SerialDelegate,
   }
 
   std::map<base::UnguessableToken, device::mojom::SerialPortInfoPtr> ports_;
-  std::set<std::pair<url::Origin, base::UnguessableToken>> allowed_;
+  Given<base::UnguessableToken> allowed_;
   base::ObserverList<Observer> observers_;
   mojo::Remote<device::mojom::SerialPortManager> manager_;
   mojo::Receiver<device::mojom::SerialPortManagerClient> client_{this};
@@ -305,6 +354,15 @@ class Ports : public content::SerialDelegate,
 
 class Hids : public content::HidDelegate,
              public device::mojom::HidManagerClient {
+ public:
+  void Forget(std::string_view host) {
+    for (const url::Origin& origin : allowed_.Forget(host)) {
+      for (Observer& observer : observers_) {
+        observer.OnPermissionRevoked(origin);
+      }
+    }
+  }
+
  private:
   using Info = device::mojom::HidDeviceInfo;
   using Filters = std::vector<blink::mojom::HidDeviceFilterPtr>;
@@ -420,17 +478,19 @@ class Hids : public content::HidDelegate,
         base::BindRepeating(list, base::Unretained(this), std::move(filters),
                             std::move(excluded)),
         base::BindOnce(&Hids::Chosen, base::Unretained(this),
+                       frame->GetBrowserContext()->UniqueId(),
                        frame->GetLastCommittedOrigin(), std::move(callback)));
   }
 
-  void Chosen(url::Origin origin,
+  void Chosen(const std::string& profile,
+              url::Origin origin,
               content::HidChooser::Callback callback,
               const std::string& id) {
     std::vector<device::mojom::HidDeviceInfoPtr> chosen;
     for (const auto& [guid, device] : devices_) {
       if (GroupOf(*device) == id && !device->is_excluded_by_blocklist &&
           !IsSecurityKey(*device)) {
-        allowed_.emplace(origin, guid);
+        allowed_.Add(profile, origin, guid);
         chosen.push_back(device.Clone());
       }
     }
@@ -450,14 +510,14 @@ class Hids : public content::HidDelegate,
                            content::RenderFrameHost* frame,
                            const url::Origin& origin,
                            const Info& device) override {
-    return allowed_.contains({origin, device.guid});
+    return allowed_.Has(context, origin, device.guid);
   }
 
   void RevokeDevicePermission(content::BrowserContext* context,
                               content::RenderFrameHost* frame,
                               const url::Origin& origin,
                               const Info& device) override {
-    allowed_.erase({origin, device.guid});
+    allowed_.Drop(context, origin, device.guid);
     for (Observer& observer : observers_) {
       observer.OnPermissionRevoked(origin);
     }
@@ -499,7 +559,7 @@ class Hids : public content::HidDelegate,
                                 const url::Origin& origin) override {}
 
   std::map<std::string, device::mojom::HidDeviceInfoPtr> devices_;
-  std::set<std::pair<url::Origin, std::string>> allowed_;
+  Given<std::string> allowed_;
   base::ObserverList<Observer> observers_;
   mojo::Remote<device::mojom::HidManager> manager_;
   mojo::AssociatedReceiver<device::mojom::HidManagerClient> client_{this};
@@ -507,6 +567,15 @@ class Hids : public content::HidDelegate,
 
 class Usbs : public content::UsbDelegate,
              public device::mojom::UsbDeviceManagerClient {
+ public:
+  void Forget(std::string_view host) {
+    for (const url::Origin& origin : allowed_.Forget(host)) {
+      for (Observer& observer : observers_) {
+        observer.OnPermissionRevoked(origin);
+      }
+    }
+  }
+
  private:
   using Info = device::mojom::UsbDeviceInfo;
 
@@ -586,10 +655,12 @@ class Usbs : public content::UsbDelegate,
         &frame, "usb",
         base::BindRepeating(list, base::Unretained(this), std::move(options)),
         base::BindOnce(&Usbs::Chosen, base::Unretained(this),
+                       frame.GetBrowserContext()->UniqueId(),
                        frame.GetLastCommittedOrigin(), std::move(callback)));
   }
 
-  void Chosen(url::Origin origin,
+  void Chosen(const std::string& profile,
+              url::Origin origin,
               blink::mojom::WebUsbService::GetPermissionCallback callback,
               const std::string& id) {
     auto found = devices_.find(id);
@@ -597,7 +668,7 @@ class Usbs : public content::UsbDelegate,
       std::move(callback).Run(nullptr);
       return;
     }
-    allowed_.emplace(origin, id);
+    allowed_.Add(profile, origin, id);
     std::move(callback).Run(found->second.Clone());
   }
 
@@ -611,7 +682,7 @@ class Usbs : public content::UsbDelegate,
   void RevokeDevicePermissionWebInitiated(content::BrowserContext* context,
                                           const url::Origin& origin,
                                           const Info& device) override {
-    allowed_.erase({origin, device.guid});
+    allowed_.Drop(context, origin, device.guid);
     for (Observer& observer : observers_) {
       observer.OnPermissionRevoked(origin);
     }
@@ -627,7 +698,7 @@ class Usbs : public content::UsbDelegate,
                            content::RenderFrameHost* frame,
                            const url::Origin& origin,
                            const Info& device) override {
-    return allowed_.contains({origin, device.guid});
+    return allowed_.Has(context, origin, device.guid);
   }
 
   void GetDevices(
@@ -667,7 +738,7 @@ class Usbs : public content::UsbDelegate,
                                 const url::Origin& origin) override {}
 
   std::map<std::string, device::mojom::UsbDeviceInfoPtr> devices_;
-  std::set<std::pair<url::Origin, std::string>> allowed_;
+  Given<std::string> allowed_;
   base::ObserverList<Observer> observers_;
   mojo::Remote<device::mojom::UsbDeviceManager> manager_;
   mojo::AssociatedReceiver<device::mojom::UsbDeviceManagerClient> client_{
@@ -747,6 +818,21 @@ class Radio : public content::BluetoothDelegate {
   }
 };
 
+Hids* AllHids() {
+  static base::NoDestructor<Hids> hids;
+  return hids.get();
+}
+
+Ports* AllPorts() {
+  static base::NoDestructor<Ports> ports;
+  return ports.get();
+}
+
+Usbs* AllUsbs() {
+  static base::NoDestructor<Usbs> usbs;
+  return usbs.get();
+}
+
 }
 
 content::BluetoothDelegate* Bluetooth() {
@@ -755,18 +841,21 @@ content::BluetoothDelegate* Bluetooth() {
 }
 
 content::HidDelegate* Hid() {
-  static base::NoDestructor<Hids> hids;
-  return hids.get();
+  return AllHids();
 }
 
 content::SerialDelegate* Serial() {
-  static base::NoDestructor<Ports> ports;
-  return ports.get();
+  return AllPorts();
 }
 
 content::UsbDelegate* Usb() {
-  static base::NoDestructor<Usbs> usbs;
-  return usbs.get();
+  return AllUsbs();
+}
+
+void ForgetDevices(std::string_view host) {
+  AllHids()->Forget(host);
+  AllPorts()->Forget(host);
+  AllUsbs()->Forget(host);
 }
 
 }

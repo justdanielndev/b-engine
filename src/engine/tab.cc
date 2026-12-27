@@ -27,6 +27,7 @@
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "components/input/native_web_keyboard_event.h"
 #include "components/printing/browser/print_composite_client.h"
 #include "components/shared_highlighting/core/common/shared_highlighting_metrics.h"
@@ -85,6 +86,7 @@
 #include "engine/profile.h"
 #include "engine/shield.h"
 #include "engine/snap.h"
+#include "engine/speller.h"
 #include "engine/tools.h"
 #include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "mojo/public/cpp/bindings/remote.h"
@@ -1743,9 +1745,11 @@ bool Tab::HandleContextMenu(content::RenderFrameHost& frame,
   const std::string title = base::UTF16ToUTF8(params.link_text);
   const std::string address = params.is_subframe ? params.frame_url.spec() : "";
   std::vector<std::string> words;
-  for (const std::u16string& word : params.dictionary_suggestions) {
+#if BUILDFLAG(IS_MAC)
+  for (const std::u16string& word : Corrections(params.misspelled_word)) {
     words.push_back(base::UTF16ToUTF8(word));
   }
+#endif
   const std::string suggestions = Joined(words);
   const std::string addons = MenuFor(&frame, params);
   menu_frame_ = frame.GetWeakDocumentPtr();
