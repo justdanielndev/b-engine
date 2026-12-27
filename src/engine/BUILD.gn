@@ -193,6 +193,8 @@ source_set("library") {
     "engine.h",
     "fields.cc",
     "fields.h",
+    "fetches.cc",
+    "fetches.h",
     "files.cc",
     "files.h",
     "floating.cc",

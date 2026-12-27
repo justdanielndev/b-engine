@@ -1245,7 +1245,9 @@ void Client::Set(EngineSetting setting, bool on) {
       careful_ = on;
       return;
     case EngineNewest:
-      newest_ = on;
+      if (std::exchange(newest_, on) != on) {
+        Renew();
+      }
       return;
     case EngineStrangers:
       strangers_ = on;

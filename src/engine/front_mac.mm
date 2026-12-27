@@ -193,14 +193,22 @@
 
 @implementation EngineEars
 
-- (content::RenderWidgetHostView*)page {
-  engine::Tab* tab = engine::Tab::Find(self.tab);
-  return tab ? tab->web_contents()->GetRenderWidgetHostView() : nullptr;
+- (std::vector<content::RenderWidgetHostView*>)pages {
+  std::vector<content::RenderWidgetHostView*> pages;
+  if (engine::Tab* tab = engine::Tab::Find(self.tab)) {
+    for (content::WebContents* one :
+         {engine::PaneOf(self.tab), tab->web_contents()}) {
+      if (content::RenderWidgetHostView* page =
+              one ? one->GetRenderWidgetHostView() : nullptr) {
+        pages.push_back(page);
+      }
+    }
+  }
+  return pages;
 }
 
-- (NSView<NSAccessibility>*)view {
-  content::RenderWidgetHostView* page = [self page];
-  NSView* view = page ? page->GetNativeView().GetNativeNSView() : nil;
+- (NSView<NSAccessibility>*)viewOf:(content::RenderWidgetHostView*)page {
+  NSView* view = page->GetNativeView().GetNativeNSView();
   if ([view respondsToSelector:@selector(setAccessibilityParentElement:)]) {
     [view setAccessibilityParentElement:self];
   }
@@ -216,26 +224,43 @@
 }
 
 - (NSRect)accessibilityFrame {
-  content::RenderWidgetHostView* page = [self page];
-  return page ? gfx::ScreenRectToNSRect(page->GetViewBounds()) : NSZeroRect;
+  const auto pages = [self pages];
+  return pages.empty() ? NSZeroRect
+                       : gfx::ScreenRectToNSRect(pages.back()->GetViewBounds());
 }
 
 - (NSArray*)accessibilityChildren {
-  return [self view].accessibilityChildren ?: @[];
+  NSMutableArray* all = [NSMutableArray array];
+  for (content::RenderWidgetHostView* page : [self pages]) {
+    [all addObjectsFromArray:[self viewOf:page].accessibilityChildren ?: @[]];
+  }
+  return all;
 }
 
 - (id)accessibilityHitTest:(NSPoint)point {
-  id root = [self accessibilityChildren].firstObject;
-  if (!root) {
-    return self;
+  const gfx::Point at = gfx::ScreenPointFromNSPoint(point);
+  for (content::RenderWidgetHostView* page : [self pages]) {
+    const gfx::Rect box = page->GetViewBounds();
+    id root = [self viewOf:page].accessibilityChildren.firstObject;
+    if (root && box.Contains(at)) {
+      const gfx::Point inside = at - box.OffsetFromOrigin();
+      return [root
+          accessibilityHitTest:NSMakePoint(inside.x(), inside.y())];
+    }
   }
-  const gfx::Point at = gfx::ScreenPointFromNSPoint(point) -
-                        [self page]->GetViewBounds().OffsetFromOrigin();
-  return [root accessibilityHitTest:NSMakePoint(at.x(), at.y())];
+  return self;
 }
 
 - (id)accessibilityFocusedUIElement {
-  return [self view].accessibilityFocusedUIElement ?: self;
+  const auto pages = [self pages];
+  auto page = std::ranges::find_if(
+      pages, [](auto* one) { return one->HasFocus(); });
+  if (pages.empty()) {
+    return self;
+  }
+  NSView<NSAccessibility>* view =
+      [self viewOf:page == pages.end() ? pages.back() : *page];
+  return view.accessibilityFocusedUIElement ?: self;
 }
 
 @end
@@ -270,14 +295,6 @@ std::map<EngineTab, Pane>& Panes() {
   return *all;
 }
 
-void DropPaneView(EngineTab tab) {
-  auto it = Panes().find(tab);
-  if (it != Panes().end()) {
-    [it->second.view removeFromSuperview];
-    Panes().erase(it);
-  }
-}
-
 struct Place {
   EngineStage* __strong view;
   std::unique_ptr<remote_cocoa::ScopedNSViewIdMapping> id;
@@ -286,6 +303,37 @@ struct Place {
 std::map<EngineTab, Place>& Places() {
   static base::NoDestructor<std::map<EngineTab, Place>> all;
   return *all;
+}
+
+NSView* TypingIn(NSView* view) {
+  for (NSView* one in view.subviews) {
+    if (one.acceptsFirstResponder &&
+        [one conformsToProtocol:@protocol(NSTextInputClient)]) {
+      return one;
+    }
+    if (NSView* found = TypingIn(one)) {
+      return found;
+    }
+  }
+  return nil;
+}
+
+void DropPaneView(EngineTab tab) {
+  auto it = Panes().find(tab);
+  if (it == Panes().end()) {
+    return;
+  }
+  NSView* pane = it->second.view;
+  NSView* typing =
+      base::apple::ObjCCast<NSView>(pane.window.firstResponder);
+  if (typing && [typing isDescendantOf:pane]) {
+    auto place = Places().find(tab);
+    [pane.window makeFirstResponder:place == Places().end()
+                                        ? nil
+                                        : TypingIn(place->second.view)];
+  }
+  [pane removeFromSuperview];
+  Panes().erase(it);
 }
 
 mojo::AssociatedRemote<remote_cocoa::mojom::Application>& Cocoa() {

@@ -20,6 +20,7 @@
 #include "content/public/browser/permission_controller_delegate.h"
 #include "content/public/browser/platform_notification_service.h"
 #include "engine/engine.h"
+#include "engine/fetches.h"
 #include "engine/files.h"
 #include "engine/push.h"
 #include "engine/trust.h"
@@ -227,6 +228,8 @@ class Profile : public content::BrowserContext {
   Syncing syncing_;
   Push push_{this};
   std::unique_ptr<content::ClientHintsControllerDelegate> hints_;
+  std::unique_ptr<content::ClientHintsControllerDelegate> past_;
+  Fetches fetches_;
   std::unique_ptr<Visited> visited_;
 };
 

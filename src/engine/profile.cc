@@ -258,9 +258,11 @@ PermissionResult Permissions::GetPermissionResultForCurrentDocument(
   const PermissionType type =
       blink::PermissionDescriptorToPermissionType(permission);
   const url::Origin site = frame->GetLastCommittedOrigin();
-  if ((type == PermissionType::DISPLAY_CAPTURE ||
-       type == PermissionType::WEB_APP_INSTALLATION) &&
-      !site.opaque()) {
+  if (!site.opaque() &&
+      ((type == PermissionType::DISPLAY_CAPTURE &&
+        frame->IsFeatureEnabled(Feature::kDisplayCapture)) ||
+       (type == PermissionType::WEB_APP_INSTALLATION &&
+        frame->IsFeatureEnabled(Feature::kWebAppInstallation)))) {
     return PermissionResult(PermissionStatus::ASK);
   }
   const bool lent =
@@ -753,6 +755,7 @@ base::FilePath Profile::GetPath() const {
 }
 
 void Profile::Listen() {
+  past_ = std::move(hints_);
   hints_ = std::make_unique<client_hints::InMemoryClientHintsControllerDelegate>(
       Client::Get()->line(), base::BindRepeating([](const GURL&) {
         return true;
@@ -804,7 +807,7 @@ Profile::GetClientHintsControllerDelegate() {
 }
 
 content::BackgroundFetchDelegate* Profile::GetBackgroundFetchDelegate() {
-  return nullptr;
+  return &fetches_;
 }
 
 content::FileSystemAccessPermissionContext*
