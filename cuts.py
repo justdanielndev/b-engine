@@ -2203,6 +2203,31 @@ namespace blink {
          '    UpdateVolumeMultiplier();\n'
          '  }\n'),
     ],
+    'net/socket/tcp_connect_job.cc': [
+        ('base::TimeDelta TcpConnectJob::GetIPv6FallbackTime(\n',
+         'namespace {\n\nconstexpr int kSilentEnough = 3;\n'
+         'int g_silent = 0;\n\n}\n\n'
+         'base::TimeDelta TcpConnectJob::GetIPv6FallbackTime(\n'),
+        ('  base::TimeDelta fallback_time = kIPv6FallbackTime;\n',
+         '  if (g_silent >= kSilentEnough) {\n'
+         '    return base::TimeDelta();\n  }\n'
+         '  base::TimeDelta fallback_time = kIPv6FallbackTime;\n'),
+        ('    DCHECK(EndpointsCryptoReady());\n    DCHECK(connector);\n',
+         '    DCHECK(EndpointsCryptoReady());\n    DCHECK(connector);\n'
+         '    if (connector->current_address()) {\n'
+         '      if (connector->current_address()->GetFamily() ==\n'
+         '          ADDRESS_FAMILY_IPV6) {\n'
+         '        g_silent = 0;\n'
+         '      } else {\n'
+         '        for (const ConnectionState* state :\n'
+         '             {&fresh_state_, &stale_state_}) {\n'
+         '          const Connector* other = state->primary_connector.get();\n'
+         '          if (other && other != connector && !other->is_done() &&\n'
+         '              other->is_connecting_to_ipv6() &&\n'
+         '              g_silent < kSilentEnough) {\n'
+         '            ++g_silent;\n'
+         '          }\n        }\n      }\n    }\n'),
+    ],
     'content/browser/web_contents/web_contents_view_mac.h': [
         ('#include "base/memory/weak_ptr.h"\n',
          '#include "base/memory/weak_ptr.h"\n#include "base/timer/timer.h"\n'),
