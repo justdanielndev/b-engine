@@ -738,7 +738,7 @@ void Tab::Do(EngineAction action) {
       return;
     case EngineExitFullscreen:
       if (fullscreen_) {
-        contents_->ExitFullscreen(true);
+        contents_->ExitFullscreen(false);
       }
       return;
     case EngineFocus:
