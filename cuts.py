@@ -2314,6 +2314,16 @@ namespace blink {
          '      [_responderDelegate handleEvent:theEvent]) {\n'
          '    return YES;\n  }\n'
          '  [self keyEvent:theEvent wasKeyEquivalent:YES];\n  return YES;\n'),
+        ('  return _hostHelper->GetRootBrowserAccessibilityElement() != nil;\n',
+         '  return !_accessibilityParent &&\n'
+         '         _hostHelper->GetRootBrowserAccessibilityElement() != nil;\n'),
+    ],
+    'ui/accessibility/platform/browser_accessibility_cocoa.mm': [
+        ('  return manager->GetParentView();\n',
+         '  id view = manager->GetParentView();\n'
+         '  return !view || [view isAccessibilityElement]\n'
+         '             ? view\n'
+         '             : NSAccessibilityUnignoredAncestor(view);\n'),
     ],
     'content/app_shim_remote_cocoa/web_contents_view_cocoa.h': [
         ('@interface NSWindow (WebContentsViewCocoa)\n',

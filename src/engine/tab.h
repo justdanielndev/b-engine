@@ -13,6 +13,7 @@
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "content/public/browser/commit_deferring_condition.h"
+#include "content/public/browser/global_routing_id.h"
 #include "content/public/browser/javascript_dialog_manager.h"
 #include "content/public/browser/preloading.h"
 #include "content/public/browser/preloading_trigger_type.h"
@@ -22,7 +23,9 @@
 #include "engine/ahead.h"
 #include "engine/roads.h"
 #include "engine/engine.h"
+#include "engine/fields.mojom.h"
 #include "engine/media.h"
+#include "mojo/public/cpp/bindings/pending_associated_receiver.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/size.h"
@@ -48,6 +51,8 @@ class Tab : public content::WebContentsDelegate,
   static EngineTab Adopt(std::unique_ptr<content::WebContents> contents);
   static Tab* Find(EngineTab id);
   static EngineTab IdOf(content::WebContents* contents);
+  static void Listen(content::GlobalRenderFrameHostId frame,
+                     mojo::PendingAssociatedReceiver<mojom::Arrivals> receiver);
   static void Asked(content::NavigationHandle* handle);
   static std::vector<EngineTab> Ids();
   static void Answered(content::WebContents* contents, bool yes);
@@ -86,7 +91,9 @@ class Tab : public content::WebContentsDelegate,
   void Picture(int width, void* context, EngineImageDone done);
   void Shot(void* context, EngineShotDone done);
   bool KeepShot(base::OnceClosure resume);
-  bool TakeShot(base::OnceClosure resume);
+  bool TakeShot(base::OnceClosure resume, bool quiet = false);
+  void Drawn();
+  void MovesInPlace();
   void Image(const GURL& url, int size, void* context, EngineImageDone done);
   bool SavePage(const base::FilePath& file);
   bool Hidden() const;
@@ -195,6 +202,15 @@ class Tab : public content::WebContentsDelegate,
   void ReadyToCommitNavigation(content::NavigationHandle* handle) override;
   void DidFinishNavigation(content::NavigationHandle* handle) override;
   void DidGetUserInteraction(const blink::WebInputEvent& event) override;
+  void ResourceLoadComplete(
+      content::RenderFrameHost* frame,
+      const content::GlobalRequestID& request,
+      const GURL& url,
+      const blink::mojom::ResourceLoadInfo& info) override;
+  bool Fresh() const;
+  void TellTaken();
+  void ChangedInPlace(content::NavigationHandle* handle);
+  void CoverPlace(base::TimeDelta longest);
   void DidFinishLoad(content::RenderFrameHost* frame,
                      const GURL& url) override;
   void DidFirstVisuallyNonEmptyPaint() override;
@@ -261,6 +277,13 @@ class Tab : public content::WebContentsDelegate,
   base::TimeTicks touched_at_;
   std::string shield_;
   std::string motion_;
+  std::string wanted_;
+  bool told_ = false;
+  bool shooting_ = false;
+  bool covers_ = false;
+  base::OneShotTimer covered_;
+  bool old_ = false;
+  base::TimeTicks arrived_at_;
   SkBitmap shot_;
   GURL shot_of_;
   base::TimeTicks shot_at_;

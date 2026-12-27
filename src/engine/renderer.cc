@@ -60,6 +60,7 @@
 #include "net/http/http_util.h"
 #include "services/network/public/cpp/resource_request.h"
 #include "services/service_manager/public/cpp/local_interface_provider.h"
+#include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_registry.h"
 #include "third_party/blink/public/common/loader/url_loader_throttle.h"
 #include "third_party/blink/public/common/tokens/tokens.h"
@@ -77,6 +78,8 @@
 #include "third_party/blink/public/web/web_hit_test_result.h"
 #include "third_party/blink/public/web/web_input_element.h"
 #include "third_party/blink/public/web/web_local_frame.h"
+#include "third_party/blink/public/web/web_local_frame_observer.h"
+#include "third_party/blink/public/web/web_performance_metrics_for_reporting.h"
 #include "third_party/blink/public/web/web_script_source.h"
 #include "third_party/blink/public/web/web_node.h"
 #include "third_party/blink/public/web/web_option_element.h"
@@ -473,6 +476,61 @@ addEventListener('mousedown', e => {
 }, true);
 })())js";
 
+constexpr base::TimeDelta kLook = base::Milliseconds(16);
+constexpr int kLooks = 4;
+
+class InPlace : public content::RenderFrameObserver,
+                public blink::WebLocalFrameObserver {
+ public:
+  explicit InPlace(content::RenderFrame* frame)
+      : content::RenderFrameObserver(frame),
+        blink::WebLocalFrameObserver(frame->GetWebFrame()) {}
+
+ private:
+  void OnDestruct() override { delete this; }
+  void OnFrameDetached() override { again_.Stop(); }
+
+  void DidFinishSameDocumentNavigation() override {
+    if (!again_.IsRunning()) {
+      left_ = kLooks;
+      Look();
+    }
+  }
+
+  void DidObserveSoftNavigation(
+      blink::SoftNavigationMetricsForReporting metrics) override {
+    Browser().Drawn();
+  }
+
+  mojom::Arrivals& Browser() {
+    if (!browser_) {
+      render_frame()->GetRemoteAssociatedInterfaces()->GetInterface(&browser_);
+    }
+    return *browser_.get();
+  }
+
+  void Look() {
+    blink::WebLocalFrame* web = render_frame()->GetWebFrame();
+    v8::HandleScope scope(web->GetAgentGroupScheduler()->Isolate());
+    v8::Local<v8::Value> moves =
+        web->ExecuteScriptInIsolatedWorldAndReturnValue(
+            kFreeWorld,
+            blink::WebScriptSource(
+                blink::WebString::FromUtf8("!!document.activeViewTransition")),
+            blink::BackForwardCacheAware::kAllow);
+    if (!moves.IsEmpty() && moves->IsTrue()) {
+      Browser().MovesItself();
+    } else if (--left_ > 0) {
+      again_.Start(FROM_HERE, kLook,
+                   base::BindOnce(&InPlace::Look, base::Unretained(this)));
+    }
+  }
+
+  int left_ = 0;
+  base::OneShotTimer again_;
+  mojo::AssociatedRemote<mojom::Arrivals> browser_;
+};
+
 class Edits : public content::RenderFrameObserver,
               public content::RenderFrameObserverTracker<Edits>,
               public mojom::Edits {
@@ -752,6 +810,9 @@ class Renderer : public AddonRenderer,
     new Suggestions(frame);
     new Known(frame);
     new Edits(frame);
+    if (frame->IsMainFrame()) {
+      new InPlace(frame);
+    }
     AddCopies(frame);
     AddPeek(frame);
     new printing::PrintRenderFrameHelper(frame,

@@ -1421,6 +1421,8 @@ void Client::RegisterAssociatedInterfaceBindersForRenderFrameHost(
     content::RenderFrameHost& frame,
     blink::AssociatedInterfaceRegistry& registry) {
   Bind(frame, registry);
+  registry.AddInterface<mojom::Arrivals>(base::BindRepeating(
+      &Tab::Listen, frame.GetGlobalId()));
   registry.AddInterface<printing::mojom::PrintManagerHost>(
       base::BindRepeating(&Printer::Bind, &frame));
 }

@@ -19,6 +19,11 @@ interface Edits {
   At(gfx.mojom.PointF point) => (string found);
 };
 
+interface Arrivals {
+  Drawn();
+  MovesItself();
+};
+
 interface Sheet {
   Drawn(string sheet);
   Sent(string what);

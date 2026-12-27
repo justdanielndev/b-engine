@@ -115,18 +115,24 @@
   }
 }
 
+- (BOOL)isAccessibilityElement {
+  return self.far != nil;
+}
+
+- (NSAccessibilityRole)accessibilityRole {
+  return NSAccessibilityGroupRole;
+}
+
 - (NSArray*)accessibilityChildren {
   return self.far ? @[ self.far ] : [super accessibilityChildren];
 }
 
 - (id)accessibilityHitTest:(NSPoint)point {
-  return self.far ? [self.far accessibilityHitTest:point]
-                  : [super accessibilityHitTest:point];
+  return self.far ?: [super accessibilityHitTest:point];
 }
 
 - (id)accessibilityFocusedUIElement {
-  return self.far ? [self.far accessibilityFocusedUIElement]
-                  : [super accessibilityFocusedUIElement];
+  return self.far ?: [super accessibilityFocusedUIElement];
 }
 
 - (void)resizeSubviewsWithOldSize:(NSSize)size {
@@ -182,6 +188,12 @@
   return [super accessibilityFocusedUIElement];
 }
 
+- (id)accessibilityHitTest:(NSPoint)point {
+  id found = [super accessibilityHitTest:point];
+  EngineStage* stage = base::apple::ObjCCast<EngineStage>(found);
+  return stage.far ?: found;
+}
+
 @end
 
 @interface NSView (EngineAbove)
@@ -190,6 +202,8 @@
 
 @interface EngineEars : NSAccessibilityElement
 @property(nonatomic) EngineTab tab;
+@property(nonatomic, strong) id above;
+@property(nonatomic, strong) id around;
 @end
 
 @implementation EngineEars
@@ -222,6 +236,18 @@
 
 - (NSAccessibilityRole)accessibilityRole {
   return NSAccessibilityGroupRole;
+}
+
+- (id)accessibilityParent {
+  return self.above;
+}
+
+- (id)accessibilityWindow {
+  return self.around;
+}
+
+- (id)accessibilityTopLevelUIElement {
+  return self.around;
 }
 
 - (NSRect)accessibilityFrame {
@@ -676,6 +702,8 @@ void TakeNative(uint32_t what, Reader& in) {
                                                           label:nil
                                                          parent:above];
     ears.tab = tab;
+    ears.above = above;
+    ears.around = around;
     static char kKey;
     objc_setAssociatedObject(
         found->web_contents()->GetNativeView().GetNativeNSView(), &kKey, ears,

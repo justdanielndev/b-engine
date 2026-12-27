@@ -93,6 +93,7 @@
 #include "engine/tools.h"
 #include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "mojo/public/cpp/bindings/remote.h"
+#include "mojo/public/cpp/bindings/unique_associated_receiver_set.h"
 #include "net/base/net_errors.h"
 #include "net/base/url_util.h"
 #include "net/cert/cert_status_flags.h"
@@ -103,6 +104,7 @@
 #include "services/service_manager/public/cpp/interface_provider.h"
 #include "third_party/blink/public/common/context_menu_data/context_menu_data.h"
 #include "third_party/blink/public/common/context_menu_data/edit_flags.h"
+#include "third_party/blink/public/common/input/web_mouse_event.h"
 #include "third_party/blink/public/common/manifest/manifest.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
 #include "third_party/blink/public/common/page_state/page_state.h"
@@ -116,6 +118,7 @@
 #include "third_party/blink/public/mojom/frame/media_player_action.mojom.h"
 #include "third_party/blink/public/mojom/input/pointer_lock_result.mojom.h"
 #include "third_party/blink/public/mojom/link_to_text/link_to_text.mojom.h"
+#include "third_party/blink/public/mojom/loader/resource_load_info.mojom.h"
 #include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
 #include "third_party/blink/public/mojom/peerconnection/webrtc_ip_handling_policy.mojom.h"
 #include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
@@ -151,6 +154,42 @@ constexpr base::TimeDelta kPatience = base::Milliseconds(450);
 constexpr base::TimeDelta kLongestShot = base::Milliseconds(60);
 constexpr base::TimeDelta kFreshShot = base::Milliseconds(500);
 constexpr base::TimeDelta kLongestKept = base::Seconds(2);
+constexpr base::TimeDelta kLongestPlace = base::Milliseconds(500);
+constexpr base::TimeDelta kLongestBack = base::Milliseconds(160);
+
+class Arrivals : public mojom::Arrivals {
+ public:
+  explicit Arrivals(content::GlobalRenderFrameHostId frame) : frame_(frame) {}
+
+  void Drawn() override {
+    if (Tab* tab = Here()) {
+      tab->Drawn();
+    }
+  }
+
+  void MovesItself() override {
+    if (Tab* tab = Here()) {
+      tab->MovesInPlace();
+    }
+  }
+
+ private:
+  Tab* Here() {
+    auto* frame = content::RenderFrameHost::FromID(frame_);
+    return frame && frame->IsInPrimaryMainFrame()
+               ? Tab::Find(Tab::IdOf(
+                     content::WebContents::FromRenderFrameHost(frame)))
+               : nullptr;
+  }
+
+  const content::GlobalRenderFrameHostId frame_;
+};
+
+mojo::UniqueAssociatedReceiverSet<mojom::Arrivals>& Heard() {
+  static base::NoDestructor<mojo::UniqueAssociatedReceiverSet<mojom::Arrivals>>
+      heard;
+  return *heard;
+}
 
 class Shooter : public content::CommitDeferringCondition {
  public:
@@ -1027,8 +1066,8 @@ bool Tab::Hidden() const {
 }
 
 bool Tab::KeepShot(base::OnceClosure resume) {
-  if (!shot_.drawsNothing() && shot_of_ == contents_->GetLastCommittedURL() &&
-      base::TimeTicks::Now() - shot_at_ < kFreshShot) {
+  if (Fresh()) {
+    TellTaken();
     return false;
   }
   shot_ = SkBitmap();
@@ -1041,7 +1080,72 @@ bool Tab::KeepShot(base::OnceClosure resume) {
   return true;
 }
 
-bool Tab::TakeShot(base::OnceClosure resume) {
+bool Tab::Fresh() const {
+  return !shot_.drawsNothing() &&
+         shot_of_ == contents_->GetLastCommittedURL() &&
+         base::TimeTicks::Now() - shot_at_ < kFreshShot;
+}
+
+void Tab::TellTaken() {
+  if (!std::exchange(told_, true) && InBack()) {
+    TellShot(id_, shot_);
+  }
+}
+
+void Tab::ChangedInPlace(content::NavigationHandle* handle) {
+  const GURL& before = handle->GetPreviousPrimaryMainFrameURL();
+  const bool asked =
+      !handle->IsRendererInitiated() ||
+      base::TimeTicks::Now() - touched_at_ < kLongestKept;
+  if (!KeepsShots() || !asked || handle->DidReplaceEntry() ||
+      handle->GetURL().EqualsIgnoringRef(before) ||
+      contents_->GetVisibility() != content::Visibility::VISIBLE) {
+    return;
+  }
+  const base::TimeDelta longest =
+      handle->IsRendererInitiated() ? kLongestPlace : kLongestBack;
+  if (!shot_.drawsNothing() && shot_of_ == before) {
+    CoverPlace(longest);
+    return;
+  }
+  shooting_ = TakeShot(base::BindOnce(
+                           [](base::WeakPtr<Tab> tab, base::TimeDelta longest) {
+                             if (tab && std::exchange(tab->shooting_, false) &&
+                                 !tab->shot_.drawsNothing()) {
+                               tab->CoverPlace(longest);
+                             }
+                           },
+                           weak_.GetWeakPtr(), longest),
+                       true);
+}
+
+void Tab::CoverPlace(base::TimeDelta longest) {
+  TellTaken();
+  motion_ = wanted_;
+  covers_ = true;
+  Changed(EngineMotion);
+  covered_.Start(FROM_HERE, longest,
+                 base::BindOnce(&Tab::Drawn, base::Unretained(this)));
+}
+
+void Tab::Drawn() {
+  shooting_ = false;
+  if (std::exchange(covers_, false)) {
+    covered_.Stop();
+    Changed(EnginePainted);
+  }
+}
+
+void Tab::MovesInPlace() {
+  shooting_ = false;
+  if (std::exchange(covers_, false)) {
+    covered_.Stop();
+    motion_ = "none";
+    Changed(EngineMotion);
+  }
+}
+
+bool Tab::TakeShot(base::OnceClosure resume, bool quiet) {
   content::RenderWidgetHostView* view = contents_->GetRenderWidgetHostView();
   if (Hidden() || !view || view->GetVisibleViewportSize().IsEmpty() ||
       contents_->GetVisibility() != content::Visibility::VISIBLE ||
@@ -1055,7 +1159,7 @@ bool Tab::TakeShot(base::OnceClosure resume) {
       base::BindOnce(
           [](base::WeakPtr<Tab> tab,
              scoped_refptr<base::RefCountedData<bool>> once, const GURL& of,
-             base::OnceClosure resume,
+             base::OnceClosure resume, bool quiet,
              const content::CopyFromSurfaceResult& copied) {
             if (std::exchange(once->data, true)) {
               return;
@@ -1065,8 +1169,9 @@ bool Tab::TakeShot(base::OnceClosure resume) {
               tab->shot_ = copied->bitmap;
               tab->shot_of_ = of;
               tab->shot_at_ = base::TimeTicks::Now();
-              if (InBack()) {
-                TellShot(IdOf(tab->contents_.get()), tab->shot_);
+              tab->told_ = false;
+              if (!quiet) {
+                tab->TellTaken();
               }
               tab->shot_over_.Start(FROM_HERE, kLongestKept,
                                     base::BindOnce(&Tab::DropShot, tab));
@@ -1074,7 +1179,7 @@ bool Tab::TakeShot(base::OnceClosure resume) {
             std::move(resume).Run();
           },
           weak_.GetWeakPtr(), once, contents_->GetLastCommittedURL(),
-          std::move(taken)));
+          std::move(taken), quiet));
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
       FROM_HERE,
       base::BindOnce(
@@ -1119,10 +1224,19 @@ void Tab::DidStartNavigation(content::NavigationHandle* handle) {
     Guard(handle->GetURL());
   }
   if (KeepsShots() && handle->IsInPrimaryMainFrame() &&
-      !handle->IsSameDocument() &&
+      (!handle->IsSameDocument() || !handle->IsRendererInitiated()) &&
       handle->GetReloadType() == content::ReloadType::NONE) {
-    TakeShot(base::DoNothing());
+    if (Fresh()) {
+      TellTaken();
+    } else {
+      TakeShot(base::DoNothing(), handle->IsSameDocument());
+    }
   }
+}
+
+void Tab::Listen(content::GlobalRenderFrameHostId frame,
+                 mojo::PendingAssociatedReceiver<mojom::Arrivals> receiver) {
+  Heard().Add(std::make_unique<Arrivals>(frame), std::move(receiver));
 }
 
 void Tab::DropShot() {
@@ -1443,6 +1557,33 @@ void Tab::DidFinishLoad(content::RenderFrameHost* frame, const GURL& url) {
 
 void Tab::DidGetUserInteraction(const blink::WebInputEvent& event) {
   touched_at_ = base::TimeTicks::Now();
+  if (event.GetType() == blink::WebInputEvent::Type::kMouseDown &&
+      static_cast<const blink::WebMouseEvent&>(event).button ==
+          blink::WebPointerProperties::Button::kLeft &&
+      KeepsShots() && hover_.is_valid() &&
+      url::IsSameOriginWith(hover_, contents_->GetLastCommittedURL())) {
+    TakeShot(base::DoNothing(), true);
+  }
+}
+
+void Tab::ResourceLoadComplete(content::RenderFrameHost* frame,
+                               const content::GlobalRequestID& request,
+                               const GURL& url,
+                               const blink::mojom::ResourceLoadInfo& info) {
+  if (!old_ || !frame->IsInPrimaryMainFrame() ||
+      info.request_destination !=
+          network::mojom::RequestDestination::kStyle ||
+      touched_at_ > arrived_at_) {
+    return;
+  }
+  if (info.http_status_code >= 400 || info.net_error == net::ERR_FAILED ||
+      info.net_error == net::ERR_BLOCKED_BY_ORB ||
+      info.net_error == net::ERR_HTTP_RESPONSE_CODE_FAILURE) {
+    old_ = false;
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(&Tab::Do, weak_.GetWeakPtr(), EngineReload));
+  }
 }
 
 void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
@@ -1460,10 +1601,16 @@ void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
     StopCapture(id_, true);
     StopMirrors(id_);
   }
-  if (!handle->IsInPrimaryMainFrame() || !handle->HasCommitted() ||
-      handle->IsSameDocument()) {
+  if (!handle->IsInPrimaryMainFrame() || !handle->HasCommitted()) {
     return;
   }
+  if (handle->IsSameDocument()) {
+    ChangedInPlace(handle);
+    return;
+  }
+  covered_.Stop();
+  covers_ = false;
+  shooting_ = false;
   Guard(handle->GetURL());
   KeepZoom(contents_.get(), handle->GetPreviousPrimaryMainFrameURL(),
            problem_ != 0);
@@ -1484,6 +1631,10 @@ void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
       handle->GetNavigationEntry()->GetUniqueID() == keeping) {
     kept_ = handle->GetResponseHeaders()->GetDateValue().value_or(base::Time());
   }
+  old_ = !kept_ && !handle->IsErrorPage() && !handle->IsPost() &&
+         handle->WasResponseCached() &&
+         handle->GetReloadType() == content::ReloadType::NONE;
+  arrived_at_ = base::TimeTicks::Now();
   reopens_ = !handle->IsErrorPage() && !handle->IsPost() &&
              handle->GetRedirectChain().size() < 2 &&
              dropped_ != handle->GetNavigationId() &&
@@ -1496,9 +1647,10 @@ void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
   }
   const net::HttpResponseHeaders* headers = handle->GetResponseHeaders();
   KeepGiven(handle);
-  motion_ = headers ? Moving(headers->GetNormalizedHeader("Page-Motion")
+  wanted_ = headers ? Moving(headers->GetNormalizedHeader("Page-Motion")
                                  .value_or(std::string()))
                     : std::string();
+  motion_ = wanted_;
   if (motion_.empty() && (MovesItself(handle->GetNavigationId()) ||
                           handle->GetReloadType() != content::ReloadType::NONE)) {
     motion_ = "none";
