@@ -65,6 +65,7 @@
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "third_party/skia/include/utils/mac/SkCGUtils.h"
 #include "ui/accessibility/ax_mode.h"
+#include "ui/base/cocoa/accessibility_focus_overrider.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/resource/resource_bundle.h"
 #include "ui/display/screen.h"
@@ -91,6 +92,11 @@
 
 - (void)setHandlingSendEvent:(BOOL)handling {
   _handling = handling;
+}
+
+- (id)accessibilityFocusedUIElement {
+  return ui::AccessibilityFocusOverrider::GetFocusedUIElement()
+             ?: [super accessibilityFocusedUIElement];
 }
 
 - (void)sendEvent:(NSEvent*)event {

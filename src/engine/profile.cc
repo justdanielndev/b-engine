@@ -6,9 +6,11 @@
 #include "base/functional/bind.h"
 #include "base/json/json_writer.h"
 #include "base/no_destructor.h"
+#include "base/rand_util.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "base/values.h"
 #include "components/client_hints/browser/in_memory_client_hints_controller_delegate.h"
@@ -224,6 +226,13 @@ void Permissions::RequestPermissionsFromCurrentDocument(
       Tab::IdOf(content::WebContents::FromRenderFrameHost(frame));
   if (!ask || !tab) {
     std::move(finish).Run(false, std::string());
+    return;
+  }
+  if (secret_ &&
+      names == blink::GetPermissionString(PermissionType::NOTIFICATIONS)) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE, base::BindOnce(std::move(finish), false, std::string()),
+        base::Seconds(1 + base::RandDouble()));
     return;
   }
   Ask(tab, EngineAskPermission, requester.Serialize(),
@@ -781,7 +790,7 @@ storage::SpecialStoragePolicy* Profile::GetSpecialStoragePolicy() {
 
 content::PlatformNotificationService*
 Profile::GetPlatformNotificationService() {
-  return secret_ ? nullptr : &notices_;
+  return &notices_;
 }
 
 content::PushMessagingService* Profile::GetPushMessagingService() {

@@ -24,6 +24,7 @@
 #include "components/remote_cocoa/app_shim/application_bridge.h"
 #import "components/remote_cocoa/app_shim/cr_application.h"
 #include "components/remote_cocoa/app_shim/ns_view_ids.h"
+#import "content/app_shim_remote_cocoa/web_contents_view_cocoa.h"
 #include "content/public/browser/remote_cocoa.h"
 #include "content/public/browser/render_widget_host_view.h"
 #import "content/public/browser/render_widget_host_view_mac_delegate.h"
@@ -399,6 +400,14 @@ void MakeWidget(uint64_t id,
 
 namespace {
 
+void GiveFocus(NSView* place) {
+  [place.window makeFirstResponder:place];
+  [base::apple::ObjCCast<WebContentsViewCocoa>(place) passFocus];
+  for (NSView* one in place.subviews) {
+    [base::apple::ObjCCast<WebContentsViewCocoa>(one) passFocus];
+  }
+}
+
 void HostView(content::WebContents* contents,
               uint64_t place,
               int width,
@@ -544,6 +553,18 @@ EngineTab StageAt(NSEvent* event) {
   return 0;
 }
 
+void HoldFocus(EngineTab tab) {
+  if (Cocoa()) {
+    Words words;
+    words.Int(static_cast<int64_t>(tab));
+    Tell(kHold, std::move(words));
+    return;
+  }
+  if (Tab* found = Tab::Find(tab)) {
+    GiveFocus(found->web_contents()->GetNativeView().GetNativeNSView());
+  }
+}
+
 void TakeNative(uint32_t what, Reader& in) {
   if (what == kKey) {
     const auto it = Places().find(static_cast<EngineTab>(in.Int()));
@@ -659,6 +680,13 @@ void TakeNative(uint32_t what, Reader& in) {
       [NSAccessibilityRemoteUIElement registerRemoteUIProcessIdentifier:pid];
       it->second.view.far = ui::RemoteAccessibility::GetRemoteElementFromToken(
           base::ToVector(base::as_byte_span(token)));
+    }
+    return;
+  }
+  if (what == kHold) {
+    const auto it = Places().find(static_cast<EngineTab>(in.Int()));
+    if (in.good() && it != Places().end()) {
+      GiveFocus(it->second.view);
     }
     return;
   }

@@ -74,6 +74,7 @@
 #include "engine/addons.h"
 #include "engine/client.h"
 #include "engine/edits.h"
+#include "engine/front.h"
 #include "engine/held.h"
 #include "engine/host.h"
 #include "engine/keys.h"
@@ -744,6 +745,12 @@ void Tab::Do(EngineAction action) {
       }
       return;
     case EngineFocus:
+#if BUILDFLAG(IS_MAC)
+      if (!contents_->GetRenderWidgetHostView()) {
+        HoldFocus(IdOf(contents_.get()));
+        return;
+      }
+#endif
       contents_->Focus();
       return;
     case EngineCopy:

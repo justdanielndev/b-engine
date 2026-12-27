@@ -2277,13 +2277,23 @@ namespace blink {
     ],
     'content/browser/renderer_host/render_widget_host_view_mac.h': [
         ('  bool is_window_key_ = false;\n',
-         '  bool is_window_key_ = false;\n  bool in_window_ = false;\n'),
+         '  bool is_window_key_ = false;\n  bool in_window_ = false;\n'
+         '  bool wants_focus_ = false;\n'),
     ],
     'content/browser/renderer_host/render_widget_host_view_mac.mm': [
         ('  if (attached_to_window) {\n'
          '    view_bounds_in_window_dip_ = view_bounds_in_window_dip;\n',
          '  if (attached_to_window) {\n    in_window_ = true;\n'
          '    view_bounds_in_window_dip_ = view_bounds_in_window_dip;\n'),
+        ('  ns_view_->MakeFirstResponder();\n',
+         '  wants_focus_ = remote_ns_view_ && in_window_;\n'
+         '  ns_view_->MakeFirstResponder();\n'),
+        ('  is_first_responder_ = is_first_responder;\n',
+         '  is_first_responder_ = is_first_responder;\n'
+         '  const bool wanted = wants_focus_ && is_first_responder;\n'
+         '  wants_focus_ = false;\n'),
+        ('    if (IsHeadless() || is_getting_focus_ || is_window_key_) {\n',
+         '    if (IsHeadless() || is_getting_focus_ || wanted || is_window_key_) {\n'),
         ('  return GetInProcessNSView() && ![GetInProcessNSView() window];\n',
          '  return GetInProcessNSView() && ![GetInProcessNSView() window] &&\n'
          '         !(remote_ns_view_ && in_window_);\n'),
@@ -2298,7 +2308,50 @@ namespace blink {
         ('  CHECK(parent_ns_view);\n',
          '  if (!parent_ns_view) {\n    return;\n  }\n'),
     ],
+    'content/app_shim_remote_cocoa/web_contents_view_cocoa.h': [
+        ('@interface NSWindow (WebContentsViewCocoa)\n',
+         '@interface WebContentsViewCocoa (Focus)\n'
+         '- (void)passFocus;\n'
+         '@end\n\n'
+         '@interface NSWindow (WebContentsViewCocoa)\n'),
+    ],
+    'content/app_shim_remote_cocoa/web_contents_view_cocoa.mm': [
+        ('- (void)viewDidHide {\n',
+         '- (void)passFocusNow {\n'
+         '  NSView* page = nil;\n'
+         '  for (NSView* one in self.subviews) {\n'
+         '    if (!one.hidden && one.acceptsFirstResponder) {\n'
+         '      page = one;\n    }\n  }\n'
+         '  NSResponder* now = self.window.firstResponder;\n'
+         '  if (page && now && (now == self || now == self.superview)) {\n'
+         '    [self.window makeFirstResponder:page];\n  }\n}\n\n'
+         '- (void)passFocus {\n'
+         '  __weak WebContentsViewCocoa* me = self;\n'
+         '  dispatch_async(dispatch_get_main_queue(), ^{\n'
+         '    [me passFocusNow];\n  });\n}\n\n'
+         '- (void)didAddSubview:(NSView*)view {\n'
+         '  [super didAddSubview:view];\n'
+         '  [self passFocus];\n}\n\n'
+         '- (void)willRemoveSubview:(NSView*)view {\n'
+         '  NSWindow* window = self.window;\n'
+         '  if (window && window.firstResponder == view) {\n'
+         '    [window makeFirstResponder:self];\n'
+         '    [self passFocus];\n  }\n'
+         '  [super willRemoveSubview:view];\n}\n\n'
+         '- (void)viewDidHide {\n'),
+    ],
     'content/app_shim_remote_cocoa/render_widget_host_ns_view_bridge.mm': [
+        ('  cocoa_view_.hidden = !visible;\n',
+         '  WebContentsViewCocoa* above =\n'
+         '      base::apple::ObjCCast<WebContentsViewCocoa>(cocoa_view_.superview);\n'
+         '  NSWindow* window = cocoa_view_.window;\n'
+         '  if (above && !visible && window.firstResponder == cocoa_view_) {\n'
+         '    [window makeFirstResponder:above];\n  }\n'
+         '  cocoa_view_.hidden = !visible;\n'
+         '  [above passFocus];\n'),
+        ('#import "content/app_shim_remote_cocoa/web_menu_runner_mac.h"\n',
+         '#import "content/app_shim_remote_cocoa/web_contents_view_cocoa.h"\n'
+         '#import "content/app_shim_remote_cocoa/web_menu_runner_mac.h"\n'),
         ('  CHECK(parent_ns_view);\n',
          '  if (!parent_ns_view) {\n    return;\n  }\n'),
         ('    gfx::Rect rect2 = [superview flipNSRectToRect:'
