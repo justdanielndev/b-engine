@@ -59,6 +59,7 @@
 #include "engine/accounts.h"
 #include "engine/addons.h"
 #include "engine/ahead.h"
+#include "engine/alike.h"
 #include "engine/away.h"
 #include "engine/badge.h"
 #include "engine/chip.h"
@@ -785,13 +786,9 @@ void Client::CreateThrottlesForNavigation(
   KeepPane(registry);
   WatchDanger(registry);
   WatchAway(registry);
+  WatchAlike(registry);
   WatchNames(registry);
-  if (secure_first_ || registry.GetNavigationHandle()
-                           .GetWebContents()
-                           ->GetBrowserContext()
-                           ->IsOffTheRecord()) {
-    WatchNavigation(registry);
-  }
+  WatchNavigation(registry);
 }
 
 std::vector<std::unique_ptr<content::URLLoaderRequestInterceptor>>
@@ -1474,6 +1471,7 @@ void EngineKnown(EngineText sites) {
       next.insert(engine::DomainOf(url));
     }
   }
+  engine::Acquaint(next);
   engine::Client::Get()->Know(std::move(next));
 }
 

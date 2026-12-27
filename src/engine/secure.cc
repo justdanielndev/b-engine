@@ -5,6 +5,7 @@
 #include <set>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "base/functional/bind.h"
 #include "base/memory/weak_ptr.h"
@@ -24,7 +25,9 @@
 #include "net/base/net_errors.h"
 #include "net/base/url_util.h"
 #include "net/http/http_response_headers.h"
+#include "net/http/http_status_code.h"
 #include "net/url_request/redirect_info.h"
+#include "services/network/public/cpp/is_potentially_trustworthy.h"
 #include "services/network/public/cpp/resource_request.h"
 #include "services/network/public/cpp/url_loader_completion_status.h"
 #include "services/network/public/mojom/url_loader.mojom.h"
@@ -89,7 +92,14 @@ class Watch : public content::NavigationThrottle {
     States().erase(id_);
   }
 
+  ThrottleCheckResult WillStartRequest() override {
+    return Exposes(false) ? Hold() : PROCEED;
+  }
+
   ThrottleCheckResult WillRedirectRequest() override {
+    if (Exposes(true)) {
+      return Hold();
+    }
     State& state = States()[id_];
     const GURL& url = navigation_handle()->GetURL();
     if (state.active && url.SchemeIs(url::kHttpsScheme)) {
@@ -119,6 +129,54 @@ class Watch : public content::NavigationThrottle {
     return navigation_handle()->GetWebContents()->GetBrowserContext();
   }
 
+  bool Exposes(bool redirect) {
+    content::NavigationHandle* handle = navigation_handle();
+    const GURL& url = handle->GetURL();
+    const std::optional<url::Origin>& from = handle->GetInitiatorOrigin();
+    if (agreed_ || !handle->IsFormSubmission() || !from ||
+        from->GetTupleOrPrecursorTupleIfOpaque().scheme() !=
+            url::kHttpsScheme ||
+        !url.SchemeIs(url::kHttpScheme) ||
+        network::IsUrlPotentiallyTrustworthy(url)) {
+      return false;
+    }
+    if (!redirect) {
+      return true;
+    }
+    const net::HttpResponseHeaders* headers = handle->GetResponseHeaders();
+    const int code = headers ? headers->response_code() : 0;
+    if (handle->IsPost()) {
+      return code == net::HTTP_TEMPORARY_REDIRECT ||
+             code == net::HTTP_PERMANENT_REDIRECT;
+    }
+    const std::vector<GURL>& chain = handle->GetRedirectChain();
+    return handle->GetRequestMethod() == "GET" && !chain.empty() &&
+           !chain.front().query().empty() && !url.query().empty();
+  }
+
+  ThrottleCheckResult Hold() {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&Watch::AskForm, weak_.GetWeakPtr()));
+    return DEFER;
+  }
+
+  void AskForm() {
+    request_ =
+        Ask(States()[id_].tab, EngineAskPlain,
+            url::Origin::Create(navigation_handle()->GetURL()).Serialize(),
+            "form",
+            base::BindOnce(&Watch::FormAnswered, weak_.GetWeakPtr()));
+  }
+
+  void FormAnswered(bool yes, const std::string&) {
+    if (!yes) {
+      CancelDeferredNavigation(CANCEL_AND_IGNORE);
+      return;
+    }
+    agreed_ = true;
+    Resume();
+  }
+
   void AskPlain(int error) {
     request_ =
         Ask(States()[id_].tab, EngineAskPlain,
@@ -139,6 +197,7 @@ class Watch : public content::NavigationThrottle {
 
   const int64_t id_;
   EngineRequest request_ = 0;
+  bool agreed_ = false;
   base::WeakPtrFactory<Watch> weak_{this};
 };
 

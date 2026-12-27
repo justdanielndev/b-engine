@@ -210,6 +210,7 @@ typedef enum : uint32_t {
   EngineAskAway,
   EngineAskProgram,
   EngineAskCast,
+  EngineAskAlike,
 } EngineQuestion;
 
 typedef enum : uint32_t {
