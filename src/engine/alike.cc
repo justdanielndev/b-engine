@@ -163,7 +163,9 @@ std::string Alike(const GURL& url) {
     return std::string();
   }
   const std::string same = SameShape(site);
-  return same.empty() || same == site ? Inside(host, site, false) : same;
+  return same.empty() || same == site || site.ends_with("." + same)
+             ? Inside(host, site, false)
+             : same;
 }
 
 void Learn() {
