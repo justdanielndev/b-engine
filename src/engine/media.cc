@@ -62,7 +62,8 @@ Media::Media(content::MediaSession* session, base::RepeatingClosure changed)
 Media::~Media() = default;
 
 std::string Media::Read() const {
-  if (!info_ || info_->state == MediaSessionInfo::SessionState::kInactive) {
+  if (!info_ || info_->state == MediaSessionInfo::SessionState::kInactive ||
+      !info_->is_controllable) {
     return std::string();
   }
   auto can = [&](MediaSessionAction action) {

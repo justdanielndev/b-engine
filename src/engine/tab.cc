@@ -696,7 +696,8 @@ content::PreloadingEligibility Tab::IsPrerender2Supported(
 void Tab::Do(EngineAction action) {
   content::NavigationController& history = contents_->GetController();
   if (action == EngineBack || action == EngineForward ||
-      action == EngineReload) {
+      action == EngineReload || action == EnginePlay ||
+      action == EngineNext || action == EnginePrevious) {
     Thaw();
   }
   switch (action) {
@@ -2130,6 +2131,7 @@ void EngineVolume(EngineTab tab, double volume) {
 void EngineSeek(EngineTab tab, double seconds) {
   engine::Tab* found = engine::Tab::Find(tab);
   if (found && std::isfinite(seconds) && seconds >= 0) {
+    found->Thaw();
     engine::Media::Seek(found->web_contents(), seconds);
   }
 }

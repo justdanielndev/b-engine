@@ -1501,7 +1501,7 @@ bool EngineIsSite(EngineText host) {
          net::registry_controlled_domains::HostHasRegistryControlledDomain(
              url.GetHost(),
              net::registry_controlled_domains::EXCLUDE_UNKNOWN_REGISTRIES,
-             net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES);
+             net::registry_controlled_domains::EXCLUDE_PRIVATE_REGISTRIES);
 }
 
 void EngineKnown(EngineText sites) {

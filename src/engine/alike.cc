@@ -45,6 +45,8 @@ using url_formatter::top_domains::HostnameWithoutRegistry;
 
 constexpr size_t kMostSites = 20000;
 constexpr size_t kShortName = 5;
+constexpr size_t kShortFamous = 4;
+constexpr size_t kShortOwn = 3;
 constexpr size_t kLongestSite = 6;
 constexpr int kSlice = 50;
 const char kFine[] = "fine";
@@ -129,14 +131,17 @@ std::string Inside(const std::string& host,
       const size_t from = end > kLongestSite ? end - kLongestSite : 0;
       const std::string held = SiteOf(base::JoinString(
           base::span(parts).subspan(from, end - from), "."));
-      if (held.empty() || held == site || held == last || Short(held) ||
+      const size_t length = HostnameWithoutRegistry(held).size();
+      if (held.empty() || held == site || held == last ||
+          length < kShortOwn ||
           HostnameWithoutRegistry(held) == HostnameWithoutRegistry(site) ||
           !HostHasRegistryControlledDomain(held, EXCLUDE_UNKNOWN_REGISTRIES,
                                            INCLUDE_PRIVATE_REGISTRIES)) {
         continue;
       }
       last = held;
-      if (whichever || Sites().sites.contains(held) || Famous(held) == held) {
+      if (whichever || Sites().sites.contains(held) ||
+          (length >= kShortFamous && Famous(held) == held)) {
         return held;
       }
     }
