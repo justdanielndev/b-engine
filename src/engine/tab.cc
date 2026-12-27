@@ -89,6 +89,7 @@
 #include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "net/base/net_errors.h"
+#include "net/base/url_util.h"
 #include "net/cert/cert_status_flags.h"
 #include "net/cert/x509_certificate.h"
 #include "net/cert/x509_util.h"
@@ -1348,6 +1349,17 @@ void Tab::OnCookiesAccessed(content::RenderFrameHost* frame,
   }
 }
 
+void KeepZoom(content::WebContents* contents, const GURL& before) {
+  const double zoom = content::HostZoomMap::GetZoomLevel(contents);
+  if (contents->GetVisibility() != content::Visibility::VISIBLE &&
+      content::HostZoomMap::GetForWebContents(contents)
+              ->GetZoomLevelForHostAndScheme(
+                  before.GetScheme(), net::GetHostOrSpecFromURL(before)) !=
+          zoom) {
+    content::HostZoomMap::SetZoomLevel(contents, zoom);
+  }
+}
+
 void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
   if (Visited* visited = Visits()) {
     visited->Committed(handle);
@@ -1368,6 +1380,7 @@ void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
     return;
   }
   Guard(handle->GetURL());
+  KeepZoom(contents_.get(), handle->GetPreviousPrimaryMainFrameURL());
   ahead_.Arrived();
   LeaveQuestions(id_);
   locked_ = Addons::Relocks(handle);

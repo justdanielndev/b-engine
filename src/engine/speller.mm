@@ -7,6 +7,8 @@
 #include <utility>
 #include <vector>
 
+#include "base/functional/bind.h"
+#include "base/memory/weak_ptr.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/task/bind_post_task.h"
 #include "components/spellcheck/common/spellcheck_result.h"
@@ -15,6 +17,8 @@
 
 namespace engine {
 namespace {
+
+constexpr size_t kLongest = 64;
 
 bool g_on = true;
 
@@ -34,8 +38,8 @@ class Speller : public spellcheck::mojom::SpellCheckHost {
       std::move(callback).Run({});
       return;
     }
-    __block auto done =
-        base::BindPostTaskToCurrentDefault(std::move(callback));
+    __block auto done = base::BindPostTaskToCurrentDefault(base::BindOnce(
+        &Speller::Checked, weak_.GetWeakPtr(), std::move(callback)));
     NSString* checked = base::SysUTF16ToNSString(text);
     [NSSpellChecker.sharedSpellChecker
         requestCheckingOfString:checked
@@ -45,7 +49,7 @@ class Speller : public spellcheck::mojom::SpellCheckHost {
          inSpellDocumentWithTag:tag_
               completionHandler:^(NSInteger,
                                   NSArray<NSTextCheckingResult*>* found,
-                                  NSOrthography*, NSInteger) {
+                                  NSOrthography* script, NSInteger) {
                 std::vector<SpellCheckResult> results;
                 for (NSTextCheckingResult* one in found) {
                   if (one.resultType == NSTextCheckingTypeSpelling) {
@@ -54,7 +58,7 @@ class Speller : public spellcheck::mojom::SpellCheckHost {
                                          one.range.length);
                   }
                 }
-                std::move(done).Run(results);
+                std::move(done).Run(std::move(results), script);
               }];
   }
 
@@ -73,11 +77,37 @@ class Speller : public spellcheck::mojom::SpellCheckHost {
 
   void FillSuggestionList(const std::u16string& word,
                           FillSuggestionListCallback callback) override {
-    std::move(callback).Run({});
+    std::vector<std::u16string> words;
+    if (g_on && !word.empty() && word.size() <= kLongest) {
+      NSSpellChecker* checker = NSSpellChecker.sharedSpellChecker;
+      NSString* wrong = base::SysUTF16ToNSString(word);
+      const NSRange all = NSMakeRange(0, wrong.length);
+      for (NSString* one in [checker
+               guessesForWordRange:all
+                          inString:wrong
+                          language:script_
+                                       ? [checker languageForWordRange:all
+                                                              inString:wrong
+                                                           orthography:script_]
+                                       : checker.language
+            inSpellDocumentWithTag:tag_]) {
+        words.push_back(base::SysNSStringToUTF16(one));
+      }
+    }
+    std::move(callback).Run(words);
   }
 
  private:
+  void Checked(RequestTextCheckCallback callback,
+               std::vector<SpellCheckResult> results,
+               NSOrthography* script) {
+    script_ = script;
+    std::move(callback).Run(results);
+  }
+
   const NSInteger tag_ = [NSSpellChecker uniqueSpellDocumentTag];
+  NSOrthography* script_ = nil;
+  base::WeakPtrFactory<Speller> weak_{this};
 };
 
 }
