@@ -358,6 +358,11 @@ void Permissions::Tell(const std::string& host,
       }
     }
   }
+  const auto lends = [&](const Key& key) {
+    return std::get<1>(key).host() == host &&
+           std::get<2>(key) == PermissionType::STORAGE_ACCESS_GRANT;
+  };
+  const bool lent = std::ranges::any_of(granted_, lends);
   std::map<PermissionType, bool> before =
       std::exchange(told_[host], std::move(all));
   const std::map<PermissionType, bool>& now = told_[host];
@@ -369,12 +374,8 @@ void Permissions::Tell(const std::string& host,
              (one == now.end() ? before.contains(type) : one->second != good);
     });
   }
-  const auto lends = [](const std::map<PermissionType, bool>& answers) {
-    auto one = answers.find(PermissionType::STORAGE_ACCESS_GRANT);
-    return one != answers.end() && one->second;
-  };
-  if (lends(before) && !lends(now)) {
-    Client::Get()->DropStorage(host);
+  if (lent && std::ranges::none_of(granted_, lends)) {
+    Client::Get()->DropStorage(this, host);
   }
   if (now.empty()) {
     told_.erase(host);
@@ -403,7 +404,7 @@ void Permissions::AskAgain(std::string_view host) {
   };
   std::erase_if(granted_, same);
   std::erase_if(denied_, same);
-  Client::Get()->DropStorage(host);
+  Client::Get()->DropStorage(this, host);
   Announce();
 }
 

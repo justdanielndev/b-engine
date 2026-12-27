@@ -24,6 +24,7 @@
 
 namespace engine {
 
+class Permissions;
 class Profile;
 class Proxy;
 
@@ -59,7 +60,7 @@ class Client : public AddonClient,
   void AllowPopups(const std::string& host, bool allow);
   void CarefulWith(const std::string& site, bool on);
   void Know(std::set<std::string> sites);
-  void DropStorage(std::string_view host);
+  void DropStorage(Permissions* whose, std::string_view host);
   void AllowStorage(content::RenderFrameHost* frame,
                     const url::Origin& site,
                     const url::Origin& page);

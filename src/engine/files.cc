@@ -1,5 +1,6 @@
 #include "engine/files.h"
 
+#include <algorithm>
 #include <array>
 #include <vector>
 
@@ -129,8 +130,14 @@ class Picker : public ui::SelectFileDialog {
                          : type == SELECT_SAVEAS_FILE   ? "save"
                          : file                         ? "one"
                                                         : "folder";
-    if (file && types && !types->include_all_files) {
-      for (const auto& list : types->extensions) {
+    if (file && types &&
+        (type == SELECT_SAVEAS_FILE || !types->include_all_files)) {
+      auto lists = types->extensions;
+      if (index > 1 && static_cast<size_t>(index) <= lists.size()) {
+        std::rotate(lists.begin(), lists.begin() + index - 1,
+                    lists.begin() + index);
+      }
+      for (const auto& list : lists) {
         for (const std::string& one : list) {
           detail += ",." + one;
         }

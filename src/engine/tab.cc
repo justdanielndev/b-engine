@@ -1349,13 +1349,16 @@ void Tab::OnCookiesAccessed(content::RenderFrameHost* frame,
   }
 }
 
-void KeepZoom(content::WebContents* contents, const GURL& before) {
+void KeepZoom(content::WebContents* contents,
+              const GURL& before,
+              bool failed) {
   const double zoom = content::HostZoomMap::GetZoomLevel(contents);
   if (contents->GetVisibility() != content::Visibility::VISIBLE &&
-      content::HostZoomMap::GetForWebContents(contents)
-              ->GetZoomLevelForHostAndScheme(
-                  before.GetScheme(), net::GetHostOrSpecFromURL(before)) !=
-          zoom) {
+      (failed ||
+       content::HostZoomMap::GetForWebContents(contents)
+               ->GetZoomLevelForHostAndScheme(
+                   before.GetScheme(), net::GetHostOrSpecFromURL(before)) !=
+           zoom)) {
     content::HostZoomMap::SetZoomLevel(contents, zoom);
   }
 }
@@ -1380,7 +1383,8 @@ void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
     return;
   }
   Guard(handle->GetURL());
-  KeepZoom(contents_.get(), handle->GetPreviousPrimaryMainFrameURL());
+  KeepZoom(contents_.get(), handle->GetPreviousPrimaryMainFrameURL(),
+           problem_ != 0);
   ahead_.Arrived();
   LeaveQuestions(id_);
   locked_ = Addons::Relocks(handle);
@@ -1785,7 +1789,7 @@ void Tab::RunFileChooser(content::RenderFrameHost* frame,
   for (const std::u16string& type : params.accept_types) {
     detail += "," + base::UTF16ToUTF8(type);
   }
-  Ask(id_, EngineAskFiles, SiteOf(frame), detail,
+  Ask(id_, EngineAskFiles, SiteOf(frame), Joined({detail}),
       base::BindOnce(
           [](scoped_refptr<content::FileSelectListener> listener, Mode mode,
              bool yes, const std::string& text) {

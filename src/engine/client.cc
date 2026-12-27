@@ -1198,9 +1198,9 @@ void Client::AllowStorage(content::RenderFrameHost* frame,
   SendStorage(frame->GetBrowserContext(), partition);
 }
 
-void Client::DropStorage(std::string_view host) {
+void Client::DropStorage(Permissions* whose, std::string_view host) {
   for (Profile* profile : {normal_.get(), private_.get()}) {
-    if (!profile) {
+    if (!profile || profile->GetPermissionControllerDelegate() != whose) {
       continue;
     }
     profile->ForEachLoadedStoragePartition(

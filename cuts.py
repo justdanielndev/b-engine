@@ -1187,6 +1187,14 @@ void WebRequestEventRouter::ResolvePendingTarget(
          '#include "third_party/blink/renderer/core/canvas_interventions/'
          'noise_helper.h"\n'),
     ],
+    'third_party/blink/renderer/core/fragment_directive/'
+    'text_fragment_handler.cc': [
+        ('kRequestedBeforeReady;\n\n'
+         '  if (!shared_highlighting::ShouldOfferLinkToText(\n',
+         'kRequestedBeforeReady;\n\n'
+         '  if (!GetFrame()->Selection().IsAvailable() ||\n'
+         '      !shared_highlighting::ShouldOfferLinkToText(\n'),
+    ],
     'third_party/blink/renderer/core/loader/document_loader.cc': [
         ('  frame_->DomWindow()->SetCanvasNoiseToken(std::nullopt);\n',
          '  frame_->DomWindow()->SetCanvasNoiseToken(NoiseFor(\n'
