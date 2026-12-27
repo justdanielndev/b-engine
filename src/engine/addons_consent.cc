@@ -16,6 +16,8 @@
 #include "engine/addons_inside.h"
 #include "engine/engine.h"
 #include "engine/host.h"
+#include "components/prefs/pref_service.h"
+#include "components/user_prefs/user_prefs.h"
 #include "extensions/browser/api/declarative_net_request/install_index_helper.h"
 #include "extensions/browser/api/runtime/runtime_api.h"
 #include "extensions/browser/extension_file_task_runner.h"
@@ -170,6 +172,9 @@ void Install(base::WeakPtr<BrowserContext> context,
       ->OnExtensionInstalled(read.addon.get(), syncer::StringOrdinal(),
                              extensions::kInstallFlagInstallImmediately,
                              std::move(read.rules));
+  if (PrefService* prefs = user_prefs::UserPrefs::Get(context.get())) {
+    prefs->CommitPendingWrite();
+  }
   std::move(done).Run(id, std::string());
 }
 
@@ -228,6 +233,7 @@ void Decide(base::WeakPtr<BrowserContext> context,
       granted ? PermissionSet::CreateDifference(wanted, *granted)
               : wanted.Clone();
   std::vector<std::string> wishes = Wishes(*added, wanted);
+  AddonsSettled(true);
   Question(addon, before ? "update" : "install", std::move(wishes),
            base::BindOnce(
                [](base::WeakPtr<BrowserContext> context, Addons::Done done,

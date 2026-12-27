@@ -13,6 +13,7 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/no_destructor.h"
+#include "base/timer/timer.h"
 #include "base/one_shot_event.h"
 #include "base/process/kill.h"
 #include "base/strings/strcat.h"
@@ -86,6 +87,7 @@
 #include "extensions/browser/install_prompt_data.h"
 #include "extensions/browser/extension_management_client.h"
 #include "extensions/browser/extension_navigation_throttle.h"
+#include "content/public/browser/navigation_throttle.h"
 #include "extensions/browser/extension_prefs.h"
 #include "extensions/browser/extension_prefs_factory.h"
 #include "extensions/browser/extension_protocols.h"
@@ -1294,6 +1296,61 @@ void Addons::Hide(content::WebContents* contents) {
   }
 }
 
+namespace {
+
+constexpr base::TimeDelta kLongestWait = base::Milliseconds(1500);
+
+int& Adding() {
+  static int count = 0;
+  return count;
+}
+
+class Patience : public content::NavigationThrottle {
+ public:
+  explicit Patience(content::NavigationThrottleRegistry& registry)
+      : content::NavigationThrottle(registry) {}
+
+  static std::vector<base::WeakPtr<Patience>>& All() {
+    static base::NoDestructor<std::vector<base::WeakPtr<Patience>>> all;
+    return *all;
+  }
+
+  ThrottleCheckResult WillStartRequest() override {
+    if (!Adding()) {
+      return PROCEED;
+    }
+    All().push_back(weak_.GetWeakPtr());
+    over_.Start(FROM_HERE, kLongestWait,
+                base::BindOnce(&Patience::Go, base::Unretained(this)));
+    return DEFER;
+  }
+
+  const char* GetNameForLogging() override { return "Patience"; }
+
+  void Go() {
+    over_.Stop();
+    weak_.InvalidateWeakPtrs();
+    Resume();
+  }
+
+ private:
+  base::OneShotTimer over_;
+  base::WeakPtrFactory<Patience> weak_{this};
+};
+
+}
+
+void AddonsSettled(bool all) {
+  Adding() = all ? 0 : std::max(0, Adding() - 1);
+  if (!Adding()) {
+    for (const auto& one : std::exchange(Patience::All(), {})) {
+      if (one) {
+        one->Go();
+      }
+    }
+  }
+}
+
 void Addons::Add(BrowserContext* context,
                  const base::FilePath& folder,
                  Done done) {
@@ -1301,6 +1358,8 @@ void Addons::Add(BrowserContext* context,
     std::move(done).Run(std::string(), "folder");
     return;
   }
+  ++Adding();
+  done = std::move(done).Then(base::BindOnce(&AddonsSettled, false));
   ReadAddon(context, folder, true,
             base::BindOnce(
                 [](base::WeakPtr<BrowserContext> context, Done done,
@@ -1703,6 +1762,11 @@ void AddonClient::Guard(content::NavigationThrottleRegistry& registry) {
                          ->GetBrowserContext())) {
     registry.AddThrottle(
         std::make_unique<extensions::ExtensionNavigationThrottle>(registry));
+    content::NavigationHandle& handle = registry.GetNavigationHandle();
+    if (Adding() && handle.IsInPrimaryMainFrame() &&
+        handle.GetURL().SchemeIsHTTPOrHTTPS()) {
+      registry.AddThrottle(std::make_unique<Patience>(registry));
+    }
   }
 }
 

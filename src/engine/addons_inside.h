@@ -131,6 +131,7 @@ void Expecting(content::RenderFrameHost* frame, bool covered);
 void NotExpecting(content::RenderFrameHost* frame);
 void KeepSites(user_prefs::PrefRegistrySyncable* registry);
 void ReadSites(PrefService* prefs);
+void AddonsSettled(bool all);
 void AddSite(content::BrowserContext* context, const GURL& url, bool keep);
 bool IsListed(content::WebContents* contents);
 int NumberOf(content::WebContents* contents);
