@@ -1,6 +1,8 @@
 #include "engine/back.h"
 
+#include <fcntl.h>
 #include <poll.h>
+#include <sys/file.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -10,6 +12,10 @@
 #include <utility>
 #include <vector>
 
+#include "base/path_service.h"
+#include "base/base_paths.h"
+#include "base/threading/platform_thread.h"
+#include "base/time/time.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_file.h"
 #include "base/functional/bind.h"
@@ -38,6 +44,8 @@
 namespace engine {
 namespace {
 
+constexpr int kHoldTries = 1500;
+constexpr base::TimeDelta kHoldPause = base::Milliseconds(10);
 constexpr base::TimeDelta kLinger = base::Minutes(4);
 constexpr uint32_t kLongestStart = 1 << 20;
 
@@ -80,6 +88,12 @@ class Door : public mojom::Back {
   }
 
   void Shot(EngineTab tab, const SkBitmap& bitmap) {
+#if BUILDFLAG(IS_MAC)
+    if (front_) {
+      front_->Picture(tab, SurfacePort(bitmap));
+    }
+    return;
+#else
     const SkImageInfo info =
         SkImageInfo::MakeN32Premul(bitmap.dimensions(),
                                    SkColorSpace::MakeSRGB());
@@ -95,6 +109,7 @@ class Door : public mojom::Back {
     if (bitmap.readPixels(info, pixels.data(), info.minRowBytes(), 0, 0)) {
       front_->Shot(tab, info.width(), info.height(), std::move(pixels));
     }
+#endif
   }
 
   bool Hook(uint32_t what, Words words) {
@@ -154,7 +169,9 @@ class Door : public mojom::Back {
     seen_ = 0;
     sent_.Clear();
     const bool fresh = !std::exchange(used_, true);
-    std::move(callback).Run(fresh);
+    base::FilePath program;
+    base::PathService::Get(base::FILE_EXE, &program);
+    std::move(callback).Run(fresh, getpid(), program.value());
     if (!fresh) {
       LeaveReplies();
       for (const EngineTab tab : Tab::Ids()) {
@@ -304,6 +321,23 @@ bool Told(int milliseconds) {
   return HANDLE_EINTR(poll(&wait, 1, milliseconds)) > 0;
 }
 
+bool HoldFolder(const base::FilePath& folder) {
+  static base::NoDestructor<base::ScopedFD> held;
+  base::CreateDirectory(folder);
+  held->reset(HANDLE_EINTR(open(folder.Append("Held").value().c_str(),
+                                O_RDWR | O_CREAT | O_CLOEXEC, 0600)));
+  if (!held->is_valid()) {
+    return true;
+  }
+  for (int tries = 0; tries < kHoldTries; ++tries) {
+    if (flock(held->get(), LOCK_EX | LOCK_NB) == 0) {
+      return true;
+    }
+    base::PlatformThread::Sleep(kHoldPause);
+  }
+  return false;
+}
+
 bool ReadStart(EngineHost& host) {
   Start& start = Began();
   std::array<uint8_t, 4> size;
@@ -322,7 +356,7 @@ bool ReadStart(EngineHost& host) {
   start.folder = in.Text();
   start.languages = in.Text();
   start.key = in.Text();
-  start.on = in.good();
+  start.on = in.good() && HoldFolder(base::FilePath(start.folder));
   host = MakeBackHost();
   host.folder = Text(start.folder);
   host.languages = Text(start.languages);

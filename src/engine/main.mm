@@ -13,6 +13,7 @@
 #include "base/apple/bundle_locations.h"
 #include "base/apple/foundation_util.h"
 #include "base/apple/scoped_cftyperef.h"
+#include "base/apple/scoped_mach_port.h"
 #include "base/apple/scoped_nsautorelease_pool.h"
 #include "base/auto_reset.h"
 #include "base/base_switches.h"
@@ -63,6 +64,7 @@
 #include "services/device/public/cpp/geolocation/geolocation_system_permission_manager.h"
 #include "services/device/public/cpp/geolocation/system_geolocation_source_apple.h"
 #include "third_party/skia/include/core/SkBitmap.h"
+#include "third_party/skia/include/core/SkColorSpace.h"
 #include "third_party/skia/include/utils/mac/SkCGUtils.h"
 #include "ui/accessibility/ax_mode.h"
 #include "ui/base/cocoa/accessibility_focus_overrider.h"
@@ -360,10 +362,56 @@ bool ChipPlaysAv1() {
   return plays;
 }
 
+base::apple::ScopedCFTypeRef<IOSurfaceRef> SurfaceOf(const SkBitmap& bitmap) {
+  if (bitmap.drawsNothing()) {
+    return {};
+  }
+  const size_t row = IOSurfaceAlignProperty(
+      kIOSurfaceBytesPerRow, static_cast<size_t>(bitmap.width()) * 4);
+  NSDictionary* how = @{
+    base::apple::CFToNSPtrCast(kIOSurfaceWidth) : @(bitmap.width()),
+    base::apple::CFToNSPtrCast(kIOSurfaceHeight) : @(bitmap.height()),
+    base::apple::CFToNSPtrCast(kIOSurfaceBytesPerElement) : @4,
+    base::apple::CFToNSPtrCast(kIOSurfaceBytesPerRow) : @(row),
+    base::apple::CFToNSPtrCast(kIOSurfacePixelFormat) :
+        @(uint32_t{kCVPixelFormatType_32BGRA}),
+  };
+  base::apple::ScopedCFTypeRef<IOSurfaceRef> surface(
+      IOSurfaceCreate((__bridge CFDictionaryRef)how));
+  if (!surface ||
+      IOSurfaceLock(surface.get(), 0, nullptr) != kIOReturnSuccess) {
+    return {};
+  }
+  const SkImageInfo info =
+      SkImageInfo::Make(bitmap.dimensions(), kBGRA_8888_SkColorType,
+                        kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
+  const bool read = bitmap.readPixels(
+      info, IOSurfaceGetBaseAddress(surface.get()),
+      IOSurfaceGetBytesPerRow(surface.get()), 0, 0);
+  IOSurfaceUnlock(surface.get(), 0, nullptr);
+  if (!read) {
+    return {};
+  }
+  IOSurfaceSetValue(surface.get(), kIOSurfaceColorSpace, kCGColorSpaceSRGB);
+  return surface;
+}
+
+mojo::PlatformHandle SurfacePort(const SkBitmap& bitmap) {
+  const auto surface = SurfaceOf(bitmap);
+  return surface ? mojo::PlatformHandle(base::apple::ScopedMachSendRight(
+                       IOSurfaceCreateMachPort(surface.get())))
+                 : mojo::PlatformHandle();
+}
+
+base::apple::ScopedCFTypeRef<IOSurfaceRef> SurfaceFrom(
+    mojo::PlatformHandle handle) {
+  return base::apple::ScopedCFTypeRef<IOSurfaceRef>(
+      IOSurfaceLookupFromMachPort(handle.GetMachSendRight().get()));
+}
+
 void GiveShot(void* context, EngineShotDone done, const SkBitmap& bitmap) {
-  base::apple::ScopedCFTypeRef<CGImageRef> image(
-      bitmap.drawsNothing() ? nullptr : SkCreateCGImageRef(bitmap));
-  done(context, image.get());
+  const auto surface = SurfaceOf(bitmap);
+  done(context, surface.get());
 }
 
 void GiveSnap(void* context,

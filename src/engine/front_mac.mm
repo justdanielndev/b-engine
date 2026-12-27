@@ -1,3 +1,4 @@
+#import <Security/Security.h>
 #import <Cocoa/Cocoa.h>
 #import <objc/runtime.h>
 
@@ -824,6 +825,53 @@ base::FilePath BackProgram() {
 
 base::FilePath ProgramIn(const base::FilePath& folder) {
   return HelperIn(folder.Append("Engine.framework"));
+}
+
+bool Trusted(int pid) {
+  base::apple::ScopedCFTypeRef<SecCodeRef> me;
+  base::apple::ScopedCFTypeRef<SecRequirementRef> apple;
+  if (SecCodeCopySelf(kSecCSDefaultFlags, me.InitializeInto()) !=
+          errSecSuccess ||
+      SecRequirementCreateWithString(CFSTR("anchor apple generic"),
+                                     kSecCSDefaultFlags,
+                                     apple.InitializeInto()) != errSecSuccess) {
+    return false;
+  }
+  if (SecCodeCheckValidity(me.get(), kSecCSDefaultFlags, apple.get()) !=
+      errSecSuccess) {
+    return true;
+  }
+  base::apple::ScopedCFTypeRef<SecStaticCodeRef> mine;
+  base::apple::ScopedCFTypeRef<CFDictionaryRef> about;
+  if (SecCodeCopyStaticCode(me.get(), kSecCSDefaultFlags,
+                            mine.InitializeInto()) != errSecSuccess ||
+      SecCodeCopySigningInformation(mine.get(), kSecCSSigningInformation,
+                                    about.InitializeInto()) != errSecSuccess) {
+    return false;
+  }
+  NSString* team = base::apple::ObjCCast<NSString>(
+      base::apple::CFToNSPtrCast(about.get())[base::apple::CFToNSPtrCast(
+          kSecCodeInfoTeamIdentifier)]);
+  if (!team.length) {
+    return false;
+  }
+  NSString* words = [NSString
+      stringWithFormat:@"anchor apple generic and "
+                       @"certificate leaf[subject.OU] = \"%@\"",
+                       team];
+  base::apple::ScopedCFTypeRef<SecRequirementRef> rule;
+  base::apple::ScopedCFTypeRef<SecCodeRef> guest;
+  NSDictionary* who =
+      @{base::apple::CFToNSPtrCast(kSecGuestAttributePid) : @(pid)};
+  return SecRequirementCreateWithString(base::apple::NSToCFPtrCast(words),
+                                        kSecCSDefaultFlags,
+                                        rule.InitializeInto()) ==
+             errSecSuccess &&
+         SecCodeCopyGuestWithAttributes(
+             nullptr, base::apple::NSToCFPtrCast(who), kSecCSDefaultFlags,
+             guest.InitializeInto()) == errSecSuccess &&
+         SecCodeCheckValidity(guest.get(), kSecCSDefaultFlags, rule.get()) ==
+             errSecSuccess;
 }
 
 void PrepareFront() {

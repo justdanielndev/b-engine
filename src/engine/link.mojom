@@ -18,13 +18,16 @@ interface Front {
   Done(uint64 ticket, mojo_base.mojom.BigBuffer words);
   Shot(uint64 tab, int32 width, int32 height,
        mojo_base.mojom.BigBuffer pixels);
+  [EnableIf=is_mac]
+  Picture(uint64 tab, handle<platform>? surface);
 };
 
 interface Back {
   Greet(array<uint8, 32> nonce)
       => (array<uint8, 32> nonce, array<uint8, 32> proof);
   Enter(uint32 version, array<uint8, 32> proof,
-        pending_associated_remote<Front> front) => (bool fresh);
+        pending_associated_remote<Front> front)
+      => (bool fresh, int32 pid, string program);
   [EnableIf=is_mac]
   Cocoa(pending_associated_remote<remote_cocoa.mojom.Application> remote);
   Send(uint64 number, uint32 what, mojo_base.mojom.BigBuffer words) => ();

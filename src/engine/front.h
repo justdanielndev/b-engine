@@ -13,9 +13,15 @@
 #include "engine/words.h"
 
 #if BUILDFLAG(IS_MAC)
+#include <IOSurface/IOSurfaceRef.h>
+
+#include "base/apple/scoped_cftyperef.h"
 #include "components/remote_cocoa/common/application.mojom.h"
 #include "mojo/public/cpp/bindings/pending_associated_remote.h"
+#include "mojo/public/cpp/platform/platform_handle.h"
 #endif
+
+class SkBitmap;
 
 namespace engine {
 
@@ -55,10 +61,16 @@ std::vector<uint8_t> Proof(std::string_view who,
                               base::span<const uint8_t> one,
                               base::span<const uint8_t> other);
 uint32_t LinkVersion();
+#if BUILDFLAG(IS_MAC)
+base::apple::ScopedCFTypeRef<IOSurfaceRef> SurfaceFrom(
+    mojo::PlatformHandle handle);
+mojo::PlatformHandle SurfacePort(const SkBitmap& bitmap);
+#endif
 
 base::FilePath BackProgram();
 base::FilePath ProgramIn(const base::FilePath& folder);
-bool RenewFront(const base::FilePath& folder);
+EngineRenewal RenewFront(const base::FilePath& folder, bool now);
+bool Trusted(int pid);
 bool RenewedFront();
 void PrepareFront();
 void BeginFront();

@@ -1121,6 +1121,10 @@ bool Tab::KeepShot(base::OnceClosure resume) {
   if (Fresh()) {
     return false;
   }
+  if (!taking_.is_empty() && taking_ == contents_->GetLastCommittedURL()) {
+    waits_.push_back(std::move(resume));
+    return true;
+  }
   shot_ = SkBitmap();
   if (InBack()) {
     TellShot(id_, shot_);
@@ -1177,6 +1181,12 @@ void Tab::LetGo() {
 std::optional<base::TimeDelta> Tab::Took() {
   taking_ = GURL();
   return std::exchange(awaits_, std::nullopt);
+}
+
+void Tab::Resume() {
+  for (base::OnceClosure& wait : std::exchange(waits_, {})) {
+    std::move(wait).Run();
+  }
 }
 
 void Tab::CoverPlace(base::TimeDelta longest) {
@@ -1253,6 +1263,9 @@ bool Tab::TakeShot(base::OnceClosure resume,
             } else if (awaits) {
               tab->LetGo();
             }
+            if (tab) {
+              tab->Resume();
+            }
             std::move(resume).Run();
           },
           weak_.GetWeakPtr(), once, taking_,
@@ -1267,6 +1280,9 @@ bool Tab::TakeShot(base::OnceClosure resume,
             if (!std::exchange(once->data, true)) {
               if (tab && tab->Took()) {
                 tab->LetGo();
+              }
+              if (tab) {
+                tab->Resume();
               }
               std::move(resume).Run();
             }

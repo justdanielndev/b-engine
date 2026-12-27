@@ -97,6 +97,7 @@ class Tab : public content::WebContentsDelegate,
   void AskAgain(content::WeakDocumentPtr page);
   void Drawn();
   std::optional<base::TimeDelta> Took();
+  void Resume();
   void MovesInPlace();
   void Image(const GURL& url, int size, void* context, EngineImageDone done);
   bool SavePage(const base::FilePath& file);
@@ -284,6 +285,7 @@ class Tab : public content::WebContentsDelegate,
   std::string wanted_;
   GURL taking_;
   std::optional<base::TimeDelta> awaits_;
+  std::vector<base::OnceClosure> waits_;
   bool covers_ = false;
   base::OneShotTimer covered_;
   base::OneShotTimer settles_;
