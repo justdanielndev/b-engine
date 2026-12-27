@@ -18,6 +18,12 @@ WAITS = {'want'}
 FACTS = {'changed': 'tab, changes', 'opened': 'tab, 0'}
 OWN = {'EngineRun', 'EngineWarm', 'EngineRenew', 'EngineRenewed'}
 HAND = OWN | {'EngineQuit', 'EngineView', 'EngineShot'}
+KEEPS = {'EngineSet': 1, 'EngineAllowCookies': 1, 'EngineCarefulWith': 1,
+         'EngineAllowPopups': 1, 'EngineScreens': 0, 'EngineOwn': 1,
+         'EngineStyle': 1, 'EngineFree': 0, 'EngineFonts': 0, 'EngineAway': 0,
+         'EngineReserve': 0, 'EngineKnown': 0, 'EngineTold': 1, 'EngineKin': 0,
+         'EngineRoute': 0, 'EnginePrivately': 0, 'EngineRouteSite': 1,
+         'EngineAskOthers': 0, 'EngineResolver': 0, 'EngineServe': 1}
 WHOLE = {'bool', 'int32_t', 'uint32_t', 'int64_t', 'uint64_t', 'size_t',
          'EngineTab', 'EngineRequest'} | ENUMS
 
@@ -155,6 +161,11 @@ with open(front, 'w') as out, open(back, 'w') as far:
                   f'  }}\n  engine::Words in;\n')
         for kind, n in plain:
             out.write(f'  {put(kind, n, "in")}\n')
+        if name in KEEPS:
+            key = ' '.join(put(kind, n, 'key')
+                           for kind, n in plain[:KEEPS[name]])
+            out.write(f'  engine::Words key;\n  {key}\n'
+                      f'  engine::Keep({number}, key, in);\n')
         near = lambda more: ', '.join(
             more.get(n, n) for _, n in args)
         far.write(f'    case {number}: {{\n')

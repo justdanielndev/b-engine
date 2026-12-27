@@ -69,6 +69,7 @@ constexpr base::TimeDelta kLongest = base::Seconds(30);
 constexpr base::TimeDelta kMinute = base::Minutes(1);
 constexpr base::TimeDelta kLongestKept = base::Seconds(2);
 constexpr size_t kMostLosses = 5;
+constexpr size_t kLargestKept = 1 << 20;
 constexpr int kTrialTries = 2000;
 constexpr int kLook = 16;
 constexpr base::TimeDelta kLongestQuit = base::Seconds(10);
@@ -144,6 +145,16 @@ bool Launch() {
     return false;
   }
   return in.is_valid() && base::WriteFileDescriptor(in.get(), all);
+}
+
+struct Said {
+  uint32_t what;
+  Words words;
+};
+
+std::vector<Said>& Kept() {
+  static base::NoDestructor<std::vector<Said>> all;
+  return *all;
 }
 
 class Link : public mojom::Front {
@@ -445,7 +456,12 @@ class Link : public mojom::Front {
 #endif
     if (!std::exchange(told_, true)) {
       Host().ready();
-    } else if (Host().lost) {
+      return;
+    }
+    for (const Said& said : Kept()) {
+      Send(said.what, said.words.Copy());
+    }
+    if (Host().lost) {
       Host().lost();
     }
   }
@@ -794,6 +810,22 @@ bool FillsScreen(EngineTab tab) {
 
 bool KnownText(EngineTab tab, uint32_t what, std::string& text) {
   return g_link && g_link->KnownText(tab, what, text);
+}
+
+void Keep(uint32_t what, const Words& key, const Words& words) {
+  static base::NoDestructor<
+      std::map<std::pair<uint32_t, std::vector<uint8_t>>, size_t>>
+      places;
+  if (words.bytes().size() > kLargestKept) {
+    return;
+  }
+  auto [place, fresh] =
+      places->try_emplace({what, key.bytes()}, Kept().size());
+  if (fresh) {
+    Kept().push_back({what, words.Copy()});
+  } else {
+    Kept()[place->second].words = words.Copy();
+  }
 }
 
 EngineRenewal RenewFront(const base::FilePath& folder, bool now) {

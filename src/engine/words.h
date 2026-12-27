@@ -27,6 +27,8 @@ class Words {
   void Image(void* image);
   void Tabs(const EngineTab* tabs, size_t count);
   mojo_base::BigBuffer Take() const;
+  Words Copy() const;
+  const std::vector<uint8_t>& bytes() const { return bytes_; }
 
  private:
   std::vector<uint8_t> bytes_;

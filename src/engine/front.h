@@ -55,6 +55,7 @@ bool FillsScreen(EngineTab tab);
 bool KnownText(EngineTab tab, uint32_t what, std::string& text);
 bool Deliver(uint32_t what, Reader& in);
 void GiveShot(EngineTab tab, void* context, EngineShotDone done);
+void Keep(uint32_t what, const Words& key, const Words& words);
 
 std::string LinkName();
 std::vector<uint8_t> Proof(std::string_view who,

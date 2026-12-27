@@ -46,6 +46,12 @@ void Words::Tabs(const EngineTab* tabs, size_t count) {
   }
 }
 
+Words Words::Copy() const {
+  Words copy;
+  copy.bytes_ = bytes_;
+  return copy;
+}
+
 mojo_base::BigBuffer Words::Take() const {
   return mojo_base::BigBuffer(base::span<const uint8_t>(bytes_));
 }
