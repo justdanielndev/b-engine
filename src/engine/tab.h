@@ -193,6 +193,8 @@ class Tab : public content::WebContentsDelegate,
   void ReadyToCommitNavigation(content::NavigationHandle* handle) override;
   void DidFinishNavigation(content::NavigationHandle* handle) override;
   void DidGetUserInteraction(const blink::WebInputEvent& event) override;
+  void DidFinishLoad(content::RenderFrameHost* frame,
+                     const GURL& url) override;
   void DidFirstVisuallyNonEmptyPaint() override;
   void OnCookiesAccessed(content::NavigationHandle* handle,
                          const content::CookieAccessDetails& details) override;

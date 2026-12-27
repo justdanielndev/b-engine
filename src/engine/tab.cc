@@ -49,6 +49,7 @@
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_entry_restore_context.h"
 #include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/page.h"
 #include "content/public/browser/page_navigator.h"
 #include "content/public/browser/permission_controller.h"
 #include "content/public/browser/picture_in_picture_window_controller.h"
@@ -98,9 +99,11 @@
 #include "net/cert/x509_certificate.h"
 #include "net/cert/x509_util.h"
 #include "net/http/http_response_headers.h"
+#include "services/network/public/cpp/is_potentially_trustworthy.h"
 #include "services/service_manager/public/cpp/interface_provider.h"
 #include "third_party/blink/public/common/context_menu_data/context_menu_data.h"
 #include "third_party/blink/public/common/context_menu_data/edit_flags.h"
+#include "third_party/blink/public/common/manifest/manifest.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
 #include "third_party/blink/public/common/page_state/page_state.h"
 #include "third_party/blink/public/common/page_state/page_state_serialization.h"
@@ -1412,6 +1415,14 @@ bool Tab::Pesters(content::NavigationHandle* handle) const {
   return handle->IsRendererInitiated() && !asked_at_.is_null() &&
          asked_at_ >= touched_at_ &&
          !(unanswered_ && !repeated_ && handle->GetURL() == asked_for_);
+}
+
+void Tab::DidFinishLoad(content::RenderFrameHost* frame, const GURL& url) {
+  if (frame->IsInPrimaryMainFrame() && !frame->IsErrorDocument() &&
+      !contents_->GetBrowserContext()->IsOffTheRecord() && AheadAllowed() &&
+      network::IsUrlPotentiallyTrustworthy(frame->GetLastCommittedURL())) {
+    frame->GetPage().GetManifest(base::DoNothing());
+  }
 }
 
 void Tab::DidGetUserInteraction(const blink::WebInputEvent& event) {
