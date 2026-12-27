@@ -32,6 +32,7 @@
 #include "components/spellcheck/renderer/spellcheck.h"
 #include "components/spellcheck/renderer/spellcheck_provider.h"
 #include "components/visitedlink/renderer/visitedlink_reader.h"
+#include "components/viz/common/frame_timing_details.h"
 #include "content/public/common/isolated_world_ids.h"
 #include "content/public/renderer/chrome_object_extensions_utils.h"
 #include "content/public/renderer/content_renderer_client.h"
@@ -477,20 +478,49 @@ addEventListener('mousedown', e => {
 })())js";
 
 constexpr base::TimeDelta kLook = base::Milliseconds(16);
+constexpr base::TimeDelta kLongestHold = base::Milliseconds(100);
 constexpr int kLooks = 4;
 
 class InPlace : public content::RenderFrameObserver,
+                public content::RenderFrameObserverTracker<InPlace>,
                 public blink::WebLocalFrameObserver {
  public:
   explicit InPlace(content::RenderFrame* frame)
       : content::RenderFrameObserver(frame),
+        content::RenderFrameObserverTracker<InPlace>(frame),
         blink::WebLocalFrameObserver(frame->GetWebFrame()) {}
+
+  void Start() { next_ = true; }
+
+  void Hold() {
+    if (blink::WebFrameWidget* widget =
+            render_frame()->GetWebFrame()->FrameWidget()) {
+      widget->Hold(kLongestHold);
+    }
+  }
 
  private:
   void OnDestruct() override { delete this; }
   void OnFrameDetached() override { again_.Stop(); }
 
+  void DidCreateNewDocument() override {
+    on_ = std::exchange(next_, false);
+  }
+
+  void DidCommitProvisionalLoad(ui::PageTransition transition) override {
+    at_ = render_frame()->GetWebFrame()->GetDocument().Url();
+  }
+
   void DidFinishSameDocumentNavigation() override {
+    if (!on_) {
+      return;
+    }
+    blink::WebLocalFrame* web = render_frame()->GetWebFrame();
+    const GURL now = web->GetDocument().Url();
+    const GURL before = std::exchange(at_, now);
+    if (web->HasTransientUserActivation() && !now.EqualsIgnoringRef(before)) {
+      Hold();
+    }
     if (!again_.IsRunning()) {
       left_ = kLooks;
       Look();
@@ -499,7 +529,18 @@ class InPlace : public content::RenderFrameObserver,
 
   void DidObserveSoftNavigation(
       blink::SoftNavigationMetricsForReporting metrics) override {
-    Browser().Drawn();
+    blink::WebFrameWidget* widget =
+        render_frame()->GetWebFrame()->FrameWidget();
+    if (on_ && widget) {
+      widget->NotifyPresentationTime(
+          base::BindOnce(&InPlace::Shown, weak_.GetWeakPtr()));
+    }
+  }
+
+  void Shown(const viz::FrameTimingDetails& details) {
+    if (render_frame()) {
+      Browser().Drawn();
+    }
   }
 
   mojom::Arrivals& Browser() {
@@ -526,9 +567,13 @@ class InPlace : public content::RenderFrameObserver,
     }
   }
 
+  bool next_ = false;
+  bool on_ = false;
+  GURL at_;
   int left_ = 0;
   base::OneShotTimer again_;
   mojo::AssociatedRemote<mojom::Arrivals> browser_;
+  base::WeakPtrFactory<InPlace> weak_{this};
 };
 
 class Edits : public content::RenderFrameObserver,
@@ -598,6 +643,18 @@ class Edits : public content::RenderFrameObserver,
       blink::ShowOwnFonts(fonts);
     }
 #endif
+  }
+
+  void Holds() override {
+    if (InPlace* place = InPlace::Get(render_frame())) {
+      place->Start();
+    }
+  }
+
+  void Hold() override {
+    if (InPlace* place = InPlace::Get(render_frame())) {
+      place->Hold();
+    }
   }
 
   void Put() {

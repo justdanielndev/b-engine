@@ -150,6 +150,14 @@ void Tell(content::RenderFrameHost* frame,
 
 }
 
+void HoldFrames(content::RenderFrameHost* frame) {
+  if (frame->IsRenderFrameLive()) {
+    mojo::AssociatedRemote<mojom::Edits> edits;
+    frame->GetRemoteAssociatedInterfaces()->GetInterface(&edits);
+    edits->Hold();
+  }
+}
+
 void HideFonts(bool on) {
   Lettering().hide = on;
   Lettering().ever |= on;
@@ -172,6 +180,11 @@ void Dress(content::NavigationHandle* handle) {
     edits->Allow(free,
                  !HidesFonts() || IsIn(Lettered(), handle->GetURL()),
                  handle->GetURL().SchemeIsHTTPOrHTTPS());
+  }
+  if (KeepsShots() && handle->IsInMainFrame() && frame->IsRenderFrameLive()) {
+    mojo::AssociatedRemote<mojom::Edits> edits;
+    frame->GetRemoteAssociatedInterfaces()->GetInterface(&edits);
+    edits->Holds();
   }
   if (!Used() ||
       handle->GetWebContents()->GetBrowserContext()->IsOffTheRecord()) {

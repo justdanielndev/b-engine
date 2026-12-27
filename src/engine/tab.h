@@ -93,6 +93,7 @@ class Tab : public content::WebContentsDelegate,
   bool KeepShot(base::OnceClosure resume);
   bool TakeShot(base::OnceClosure resume, bool quiet = false);
   void Drawn();
+  std::optional<base::TimeDelta> Took();
   void MovesInPlace();
   void Image(const GURL& url, int size, void* context, EngineImageDone done);
   bool SavePage(const base::FilePath& file);
@@ -279,7 +280,8 @@ class Tab : public content::WebContentsDelegate,
   std::string motion_;
   std::string wanted_;
   bool told_ = false;
-  bool shooting_ = false;
+  GURL taking_;
+  std::optional<base::TimeDelta> awaits_;
   bool covers_ = false;
   base::OneShotTimer covered_;
   bool old_ = false;

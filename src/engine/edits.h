@@ -31,6 +31,7 @@ class Tab;
 void Dress(content::NavigationHandle* handle);
 void HideFonts(bool on);
 bool HidesFonts();
+void HoldFrames(content::RenderFrameHost* frame);
 
 class Picking {
  public:
