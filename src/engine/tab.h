@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "base/files/file_path.h"
 #include "base/functional/callback.h"
@@ -47,7 +48,8 @@ class Tab : public content::WebContentsDelegate,
   static EngineTab Adopt(std::unique_ptr<content::WebContents> contents);
   static Tab* Find(EngineTab id);
   static EngineTab IdOf(content::WebContents* contents);
-  static void Asked(content::WebContents* contents, const GURL& url);
+  static void Asked(content::NavigationHandle* handle);
+  static std::vector<EngineTab> Ids();
   static void Answered(content::WebContents* contents, bool yes);
   bool Pesters(content::NavigationHandle* handle) const;
   static void Close(EngineTab id);
@@ -255,6 +257,7 @@ class Tab : public content::WebContentsDelegate,
   GURL asked_for_;
   bool unanswered_ = false;
   bool repeated_ = false;
+  bool insists_ = false;
   base::TimeTicks touched_at_;
   std::string shield_;
   std::string motion_;

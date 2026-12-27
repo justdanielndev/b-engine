@@ -165,8 +165,8 @@ class Watch : public content::NavigationThrottle {
   }
 
   ThrottleCheckResult Later(int error) {
-    Tab::Asked(navigation_handle()->GetWebContents(),
-               navigation_handle()->GetURL());
+    StopClock(id_);
+    Tab::Asked(navigation_handle());
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(&Watch::AskPlain, weak_.GetWeakPtr(), error));
     return DEFER;
@@ -215,8 +215,8 @@ class Watch : public content::NavigationThrottle {
     if (Pesters()) {
       return CANCEL_AND_IGNORE;
     }
-    Tab::Asked(navigation_handle()->GetWebContents(),
-               navigation_handle()->GetURL());
+    StopClock(id_);
+    Tab::Asked(navigation_handle());
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(&Watch::AskForm, weak_.GetWeakPtr()));
     return DEFER;
@@ -383,17 +383,31 @@ void WatchNavigation(content::NavigationThrottleRegistry& registry) {
   }
 }
 
-void StopClock(EngineTab tab) {
-  for (auto& [id, state] : States()) {
-    if (state.tab == tab && state.active) {
-      state.handle->CancelNavigationTimeout();
+void StopClock(int64_t navigation) {
+  const auto found = States().find(navigation);
+  if (found != States().end() && found->second.active) {
+    found->second.handle->CancelNavigationTimeout();
+  }
+}
+
+void StopClock(EngineTab tab, std::string_view host) {
+  for (const auto& [id, state] : States()) {
+    if (state.tab == tab && state.handle->GetURL().host() == host) {
+      StopClock(id);
     }
   }
+}
+
+void ForgetTyped(EngineTab tab) {
+  Typed().erase(tab);
 }
 
 void KeepPlain(EngineTab tab, const GURL& url) {
   content::BrowserContext* context =
       Tab::Find(tab)->web_contents()->GetBrowserContext();
+  if (!IsPlain(url, context)) {
+    return;
+  }
   if (Asks(context)) {
     Typed()[tab] = url.GetHost();
   } else {

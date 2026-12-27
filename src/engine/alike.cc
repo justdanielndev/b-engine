@@ -28,6 +28,7 @@
 #include "content/public/browser/web_contents.h"
 #include "engine/engine.h"
 #include "engine/host.h"
+#include "engine/secure.h"
 #include "engine/tab.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include "url/gurl.h"
@@ -214,7 +215,8 @@ class Doubt : public content::NavigationThrottle {
     if (ahead || !tab || pesters) {
       return CANCEL_AND_IGNORE;
     }
-    Tab::Asked(handle->GetWebContents(), url);
+    StopClock(handle->GetNavigationId());
+    Tab::Asked(handle);
     request_ = Ask(Tab::IdOf(handle->GetWebContents()), EngineAskAlike,
                    url::Origin::Create(url).Serialize(), real,
                    base::BindOnce(&Doubt::Answered, weak_.GetWeakPtr()));

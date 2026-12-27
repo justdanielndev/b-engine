@@ -531,6 +531,7 @@ void Tab::Close(EngineTab id) {
     return;
   }
   ForgetQuestions(id);
+  ForgetTyped(id);
   std::unique_ptr<Tab> tab = std::move(node.mapped());
   content::WebContents* contents = tab->contents_.get();
   Addons::Closed(contents, id);
@@ -1393,13 +1394,27 @@ void KeepZoom(content::WebContents* contents,
   }
 }
 
-void Tab::Asked(content::WebContents* contents, const GURL& url) {
-  if (Tab* tab = Find(IdOf(contents))) {
-    tab->repeated_ = tab->unanswered_ && tab->asked_for_ == url;
-    tab->asked_for_ = url;
-    tab->unanswered_ = true;
-    tab->asked_at_ = base::TimeTicks::Now();
+void Tab::Asked(content::NavigationHandle* handle) {
+  Tab* tab = Find(IdOf(handle->GetWebContents()));
+  if (!tab || !handle->IsRendererInitiated()) {
+    return;
   }
+  const GURL& url = handle->GetURL();
+  tab->insists_ = !handle->HasUserGesture() ||
+                  (!tab->asked_at_.is_null() &&
+                   tab->asked_at_ >= tab->touched_at_);
+  tab->repeated_ = tab->unanswered_ && tab->asked_for_ == url;
+  tab->asked_for_ = url;
+  tab->unanswered_ = true;
+  tab->asked_at_ = base::TimeTicks::Now();
+}
+
+std::vector<EngineTab> Tab::Ids() {
+  std::vector<EngineTab> ids;
+  for (const auto& [id, tab] : Tabs()) {
+    ids.push_back(id);
+  }
+  return ids;
 }
 
 void Tab::Answered(content::WebContents* contents, bool yes) {
@@ -1412,7 +1427,7 @@ void Tab::Answered(content::WebContents* contents, bool yes) {
 }
 
 bool Tab::Pesters(content::NavigationHandle* handle) const {
-  return handle->IsRendererInitiated() && !asked_at_.is_null() &&
+  return handle->IsRendererInitiated() && insists_ && !asked_at_.is_null() &&
          asked_at_ >= touched_at_ &&
          !(unanswered_ && !repeated_ && handle->GetURL() == asked_for_);
 }

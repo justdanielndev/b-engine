@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string_view>
 
 #include "engine/engine.h"
 
@@ -17,7 +18,9 @@ class WebContents;
 namespace engine {
 
 void WatchNavigation(content::NavigationThrottleRegistry& registry);
-void StopClock(EngineTab tab);
+void StopClock(int64_t navigation);
+void StopClock(EngineTab tab, std::string_view host);
+void ForgetTyped(EngineTab tab);
 void KeepPlain(EngineTab tab, const GURL& url);
 std::unique_ptr<content::URLLoaderRequestInterceptor> Upgrade(
     int64_t navigation);

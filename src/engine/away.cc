@@ -18,6 +18,7 @@
 #include "content/public/browser/web_contents.h"
 #include "engine/engine.h"
 #include "engine/host.h"
+#include "engine/secure.h"
 #include "engine/tab.h"
 #include "url/gurl.h"
 #include "url/origin.h"
@@ -80,6 +81,7 @@ class Away : public content::NavigationThrottle {
     if (Listed(here) == site || stays_) {
       return PROCEED;
     }
+    StopClock(handle->GetNavigationId());
     request_ = Ask(Tab::IdOf(handle->GetWebContents()), EngineAskAway,
                    url::Origin::Create(url).Serialize(), url.spec(),
                    base::BindOnce(&Away::Answered, weak_.GetWeakPtr()));

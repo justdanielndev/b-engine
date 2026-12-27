@@ -157,6 +157,9 @@ class Door : public mojom::Back {
     std::move(callback).Run(fresh);
     if (!fresh) {
       LeaveReplies();
+      for (const EngineTab tab : Tab::Ids()) {
+        TellFacts(tab, 0);
+      }
       AskAll();
     }
   }

@@ -24,6 +24,7 @@
 #include "crypto/sha2.h"
 #include "engine/engine.h"
 #include "engine/host.h"
+#include "engine/secure.h"
 #include "engine/tab.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include "url/gurl.h"
@@ -166,6 +167,7 @@ class Danger : public content::NavigationThrottle {
       found += std::string(1, '\0') + base::HexEncodeLower(hash);
     }
     Forget(std::exchange(request_, 0));
+    StopClock(navigation_handle()->GetNavigationId());
     request_ = Ask(Tab::IdOf(navigation_handle()->GetWebContents()),
                    EngineAskDanger, url::Origin::Create(url).Serialize(),
                    url.spec() + found,

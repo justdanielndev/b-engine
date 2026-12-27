@@ -800,6 +800,7 @@ base::OnceClosure Client::SelectClientCertificate(
     net::SSLCertRequestInfo* wanted,
     net::ClientCertIdentityList found,
     std::unique_ptr<content::ClientCertificateDelegate> delegate) {
+  StopClock(Tab::IdOf(contents), wanted->host_and_port.host());
   return AskIdentity(contents, *wanted, std::move(found), std::move(delegate));
 }
 
@@ -863,6 +864,9 @@ std::unique_ptr<content::LoginDelegate> Client::CreateLoginDelegate(
             ->GetLastCommittedOrigin()
             .IsSameOriginWith(url))) {
     return nullptr;
+  }
+  if (is_primary_main_frame && is_navigation) {
+    StopClock(tab, url.host());
   }
   return std::make_unique<SignIn>(
       tab, challenge, std::move(callback),

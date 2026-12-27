@@ -22,7 +22,6 @@
 #include "base/strings/string_util.h"
 #include "base/task/sequenced_task_runner.h"
 #include "content/public/browser/browser_thread.h"
-#include "engine/secure.h"
 #include "engine/tab.h"
 
 namespace engine {
@@ -181,12 +180,6 @@ EngineRequest Ask(EngineTab tab,
                   std::string_view detail,
                   Answer answer) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
-  if (question == EngineAskSignIn || question == EngineAskIdentity ||
-      question == EngineAskTrust || question == EngineAskAway ||
-      question == EngineAskDanger || question == EngineAskPlain ||
-      question == EngineAskAlike) {
-    StopClock(tab);
-  }
   const EngineRequest request = NextRequest();
   if (tab && !Tab::Find(tab)) {
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
