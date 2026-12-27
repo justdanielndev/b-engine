@@ -467,6 +467,7 @@ int EngineRun(const EngineHost* host) {
     std::array<const char*, 2> args = {own.c_str(), nullptr};
     return engine::RunFront(1, args.data());
   }
+  engine::Cool();
   [EngineApplication sharedApplication];
   if (![NSApp isKindOfClass:EngineApplication.class]) {
     return 1;

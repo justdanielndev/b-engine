@@ -112,12 +112,13 @@ class Link : public mojom::Front {
   explicit Link(base::OnceClosure end) : end_(std::move(end)) {}
 
   void Try() {
+    const bool early = std::exchange(g_early, false);
     mojo::NamedPlatformChannel::Options options;
     mojo::PlatformChannelEndpoint endpoint =
         mojo::NamedPlatformChannel::ConnectToServer(LinkName());
     if (!endpoint.is_valid()) {
       if (!launched_) {
-        launched_ = std::exchange(g_early, false) || Launch();
+        launched_ = early || Launch();
       }
       if (++tries_ > kTries) {
         End();
@@ -482,6 +483,10 @@ void Warm() {
   if (!Warmed().is_valid()) {
     Warmed() = Spawn();
   }
+}
+
+void Cool() {
+  Warmed().reset();
 }
 
 void StartEarly() {
