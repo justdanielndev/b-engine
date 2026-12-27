@@ -35,6 +35,7 @@
 #include "content/public/common/isolated_world_ids.h"
 #include "content/public/renderer/chrome_object_extensions_utils.h"
 #include "content/public/renderer/content_renderer_client.h"
+#include "content/public/common/page_visibility_state.h"
 #include "content/public/renderer/render_frame.h"
 #include "content/public/utility/content_utility_client.h"
 #include "content/public/utility/utility_thread.h"
@@ -77,6 +78,8 @@
 #include "third_party/blink/public/web/web_script_source.h"
 #include "third_party/blink/public/web/web_node.h"
 #include "third_party/blink/public/web/web_option_element.h"
+#include "third_party/blink/public/web/web_view.h"
+#include "third_party/blink/public/web/web_view_observer.h"
 #include "v8/include/v8-context.h"
 #include "v8/include/v8-function.h"
 #include "v8/include/v8-isolate.h"
@@ -660,6 +663,25 @@ class Edits : public content::RenderFrameObserver,
   base::WeakPtrFactory<Edits> weak_{this};
 };
 
+class Unseen : public blink::WebViewObserver {
+ public:
+  Unseen(blink::WebView* view, base::OnceClosure load)
+      : blink::WebViewObserver(view), load_(std::move(load)) {}
+
+  void OnPageVisibilityChanged(
+      content::PageVisibilityState state) override {
+    if (state == content::PageVisibilityState::kVisible) {
+      std::move(load_).Run();
+      delete this;
+    }
+  }
+
+  void OnDestruct() override { delete this; }
+
+ private:
+  base::OnceClosure load_;
+};
+
 class Renderer : public AddonRenderer,
                  public service_manager::LocalInterfaceProvider {
  public:
@@ -683,6 +705,21 @@ class Renderer : public AddonRenderer,
   void RunScriptsAtDocumentEnd(content::RenderFrame* frame) override {
     DrawCopies(frame);
     AddonRenderer::RunScriptsAtDocumentEnd(frame);
+  }
+
+  bool DeferMediaLoad(content::RenderFrame* frame,
+                      bool played,
+                      base::OnceClosure load) override {
+    blink::WebLocalFrame* web = frame->GetWebFrame();
+    if (played ||
+        web->View()->GetVisibilityState() ==
+            content::PageVisibilityState::kVisible ||
+        web->GetDocument().HasDocumentPictureInPictureWindow()) {
+      std::move(load).Run();
+      return false;
+    }
+    new Unseen(web->View(), std::move(load));
+    return true;
   }
 
   void RenderFrameCreated(content::RenderFrame* frame) override {
