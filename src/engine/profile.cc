@@ -50,6 +50,7 @@
 #include "mojo/public/cpp/bindings/self_owned_receiver.h"
 #include "net/base/filename_util.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
+#include "net/base/schemeful_site.h"
 #include "net/cookies/canonical_cookie.h"
 #include "net/cookies/cookie_options.h"
 #include "net/cookies/cookie_partition_key_collection.h"
@@ -119,6 +120,16 @@ std::string SpaceOf(content::StoragePartition* partition) {
 Permissions::Permissions() = default;
 Permissions::~Permissions() = default;
 
+Permissions::Key Permissions::KeyOf(PermissionType type,
+                                    const url::Origin& requester,
+                                    const url::Origin& embedder,
+                                    const std::string& space) {
+  return Key(type == PermissionType::STORAGE_ACCESS_GRANT
+                 ? space + ' ' + net::SchemefulSite(embedder).Serialize()
+                 : space,
+             requester, type);
+}
+
 PermissionStatus Permissions::Status(PermissionType type,
                                      const url::Origin& requester,
                                      const url::Origin& embedder,
@@ -134,7 +145,7 @@ PermissionStatus Permissions::Status(PermissionType type,
   if (std::optional<bool> told = Told(requester, type)) {
     return *told ? PermissionStatus::GRANTED : PermissionStatus::DENIED;
   }
-  const Key key(space, requester, type);
+  const Key key = KeyOf(type, requester, embedder, space);
   if (granted_.contains(key)) {
     return PermissionStatus::GRANTED;
   }
@@ -171,6 +182,7 @@ void Permissions::RequestPermissionsFromCurrentDocument(
              callback,
          bool yes, const std::string& text) {
         std::vector<PermissionResult> results;
+        bool changed = false;
         for (PermissionType type : types) {
           PermissionStatus status = PermissionStatus::DENIED;
           if (self) {
@@ -178,7 +190,8 @@ void Permissions::RequestPermissionsFromCurrentDocument(
             if (asked && status == PermissionStatus::ASK) {
               if (yes || text != kLater) {
                 (yes ? self->granted_ : self->denied_)
-                    .emplace(space, requester, type);
+                    .insert(KeyOf(type, requester, embedder, space));
+                changed = true;
               }
               status = yes ? PermissionStatus::GRANTED
                            : PermissionStatus::DENIED;
@@ -190,6 +203,9 @@ void Permissions::RequestPermissionsFromCurrentDocument(
             }
           }
           results.emplace_back(status);
+        }
+        if (changed) {
+          self->Announce();
         }
         std::move(callback).Run(results);
       },
@@ -309,6 +325,7 @@ void Permissions::ResetPermission(PermissionType permission,
   };
   std::erase_if(granted_, same);
   std::erase_if(denied_, same);
+  Announce();
 }
 
 std::optional<bool> Permissions::Told(const url::Origin& site,
@@ -352,6 +369,13 @@ void Permissions::Tell(const std::string& host,
              (one == now.end() ? before.contains(type) : one->second != good);
     });
   }
+  const auto lends = [](const std::map<PermissionType, bool>& answers) {
+    auto one = answers.find(PermissionType::STORAGE_ACCESS_GRANT);
+    return one != answers.end() && one->second;
+  };
+  if (lends(before) && !lends(now)) {
+    Client::Get()->DropStorage(host);
+  }
   if (now.empty()) {
     told_.erase(host);
   }
@@ -360,14 +384,8 @@ void Permissions::Tell(const std::string& host,
 
 void Permissions::Hear(content::RenderFrameHost* frame,
                        const url::Origin& site,
-                       PermissionType type,
-                       bool yes) {
-  const Key key(SpaceOf(frame->GetStoragePartition()), site, type);
-  if (yes) {
-    granted_.insert(key);
-  } else {
-    granted_.erase(key);
-  }
+                       PermissionType type) {
+  granted_.emplace(SpaceOf(frame->GetStoragePartition()), site, type);
   Announce();
 }
 
@@ -385,6 +403,7 @@ void Permissions::AskAgain(std::string_view host) {
   };
   std::erase_if(granted_, same);
   std::erase_if(denied_, same);
+  Client::Get()->DropStorage(host);
   Announce();
 }
 

@@ -212,15 +212,16 @@ void DeviceAnswered(EngineTab tab,
                     content::MediaResponseCallback callback,
                     bool yes,
                     const std::string&) {
-  if (auto* frame = content::RenderFrameHost::FromID(
-          request.render_process_id, request.render_frame_id)) {
+  auto* frame = content::RenderFrameHost::FromID(request.render_process_id,
+                                                 request.render_frame_id);
+  if (yes && frame) {
     auto* kept = static_cast<Permissions*>(
         frame->GetBrowserContext()->GetPermissionControllerDelegate());
     for (const auto& [wanted, type] :
          {std::pair(audio, blink::PermissionType::AUDIO_CAPTURE),
           std::pair(video, blink::PermissionType::VIDEO_CAPTURE)}) {
       if (wanted) {
-        kept->Hear(frame, request.url_origin, type, yes);
+        kept->Hear(frame, request.url_origin, type);
       }
     }
   }

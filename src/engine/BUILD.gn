@@ -401,6 +401,7 @@ source_set("library") {
     "//ui/gfx/codec",
     "//ui/gfx/geometry",
     "//ui/native_theme",
+    "//ui/shell_dialogs",
     "//url",
     "//v8",
     "//mojo/core/embedder",

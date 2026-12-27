@@ -10,8 +10,15 @@
 
 #include "base/memory/weak_ptr.h"
 #include "content/public/browser/file_system_access_permission_context.h"
+#include "ui/shell_dialogs/select_file_policy.h"
+
+namespace content {
+class WebContents;
+}
 
 namespace engine {
+
+std::unique_ptr<ui::SelectFilePolicy> PickerFor(content::WebContents* contents);
 
 class Files : public content::FileSystemAccessPermissionContext {
  public:

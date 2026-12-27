@@ -7,7 +7,9 @@
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/path_service.h"
+#include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
+#include "base/task/bind_post_task.h"
 #include "base/task/thread_pool.h"
 #include "content/public/browser/file_system_access_permission_grant.h"
 #include "content/public/browser/file_system_access_write_item.h"
@@ -16,6 +18,9 @@
 #include "engine/host.h"
 #include "engine/tab.h"
 #include "third_party/blink/public/mojom/file_system_access/file_system_access_manager.mojom.h"
+#include "ui/shell_dialogs/select_file_dialog.h"
+#include "ui/shell_dialogs/select_file_dialog_factory.h"
+#include "ui/shell_dialogs/selected_file_info.h"
 #include "url/gurl.h"
 
 namespace engine {
@@ -76,6 +81,109 @@ bool Private(const base::FilePath& home,
   }
   return false;
 }
+
+class Whose : public ui::SelectFilePolicy {
+ public:
+  Whose(EngineTab tab, std::string site) : tab(tab), site(std::move(site)) {}
+
+  bool CanOpenSelectFileDialog() override { return true; }
+  void SelectFileDenied() override {}
+
+  const EngineTab tab;
+  const std::string site;
+};
+
+class Picker : public ui::SelectFileDialog {
+ public:
+  Picker(Listener* listener, std::unique_ptr<ui::SelectFilePolicy> whose)
+      : ui::SelectFileDialog(listener, std::move(whose)) {}
+
+  bool IsRunning(gfx::NativeWindow window) const override {
+    return request_ != 0;
+  }
+
+  void ListenerDestroyed() override {
+    listener_ = nullptr;
+    if (const EngineRequest request = std::exchange(request_, 0)) {
+      Forget(request);
+    }
+  }
+
+ private:
+  ~Picker() override = default;
+
+  bool HasMultipleFileTypeChoicesImpl() override { return false; }
+
+  void SelectFileImpl(Type type,
+                      const std::u16string& title,
+                      const base::FilePath& start,
+                      const FileTypeInfo* types,
+                      int index,
+                      const base::FilePath::StringType& extension,
+                      gfx::NativeWindow window,
+                      const GURL* caller) override {
+    const bool file = type == SELECT_OPEN_FILE ||
+                      type == SELECT_OPEN_MULTI_FILE ||
+                      type == SELECT_SAVEAS_FILE;
+    std::string detail = type == SELECT_OPEN_MULTI_FILE ? "many"
+                         : type == SELECT_SAVEAS_FILE   ? "save"
+                         : file                         ? "one"
+                                                        : "folder";
+    if (file && types && !types->include_all_files) {
+      for (const auto& list : types->extensions) {
+        for (const std::string& one : list) {
+          detail += ",." + one;
+        }
+      }
+    }
+    const auto* whose = static_cast<const Whose*>(select_file_policy());
+    auto answer = base::BindPostTaskToCurrentDefault(base::BindOnce(
+        &Picker::Answered, scoped_refptr<Picker>(this), type));
+    if (!whose || !whose->tab) {
+      std::move(answer).Run(false, std::string());
+      return;
+    }
+    request_ = Ask(whose->tab, EngineAskFiles, whose->site,
+                   Joined({detail, start.value()}), std::move(answer));
+  }
+
+  void Answered(Type type, bool yes, const std::string& text) {
+    request_ = 0;
+    Listener* listener = std::exchange(listener_, nullptr);
+    if (!listener) {
+      return;
+    }
+    std::vector<base::FilePath> paths;
+    for (const std::string& name :
+         base::SplitString(text, std::string_view("\0", 1),
+                           base::KEEP_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
+      base::FilePath path(name);
+      if (path.IsAbsolute() && !path.ReferencesParent()) {
+        paths.push_back(std::move(path));
+      }
+    }
+    if (!yes || paths.empty() ||
+        (type != SELECT_OPEN_MULTI_FILE && paths.size() > 1)) {
+      listener->FileSelectionCanceled();
+    } else if (type == SELECT_OPEN_MULTI_FILE) {
+      listener->MultiFilesSelected(
+          ui::FilePathListToSelectedFileInfoList(paths));
+    } else {
+      listener->FileSelected(ui::SelectedFileInfo(paths[0]), 0);
+    }
+  }
+
+  EngineRequest request_ = 0;
+};
+
+class Pickers : public ui::SelectFileDialogFactory {
+ public:
+  ui::SelectFileDialog* Create(
+      ui::SelectFileDialog::Listener* listener,
+      std::unique_ptr<ui::SelectFilePolicy> whose) override {
+    return new Picker(listener, std::move(whose));
+  }
+};
 
 class Grant : public content::FileSystemAccessPermissionGrant {
  public:
@@ -161,6 +269,20 @@ class Grant : public content::FileSystemAccessPermissionGrant {
   bool refused_ = false;
 };
 
+}
+
+std::unique_ptr<ui::SelectFilePolicy> PickerFor(
+    content::WebContents* contents) {
+  static const bool ready = [] {
+    ui::SelectFileDialog::SetFactory(std::make_unique<Pickers>());
+    return true;
+  }();
+  return std::make_unique<Whose>(
+      ready && contents ? Tab::IdOf(contents) : 0,
+      contents ? contents->GetPrimaryMainFrame()
+                     ->GetLastCommittedOrigin()
+                     .Serialize()
+               : std::string());
 }
 
 Files::Files() = default;

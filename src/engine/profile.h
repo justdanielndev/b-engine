@@ -64,8 +64,7 @@ class Permissions : public content::PermissionControllerDelegate {
   void Tell(const std::string& host, std::string_view yes, std::string_view no);
   void Hear(content::RenderFrameHost* frame,
             const url::Origin& site,
-            blink::PermissionType type,
-            bool yes);
+            blink::PermissionType type);
   bool Holds(content::RenderFrameHost* frame,
              const url::Origin& site,
              blink::PermissionType type) const;
@@ -73,6 +72,10 @@ class Permissions : public content::PermissionControllerDelegate {
  private:
   using Key = std::tuple<std::string, url::Origin, blink::PermissionType>;
 
+  static Key KeyOf(blink::PermissionType type,
+                   const url::Origin& requester,
+                   const url::Origin& embedder,
+                   const std::string& space);
   content::PermissionStatus Status(blink::PermissionType type,
                                    const url::Origin& requester,
                                    const url::Origin& embedder,

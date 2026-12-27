@@ -1364,8 +1364,15 @@ bool Addons::KeepOff(BrowserContext* context,
     }
     off.AddPattern(pattern);
   }
+  const extensions::URLPatternSet before =
+      addon->permissions_data()->policy_blocked_hosts();
   extensions::PermissionsUpdater(context).SetPolicyHostRestrictions(
       addon, off, extensions::URLPatternSet());
+  for (const URLPattern& one : before) {
+    if (!off.ContainsPattern(one)) {
+      ForgetRoads(one.host(), base::Time());
+    }
+  }
   return true;
 }
 

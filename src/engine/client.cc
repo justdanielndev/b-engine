@@ -65,6 +65,7 @@
 #include "engine/edits.h"
 #include "engine/fence.h"
 #include "engine/fields.h"
+#include "engine/files.h"
 #include "engine/fonts.h"
 #include "engine/floating.h"
 #include "engine/held.h"
@@ -267,6 +268,12 @@ ContentSettingsForOneType Allowed(const std::set<GURL>& sites) {
         content_settings::ProviderType::kNone, false);
   }
   return list;
+}
+
+std::string NameOf(content::BrowserContext* context,
+                   content::StoragePartition* partition) {
+  return base::StrCat(
+      {context->UniqueId(), " ", partition->GetConfig().partition_name()});
 }
 
 void ForEachCookies(
@@ -874,6 +881,11 @@ void Client::WillCreateURLLoaderFactory(
             initiator, builder);
 }
 
+std::unique_ptr<ui::SelectFilePolicy> Client::CreateSelectFilePolicy(
+    content::WebContents* contents) {
+  return PickerFor(contents);
+}
+
 device::GeolocationSystemPermissionManager*
 Client::GetGeolocationSystemPermissionManager() {
   return location_.get();
@@ -1182,10 +1194,31 @@ void Client::AllowStorage(content::RenderFrameHost* frame,
                           const url::Origin& site,
                           const url::Origin& page) {
   content::StoragePartition* partition = frame->GetStoragePartition();
-  auto& mine = storage_[base::StrCat(
-      {frame->GetBrowserContext()->UniqueId(), " ",
-       partition->GetConfig().partition_name()})];
-  mine.emplace(site, page);
+  storage_[NameOf(frame->GetBrowserContext(), partition)].emplace(site, page);
+  SendStorage(frame->GetBrowserContext(), partition);
+}
+
+void Client::DropStorage(std::string_view host) {
+  for (Profile* profile : {normal_.get(), private_.get()}) {
+    if (!profile) {
+      continue;
+    }
+    profile->ForEachLoadedStoragePartition(
+        [&](content::StoragePartition* partition) {
+          auto mine = storage_.find(NameOf(profile, partition));
+          if (mine != storage_.end() &&
+              std::erase_if(mine->second, [&](const auto& one) {
+                return one.first.host() == host;
+              })) {
+            SendStorage(profile, partition);
+          }
+        });
+  }
+}
+
+void Client::SendStorage(content::BrowserContext* context,
+                         content::StoragePartition* partition) {
+  const auto& mine = storage_[NameOf(context, partition)];
   ContentSettingsForOneType list;
   for (const auto& [one, top] : mine) {
     list.emplace_back(

@@ -59,6 +59,7 @@ class Client : public AddonClient,
   void AllowPopups(const std::string& host, bool allow);
   void CarefulWith(const std::string& site, bool on);
   void Know(std::set<std::string> sites);
+  void DropStorage(std::string_view host);
   void AllowStorage(content::RenderFrameHost* frame,
                     const url::Origin& site,
                     const url::Origin& page);
@@ -203,6 +204,8 @@ class Client : public AddonClient,
       bool for_network_service) override;
   device::GeolocationSystemPermissionManager*
   GetGeolocationSystemPermissionManager() override;
+  std::unique_ptr<ui::SelectFilePolicy> CreateSelectFilePolicy(
+      content::WebContents* contents) override;
   content::BluetoothDelegate* GetBluetoothDelegate() override;
   content::HidDelegate* GetHidDelegate() override;
   content::SerialDelegate* GetSerialDelegate() override;
@@ -258,6 +261,8 @@ class Client : public AddonClient,
   void GetEncryptor(GetEncryptorCallback callback) override;
 
  private:
+  void SendStorage(content::BrowserContext* context,
+                   content::StoragePartition* partition);
   void Renew();
   void KeepSession(bool on);
 
