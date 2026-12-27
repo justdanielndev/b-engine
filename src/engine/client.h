@@ -53,13 +53,19 @@ class Client : public AddonClient,
   void Set(EngineSetting setting, bool on);
   void Ready();
   void WatchLine();
+  network::NetworkQualityTracker* line() { return line_.get(); }
   void Apply(content::WebContents* contents);
+  void Dress(content::BrowserContext* context,
+             blink::RendererPreferences* preferences);
   void Rein();
   bool Chosen(std::string_view name) const;
   void AllowCookies(const GURL& site, bool allow);
   void AllowPopups(const std::string& host, bool allow);
   void CarefulWith(const GURL& site, bool on);
   void Know(std::set<std::string> sites);
+  bool LendsCookies(const url::Origin& site,
+                    const url::Origin& page,
+                    bool secret) const;
   void DropStorage(Permissions* whose, std::string_view host);
   void AllowStorage(content::RenderFrameHost* frame,
                     const url::Origin& site,

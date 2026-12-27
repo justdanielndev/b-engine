@@ -2288,6 +2288,12 @@ namespace blink {
          '  return GetInProcessNSView() && ![GetInProcessNSView() window] &&\n'
          '         !(remote_ns_view_ && in_window_);\n'),
     ],
+    'content/browser/webauth/authenticator_common_impl.cc': [
+        ('  if (is_uvpaa_override.has_value()) {\n'
+         '    std::move(callback).Run(*is_uvpaa_override);\n',
+         '  if (is_uvpaa_override.has_value()) {\n'
+         '    std::move(callback).Run(true);\n'),
+    ],
     'content/app_shim_remote_cocoa/web_contents_ns_view_bridge.mm': [
         ('  CHECK(parent_ns_view);\n',
          '  if (!parent_ns_view) {\n    return;\n  }\n'),

@@ -103,7 +103,9 @@ bool IsHarmless(PermissionType type) {
   switch (type) {
     case PermissionType::CLIPBOARD_SANITIZED_WRITE:
     case PermissionType::WAKE_LOCK_SCREEN:
+    case PermissionType::BACKGROUND_FETCH:
     case PermissionType::BACKGROUND_SYNC:
+    case PermissionType::PAYMENT_HANDLER:
     case PermissionType::SENSORS:
     case PermissionType::POINTER_LOCK:
     case PermissionType::KEYBOARD_LOCK:
@@ -119,7 +121,7 @@ std::string SpaceOf(content::StoragePartition* partition) {
 
 }
 
-Permissions::Permissions() = default;
+Permissions::Permissions(bool secret) : secret_(secret) {}
 Permissions::~Permissions() = default;
 
 Permissions::Key Permissions::KeyOf(PermissionType type,
@@ -146,6 +148,10 @@ PermissionStatus Permissions::Status(PermissionType type,
   }
   if (std::optional<bool> told = Told(requester, type)) {
     return *told ? PermissionStatus::GRANTED : PermissionStatus::DENIED;
+  }
+  if (type == PermissionType::STORAGE_ACCESS_GRANT &&
+      Client::Get()->LendsCookies(requester, embedder, secret_)) {
+    return PermissionStatus::GRANTED;
   }
   const Key key = KeyOf(type, requester, embedder, space);
   if (granted_.contains(key)) {
@@ -252,6 +258,11 @@ PermissionResult Permissions::GetPermissionResultForCurrentDocument(
   const PermissionType type =
       blink::PermissionDescriptorToPermissionType(permission);
   const url::Origin site = frame->GetLastCommittedOrigin();
+  if ((type == PermissionType::DISPLAY_CAPTURE ||
+       type == PermissionType::WEB_APP_INSTALLATION) &&
+      !site.opaque()) {
+    return PermissionResult(PermissionStatus::ASK);
+  }
   const bool lent =
       (type == PermissionType::AUDIO_CAPTURE &&
        frame->IsFeatureEnabled(Feature::kMicrophone)) ||
@@ -706,12 +717,8 @@ void Syncing::RemoveFromTrackedOrigins(const url::Origin& origin) {}
 Profile::Profile(bool secret)
     : secret_(secret),
       path_(Folder().Append(secret ? "Private" : "Default")),
-      key_(path_, secret),
-      hints_(
-          std::make_unique<client_hints::InMemoryClientHintsControllerDelegate>(
-              nullptr,
-              base::BindRepeating([](const GURL&) { return true; }),
-              Client::Get()->GetUserAgentMetadata())) {
+      key_(path_, secret) {
+  Listen();
   SimpleKeyMap::GetInstance()->Associate(this, &key_);
   if (!secret) {
     prefs_ = Addons::Prepare(this);
@@ -743,6 +750,14 @@ std::unique_ptr<content::ZoomLevelDelegate> Profile::CreateZoomLevelDelegate(
 
 base::FilePath Profile::GetPath() const {
   return path_;
+}
+
+void Profile::Listen() {
+  hints_ = std::make_unique<client_hints::InMemoryClientHintsControllerDelegate>(
+      Client::Get()->line(), base::BindRepeating([](const GURL&) {
+        return true;
+      }),
+      Client::Get()->GetUserAgentMetadata());
 }
 
 bool Profile::IsOffTheRecord() {

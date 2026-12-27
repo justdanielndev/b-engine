@@ -20,6 +20,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "components/content_settings/core/common/content_settings.h"
 #include "components/content_settings/core/common/content_settings_utils.h"
 #include "components/embedder_support/user_agent_utils.h"
@@ -106,6 +107,10 @@
 #include "mojo/public/cpp/bindings/self_owned_receiver.h"
 #include "net/base/auth.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
+#include "net/base/schemeful_site.h"
+#include "net/cert/internal/trust_store_chrome.h"
+#include "net/cert/x509_util.h"
+#include "net/http/http_util.h"
 #include "net/proxy_resolution/proxy_config_service.h"
 #include "net/proxy_resolution/proxy_config_with_annotation.h"
 #include "net/ssl/client_cert_store.h"
@@ -115,12 +120,14 @@
 #include "services/network/public/cpp/url_loader_factory_builder.h"
 #include "services/network/public/mojom/cookie_manager.mojom.h"
 #include "services/network/public/mojom/network_context.mojom.h"
+#include "services/network/public/mojom/ssl_config.mojom.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_registry.h"
 #include "third_party/blink/public/common/peerconnection/webrtc_ip_handling_policy.h"
 #include "third_party/blink/public/common/renderer_preferences/renderer_preferences.h"
 #include "third_party/blink/public/common/user_agent/user_agent_metadata.h"
 #include "third_party/blink/public/common/web_preferences/web_preferences.h"
 #include "third_party/blink/public/mojom/persistent_renderer_prefs.mojom.h"
+#include "third_party/skia/include/core/SkColor.h"
 #include "ui/native_theme/native_theme.h"
 #include "url/url_constants.h"
 
@@ -272,6 +279,18 @@ ContentSettingsForOneType Allowed(const std::set<GURL>& sites) {
   return list;
 }
 
+constexpr SkColor kRing = SkColorSetRGB(0x00, 0x5f, 0xcc);
+constexpr SkColor kDarkRing = SkColorSetRGB(0x10, 0x10, 0x10);
+
+network::mojom::SSLConfigPtr Greeting() {
+  static const base::NoDestructor<std::vector<uint8_t>> roots(
+      net::x509_util::EncodeTlsRequestedTrustAnchorIDList(
+          net::TrustStoreChrome::GetTrustAnchorIDsFromCompiledInRootStore()));
+  auto config = network::mojom::SSLConfig::New();
+  config->trust_anchor_ids = *roots;
+  return config;
+}
+
 std::string NameOf(content::BrowserContext* context,
                    content::StoragePartition* partition) {
   return base::StrCat(
@@ -421,7 +440,6 @@ void Client::EndPrivate() {
 
 void Client::Stop() {
   line_teller_.reset();
-  line_.reset();
   KeepRoads();
   ending_.Stop();
   Chip::Get().Stop();
@@ -429,6 +447,7 @@ void Client::Stop() {
   ended_.clear();
   private_.reset();
   normal_.reset();
+  line_.reset();
   encryptors_.Clear();
   proxy_.reset();
   crypt_.reset();
@@ -469,7 +488,21 @@ blink::UserAgentMetadata Client::GetUserAgentMetadata() {
 }
 
 std::string Client::GetAcceptLangs(content::BrowserContext* context) {
-  return Languages();
+  const std::string_view all = Languages();
+  const size_t first = all.find(',');
+  return context->IsOffTheRecord() && first != std::string_view::npos
+             ? net::HttpUtil::ExpandLanguageList(all.substr(0, first))
+             : std::string(all);
+}
+
+void Client::Dress(content::BrowserContext* context,
+                   blink::RendererPreferences* preferences) {
+  preferences->accept_languages = GetAcceptLangs(context);
+  preferences->focus_ring_color = BUILDFLAG(IS_MAC) ? kRing : kDarkRing;
+  preferences->caret_blink_interval =
+      ui::NativeTheme::GetInstanceForNativeUi()->caret_blink_interval();
+  preferences->is_global_privacy_control_setting_enabled =
+      do_not_sell_ || context->IsOffTheRecord();
 }
 
 std::string Client::GetDefaultDownloadName() {
@@ -530,10 +563,8 @@ void Client::GetMediaDeviceIDSalt(
 void Client::UpdateRendererPreferencesForWorker(
     content::BrowserContext* context,
     blink::RendererPreferences* preferences) {
-  const bool secret = context->IsOffTheRecord();
-  preferences->is_global_privacy_control_setting_enabled =
-      do_not_sell_ || secret;
-  if (secret) {
+  Dress(context, preferences);
+  if (context->IsOffTheRecord()) {
     preferences->webrtc_ip_handling_policy =
         blink::mojom::WebRtcIpHandlingPolicy::kDefaultPublicInterfaceOnly;
   }
@@ -564,7 +595,9 @@ void Client::ConfigureNetworkContextParams(
     network::mojom::NetworkContextParams* params,
     cert_verifier::mojom::CertVerifierCreationParams* cert_params) {
   params->user_agent = GetUserAgent();
-  params->accept_language = GetAcceptLangs(context);
+  params->accept_language =
+      net::HttpUtil::GenerateAcceptLanguageHeader(GetAcceptLangs(context));
+  params->initial_ssl_config = Greeting();
   params->enable_zstd = true;
   params->enforce_chrome_ct_policy = true;
   params->cookie_manager_params = network::mojom::CookieManagerParams::New();
@@ -967,7 +1000,8 @@ Client::CreateAnchorElementPreconnectDelegate(
 
 std::unique_ptr<content::PrefetchServiceDelegate>
 Client::CreatePrefetchServiceDelegate(content::BrowserContext* context) {
-  return MakePrefetches(GetAcceptLangs(context));
+  return MakePrefetches(
+      net::HttpUtil::GenerateAcceptLanguageHeader(GetAcceptLangs(context)));
 }
 
 std::vector<std::unique_ptr<content::CommitDeferringCondition>>
@@ -1107,6 +1141,11 @@ void Client::WatchLine() {
   line_ = std::make_unique<network::NetworkQualityTracker>(
       base::BindRepeating(&content::GetNetworkService));
   line_teller_ = content::CreateNetworkQualityObserver(line_.get());
+  for (Profile* profile : {normal_.get(), private_.get()}) {
+    if (profile) {
+      profile->Listen();
+    }
+  }
 }
 
 void Client::Renew() {
@@ -1243,6 +1282,18 @@ void Client::AllowStorage(content::RenderFrameHost* frame,
   SendStorage(frame->GetBrowserContext(), partition);
 }
 
+bool Client::LendsCookies(const url::Origin& site,
+                          const url::Origin& page,
+                          bool secret) const {
+  if (net::SchemefulSite(site) == net::SchemefulSite(page) ||
+      (!secret && !block_cookies_ && AddonsAllow(kOthersCookies))) {
+    return true;
+  }
+  return std::ranges::any_of(cookie_sites_, [&](const GURL& one) {
+    return ContentSettingsPattern::FromURL(one).Matches(page.GetURL());
+  });
+}
+
 void Client::DropStorage(Permissions* whose, std::string_view host) {
   for (Profile* profile : {normal_.get(), private_.get()}) {
     if (!profile || profile->GetPermissionControllerDelegate() != whose) {
@@ -1362,9 +1413,7 @@ void Client::Rein() {
 }
 
 void Client::Apply(content::WebContents* contents) {
-  contents->GetMutableRendererPrefs()
-      ->is_global_privacy_control_setting_enabled =
-      do_not_sell_ || contents->GetBrowserContext()->IsOffTheRecord();
+  Dress(contents->GetBrowserContext(), contents->GetMutableRendererPrefs());
   contents->SyncRendererPrefs();
   contents->OnWebPreferencesChanged();
   if (Tab* tab = Tab::Find(Tab::IdOf(contents))) {

@@ -31,7 +31,7 @@ namespace engine {
 
 class Permissions : public content::PermissionControllerDelegate {
  public:
-  Permissions();
+  explicit Permissions(bool secret);
   ~Permissions() override;
 
   void RequestPermissionsFromCurrentDocument(
@@ -88,6 +88,7 @@ class Permissions : public content::PermissionControllerDelegate {
                            blink::PermissionType type) const;
 
   std::map<std::string, std::map<blink::PermissionType, bool>> told_;
+  const bool secret_;
   std::set<Key> granted_;
   std::set<Key> denied_;
   base::WeakPtrFactory<Permissions> weak_{this};
@@ -192,6 +193,7 @@ class Profile : public content::BrowserContext {
   std::unique_ptr<content::ZoomLevelDelegate> CreateZoomLevelDelegate(
       const base::FilePath& path) override;
   base::FilePath GetPath() const override;
+  void Listen();
   bool IsOffTheRecord() override;
   content::DownloadManagerDelegate* GetDownloadManagerDelegate() override;
   content::BrowserPluginGuestManager* GetGuestManager() override;
@@ -218,7 +220,7 @@ class Profile : public content::BrowserContext {
   std::unique_ptr<PrefService> prefs_;
   SimpleFactoryKey key_;
   Downloads downloads_;
-  Permissions permissions_;
+  Permissions permissions_{secret_};
   Notices notices_;
   Trust trust_;
   Files files_;

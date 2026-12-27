@@ -39,6 +39,7 @@
 #include "content/public/browser/web_contents_user_data.h"
 #include "engine/addons.h"
 #include "engine/addons_inside.h"
+#include "engine/client.h"
 #include "engine/fields.mojom.h"
 #include "engine/host.h"
 #include "engine/tab.h"
@@ -492,6 +493,7 @@ class Pane : public content::WebContentsUserData<Pane>,
                                                     true)));
     pane_ = content::WebContents::Create(params);
     pane_->SetDelegate(this);
+    Client::Get()->Dress(context, pane_->GetMutableRendererPrefs());
     copy_ = std::make_unique<Copy>(this, pane_.get());
     Hide(pane_.get(), web_contents());
     Addons::Attach(pane_.get());

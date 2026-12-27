@@ -668,6 +668,8 @@ class Platform : public extensions::RuntimeAPIDelegate {
 class Keeper : public extensions::ExtensionHostDelegate {
  public:
   void OnExtensionHostCreated(content::WebContents* contents) override {
+    Client::Get()->Dress(contents->GetBrowserContext(),
+                         contents->GetMutableRendererPrefs());
     extensions::ExtensionsBrowserClient::Get()
         ->CreateExtensionWebContentsObserver(contents);
   }
