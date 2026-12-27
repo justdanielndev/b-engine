@@ -69,6 +69,7 @@
 #include "third_party/blink/public/platform/web_string.h"
 #include "third_party/blink/public/web/web_autofill_client.h"
 #include "third_party/blink/public/web/web_css_origin.h"
+#include "third_party/blink/public/web/web_custom_element.h"
 #include "third_party/blink/public/web/web_document.h"
 #include "third_party/blink/public/web/web_element.h"
 #include "third_party/blink/public/web/web_form_control_element.h"
@@ -713,6 +714,8 @@ class Renderer : public AddonRenderer,
 #endif
     spelling_ = std::make_unique<SpellCheck>(this);
     StartAddons();
+    blink::WebCustomElement::AddEmbedderCustomElementName(
+        blink::WebString::FromAscii("controlledframe"));
     blink::g_wanted_keys = &Wants;
   }
 

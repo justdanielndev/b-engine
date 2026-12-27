@@ -168,8 +168,7 @@ namespace {
 
 constexpr char kOff[] =
     "AttributionReporting,FencedFrames,PrivacySandboxAdsAPIsOverride,"
-    "TopicsAPI,PrivateStateTokens,AIPromptAPI,AISummarizationAPI,"
-    "TranslationAPI,LanguageDetectionAPI,AIWriterAPI,AIRewriterAPI,"
+    "TopicsAPI,PrivateStateTokens,AIWriterAPI,AIRewriterAPI,"
     "AIProofreadingAPI,WebOTP,WebPayments";
 
 constexpr char kOn[] =
@@ -178,13 +177,7 @@ constexpr char kOn[] =
     "EarlyCookieLoadOnPreconnect,PrioritizeMainFrameNavigationNetworkResponse,"
     "BatterySaverModeAlignWakeUps";
 
-constexpr char kWeb[] =
-    "AOMAriaRelationshipPropertiesAriaOwns,AccessKeyLabel,"
-    "CSSAnimationIterationComposite,CSSColorMixVariadic,"
-    "CSSLangExtendedRanges,CSSTextTransformFullSizeKana,"
-    "CSSTextTransformFullWidth,CSSTimelineScopeAll,ExtendedTextMetrics,"
-    "HeadingOffset,InputTypeColorEnhancements,"
-    "WebShare,WebVTTLineAndPositionAlignment,WebVTTRegions";
+constexpr char kWeb[] = "WebShare";
 
 class Resources : public content::ContentClient {
  public:

@@ -205,6 +205,24 @@ class Client : public AddonClient,
       bool for_network_service) override;
   device::GeolocationSystemPermissionManager*
   GetGeolocationSystemPermissionManager() override;
+  void BindAIManager(
+      content::BrowserContext* context,
+      base::SupportsUserData* whose,
+      content::RenderFrameHost* frame,
+      mojo::PendingReceiver<blink::mojom::AIManager> receiver) override;
+  void BindTranslationManager(
+      content::RenderProcessHost* process,
+      content::BrowserContext* context,
+      base::SupportsUserData* whose,
+      const url::Origin& origin,
+      mojo::PendingReceiver<blink::mojom::TranslationManager> receiver)
+      override;
+  void BindLanguageDetectionDriver(
+      content::BrowserContext* context,
+      base::SupportsUserData* whose,
+      mojo::PendingReceiver<
+          language_detection::mojom::ContentLanguageDetectionDriver> receiver)
+      override;
   std::unique_ptr<ui::SelectFilePolicy> CreateSelectFilePolicy(
       content::WebContents* contents) override;
   content::BluetoothDelegate* GetBluetoothDelegate() override;
@@ -296,6 +314,7 @@ class Client : public AddonClient,
   bool secure_first_ = false;
   std::map<std::string, std::string> careful_sites_;
   bool strangers_ = false;
+  bool newest_ = false;
   std::set<std::string> known_;
   std::unique_ptr<Proxy> proxy_;
 };

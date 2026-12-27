@@ -1,4 +1,5 @@
 #import <Cocoa/Cocoa.h>
+#import <objc/runtime.h>
 
 #include <algorithm>
 #include <map>
@@ -24,6 +25,7 @@
 #import "components/remote_cocoa/app_shim/cr_application.h"
 #include "components/remote_cocoa/app_shim/ns_view_ids.h"
 #include "content/public/browser/remote_cocoa.h"
+#include "content/public/browser/render_widget_host_view.h"
 #import "content/public/browser/render_widget_host_view_mac_delegate.h"
 #include "content/public/browser/web_contents.h"
 #include "engine/back.h"
@@ -40,6 +42,7 @@
 #import "ui/base/cocoa/remote_accessibility_api.h"
 #include "ui/base/cocoa/views_hostable.h"
 #include "ui/base/resource/resource_bundle.h"
+#import "ui/gfx/mac/coordinate_conversion.h"
 #include "ui/display/screen.h"
 #include "ui/events/cocoa/cocoa_event_utils.h"
 #include "ui/gfx/ca_layer_params.h"
@@ -161,6 +164,78 @@
     engine::Send(engine::kFloatSize, std::move(words));
   }
   [super setFrameSize:size];
+}
+
+@end
+
+@implementation EngineFrontApplication (Focus)
+
+- (id)accessibilityFocusedUIElement {
+  NSView* view =
+      base::apple::ObjCCast<NSView>(self.keyWindow.firstResponder);
+  for (; view; view = view.superview) {
+    if ([view isKindOfClass:EngineStage.class]) {
+      return [view accessibilityFocusedUIElement];
+    }
+  }
+  return [super accessibilityFocusedUIElement];
+}
+
+@end
+
+@interface NSView (EngineAbove)
+- (void)setAccessibilityParentElement:(id)element;
+@end
+
+@interface EngineEars : NSAccessibilityElement
+@property(nonatomic) EngineTab tab;
+@end
+
+@implementation EngineEars
+
+- (content::RenderWidgetHostView*)page {
+  engine::Tab* tab = engine::Tab::Find(self.tab);
+  return tab ? tab->web_contents()->GetRenderWidgetHostView() : nullptr;
+}
+
+- (NSView<NSAccessibility>*)view {
+  content::RenderWidgetHostView* page = [self page];
+  NSView* view = page ? page->GetNativeView().GetNativeNSView() : nil;
+  if ([view respondsToSelector:@selector(setAccessibilityParentElement:)]) {
+    [view setAccessibilityParentElement:self];
+  }
+  return static_cast<NSView<NSAccessibility>*>(view);
+}
+
+- (BOOL)isAccessibilityElement {
+  return YES;
+}
+
+- (NSAccessibilityRole)accessibilityRole {
+  return NSAccessibilityGroupRole;
+}
+
+- (NSRect)accessibilityFrame {
+  content::RenderWidgetHostView* page = [self page];
+  return page ? gfx::ScreenRectToNSRect(page->GetViewBounds()) : NSZeroRect;
+}
+
+- (NSArray*)accessibilityChildren {
+  return [self view].accessibilityChildren ?: @[];
+}
+
+- (id)accessibilityHitTest:(NSPoint)point {
+  id root = [self accessibilityChildren].firstObject;
+  if (!root) {
+    return self;
+  }
+  const gfx::Point at = gfx::ScreenPointFromNSPoint(point) -
+                        [self page]->GetViewBounds().OffsetFromOrigin();
+  return [root accessibilityHitTest:NSMakePoint(at.x(), at.y())];
+}
+
+- (id)accessibilityFocusedUIElement {
+  return [self view].accessibilityFocusedUIElement ?: self;
 }
 
 @end
@@ -509,12 +584,17 @@ void TakeNative(uint32_t what, Reader& in) {
             base::ToVector(base::as_byte_span(window)));
     above.windowUIElement = around;
     above.topLevelUIElement = around;
-    NSView* view = found->web_contents()->GetNativeView().GetNativeNSView();
-    view.accessibilityElement = YES;
-    view.accessibilityRole = NSAccessibilityGroupRole;
-    view.accessibilityParent = above;
+    EngineEars* ears = [EngineEars accessibilityElementWithRole:NSAccessibilityGroupRole
+                                                          frame:NSZeroRect
+                                                          label:nil
+                                                         parent:above];
+    ears.tab = tab;
+    static char kKey;
+    objc_setAssociatedObject(
+        found->web_contents()->GetNativeView().GetNativeNSView(), &kKey, ears,
+        OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     const std::vector<uint8_t> token =
-        ui::RemoteAccessibility::GetTokenForLocalElement(view);
+        ui::RemoteAccessibility::GetTokenForLocalElement(ears);
     Words words;
     words.Int(static_cast<int64_t>(tab));
     words.Int(getpid());

@@ -253,6 +253,8 @@ source_set("library") {
     "sealed_blobs.cc",
     "mirror.cc",
     "mirror.h",
+    "models.cc",
+    "models.h",
     "screens.cc",
     "screens.h",
     "sealed_files.cc",

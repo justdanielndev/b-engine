@@ -74,6 +74,7 @@
 #include "engine/keys.h"
 #include "engine/listen.h"
 #include "engine/media.h"
+#include "engine/models.h"
 #include "engine/own.h"
 #include "engine/pane.h"
 #include "engine/passkey.h"
@@ -896,6 +897,31 @@ std::unique_ptr<ui::SelectFilePolicy> Client::CreateSelectFilePolicy(
   return PickerFor(contents);
 }
 
+void Client::BindAIManager(
+    content::BrowserContext* context,
+    base::SupportsUserData* whose,
+    content::RenderFrameHost* frame,
+    mojo::PendingReceiver<blink::mojom::AIManager> receiver) {
+  LackModels(std::move(receiver));
+}
+
+void Client::BindTranslationManager(
+    content::RenderProcessHost* process,
+    content::BrowserContext* context,
+    base::SupportsUserData* whose,
+    const url::Origin& origin,
+    mojo::PendingReceiver<blink::mojom::TranslationManager> receiver) {
+  LackTranslator(std::move(receiver));
+}
+
+void Client::BindLanguageDetectionDriver(
+    content::BrowserContext* context,
+    base::SupportsUserData* whose,
+    mojo::PendingReceiver<
+        language_detection::mojom::ContentLanguageDetectionDriver> receiver) {
+  LackLanguages(std::move(receiver));
+}
+
 device::GeolocationSystemPermissionManager*
 Client::GetGeolocationSystemPermissionManager() {
   return location_.get();
@@ -1018,8 +1044,14 @@ void Client::AppendExtraCommandLineSwitches(base::CommandLine* line,
     line->AppendSwitchASCII("noise", seed);
   }
   std::vector<std::string> features;
-  if (own_.contains(process)) {
+  const bool own = own_.contains(process);
+  if (own) {
     features.push_back(kNext);
+  }
+  if (own || newest_) {
+    features.push_back(kNewest);
+  } else {
+    line->AppendSwitchASCII(switches::kDisableBlinkFeatures, kNotYet);
   }
   if (do_not_sell_ || secret) {
     features.push_back("GlobalPrivacyControl");
@@ -1172,6 +1204,9 @@ void Client::Set(EngineSetting setting, bool on) {
       return;
     case EngineCareful:
       careful_ = on;
+      return;
+    case EngineNewest:
+      newest_ = on;
       return;
     case EngineStrangers:
       strangers_ = on;

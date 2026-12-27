@@ -118,6 +118,15 @@ bool Related(content::NavigationHandle& handle,
 
 }
 
+const char kNewest[] =
+    "AOMAriaRelationshipPropertiesAriaOwns,AccessKeyLabel,"
+    "CSSAnimationIterationComposite,CSSColorMixVariadic,"
+    "CSSLangExtendedRanges,CSSTextTransformFullSizeKana,"
+    "CSSTextTransformFullWidth,CSSTimelineScopeAll,ExtendedTextMetrics,"
+    "HeadingOffset,InputTypeColorEnhancements,"
+    "WebVTTLineAndPositionAlignment,WebVTTRegions";
+const char kNotYet[] = "AudioVideoTracks";
+
 extern const char kNext[] =
     "CSSGridLanesLayout,CSSGridLanesCrossTrackReadingFlow,CSSMixins,"
     "CSSIdentFunction,CSSInheritFunction,CSSCrossFade,CSSCustomMedia,"

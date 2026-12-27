@@ -2275,6 +2275,19 @@ namespace blink {
          '    return;\n'
          '  }\n'),
     ],
+    'content/browser/renderer_host/render_widget_host_view_mac.h': [
+        ('  bool is_window_key_ = false;\n',
+         '  bool is_window_key_ = false;\n  bool in_window_ = false;\n'),
+    ],
+    'content/browser/renderer_host/render_widget_host_view_mac.mm': [
+        ('  if (attached_to_window) {\n'
+         '    view_bounds_in_window_dip_ = view_bounds_in_window_dip;\n',
+         '  if (attached_to_window) {\n    in_window_ = true;\n'
+         '    view_bounds_in_window_dip_ = view_bounds_in_window_dip;\n'),
+        ('  return GetInProcessNSView() && ![GetInProcessNSView() window];\n',
+         '  return GetInProcessNSView() && ![GetInProcessNSView() window] &&\n'
+         '         !(remote_ns_view_ && in_window_);\n'),
+    ],
     'content/app_shim_remote_cocoa/web_contents_ns_view_bridge.mm': [
         ('  CHECK(parent_ns_view);\n',
          '  if (!parent_ns_view) {\n    return;\n  }\n'),

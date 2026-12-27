@@ -240,6 +240,7 @@ typedef enum : uint32_t {
   EngineKeepShot,
   EngineHideFonts,
   EngineStrangers,
+  EngineNewest,
 } EngineSetting;
 
 typedef enum : uint32_t {
