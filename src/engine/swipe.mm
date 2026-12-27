@@ -2,12 +2,16 @@
 
 #include <cmath>
 #include <memory>
+#include <string>
+#include <utility>
 
 #include "base/memory/weak_ptr.h"
+#include "base/strings/sys_string_conversions.h"
 #include "cc/input/overscroll_behavior.h"
 #include "content/public/browser/render_widget_host_view_mac_delegate.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_view_delegate.h"
+#include "engine/front.h"
 #include "engine/host.h"
 #include "engine/tab.h"
 #include "third_party/blink/public/common/input/web_gesture_event.h"
@@ -15,6 +19,39 @@
 
 namespace engine {
 EngineTab StageAt(NSEvent* event);
+EngineTab StageHolding(NSWindow* window);
+
+namespace {
+
+std::string ChordOf(NSEvent* event, NSString* key) {
+  std::string chord;
+  for (const auto& [flag, name] :
+       {std::pair(NSEventModifierFlagControl, "ctrl+"),
+        std::pair(NSEventModifierFlagOption, "alt+"),
+        std::pair(NSEventModifierFlagShift, "shift+")}) {
+    if (event.modifierFlags & flag) {
+      chord += name;
+    }
+  }
+  return chord + base::SysNSStringToUTF8(key.lowercaseString);
+}
+
+bool TakesFirst(NSEvent* event, EngineTab tab) {
+  if (event.type != NSEventTypeKeyDown ||
+      !(event.modifierFlags & NSEventModifierFlagCommand)) {
+    return false;
+  }
+  uint32_t state = 0;
+  const bool whole = (KnownState(tab, state) ? state : EngineGet(tab)) &
+                     EngineIsFullscreen;
+  return (Reserved(ChordOf(event, event.charactersIgnoringModifiers), whole) ||
+          Reserved(ChordOf(event, [event charactersByApplyingModifiers:
+                                             NSEventModifierFlagCommand]),
+                   whole)) &&
+         [NSApp.mainMenu performKeyEquivalent:event];
+}
+
+}
 }
 
 @interface EngineSwiper : NSObject <RenderWidgetHostViewMacDelegate>
@@ -51,7 +88,7 @@ EngineTab StageAt(NSEvent* event);
 
 - (BOOL)handleEvent:(NSEvent*)event {
   if (event.type != NSEventTypeScrollWheel) {
-    return NO;
+    return engine::TakesFirst(event, [self tab]);
   }
   if (event.phase == NSEventPhaseBegan) {
     if (_tracking) {
@@ -136,6 +173,9 @@ EngineTab StageAt(NSEvent* event);
   if (event.type == NSEventTypeScrollWheel &&
       event.phase == NSEventPhaseBegan) {
     _found = engine::StageAt(event);
+  }
+  if (event.type == NSEventTypeKeyDown) {
+    return engine::TakesFirst(event, engine::StageHolding(event.window));
   }
   return [super handleEvent:event];
 }

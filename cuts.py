@@ -2308,6 +2308,13 @@ namespace blink {
         ('  CHECK(parent_ns_view);\n',
          '  if (!parent_ns_view) {\n    return;\n  }\n'),
     ],
+    'content/app_shim_remote_cocoa/render_widget_host_view_cocoa.mm': [
+        ('  [self keyEvent:theEvent wasKeyEquivalent:YES];\n  return YES;\n',
+         '  if ([_responderDelegate respondsToSelector:@selector(handleEvent:)] &&\n'
+         '      [_responderDelegate handleEvent:theEvent]) {\n'
+         '    return YES;\n  }\n'
+         '  [self keyEvent:theEvent wasKeyEquivalent:YES];\n  return YES;\n'),
+    ],
     'content/app_shim_remote_cocoa/web_contents_view_cocoa.h': [
         ('@interface NSWindow (WebContentsViewCocoa)\n',
          '@interface WebContentsViewCocoa (Focus)\n'

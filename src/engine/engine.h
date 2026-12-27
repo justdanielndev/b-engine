@@ -624,6 +624,7 @@ ENGINE_EXPORT bool EngineFree(EngineText sites);
 ENGINE_EXPORT bool EngineFonts(EngineText sites);
 ENGINE_EXPORT bool EnginePick(EngineTab tab, bool on);
 ENGINE_EXPORT bool EngineAway(EngineText sites);
+ENGINE_EXPORT void EngineReserve(EngineText keys);
 ENGINE_EXPORT void EngineKnown(EngineText sites);
 ENGINE_EXPORT void EngineTold(EngineText site, EngineText yes, EngineText no);
 ENGINE_EXPORT bool EngineKin(EngineText ranges);

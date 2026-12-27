@@ -72,6 +72,7 @@ bool PassKey(EngineTab tab,
              content::WebContents* contents,
              const input::NativeWebKeyboardEvent& event);
 bool HoldsKeys(void* view);
+bool Reserved(const std::string& keys, bool fullscreen);
 void ShowView(content::WebContents* contents);
 void DropView(content::WebContents* contents);
 void GiveShot(void* context, EngineShotDone done, const SkBitmap& bitmap);

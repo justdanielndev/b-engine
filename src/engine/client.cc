@@ -834,11 +834,7 @@ Client::WillCreateURLLoaderRequestInterceptors(
     list.push_back(std::move(answer));
     return list;
   }
-  content::WebContents* contents =
-      content::WebContents::FromFrameTreeNodeId(frame);
-  if ((contents ? SecureFirst(contents->GetBrowserContext())
-                : secure_first_) &&
-      !keep_plain) {
+  if (!keep_plain) {
     list.push_back(Upgrade(navigation));
   }
   return list;

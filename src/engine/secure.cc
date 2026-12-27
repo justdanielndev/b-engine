@@ -41,6 +41,7 @@ namespace engine {
 namespace {
 
 constexpr base::TimeDelta kPatience = base::Seconds(5);
+constexpr base::TimeDelta kQuietPatience = base::Seconds(3);
 
 struct State {
   EngineTab tab = 0;
@@ -55,6 +56,15 @@ std::map<int64_t, State>& States() {
   return *states;
 }
 
+std::set<std::string>& PlainOnly() {
+  static base::NoDestructor<std::set<std::string>> hosts;
+  return *hosts;
+}
+
+bool Asks(content::BrowserContext* context) {
+  return Client::Get()->SecureFirst(context);
+}
+
 Trust& TrustOf(content::BrowserContext* context) {
   return static_cast<Profile*>(context)->trust();
 }
@@ -64,6 +74,11 @@ bool IsPlain(const GURL& url, content::BrowserContext* context) {
          !url.HostIsIPAddress() && !net::IsLocalhost(url) &&
          !net::IsHostnameNonUnique(url.GetHost()) &&
          !TrustOf(context).IsHttpAllowedForHost(url.GetHost(), nullptr);
+}
+
+bool Upgradable(const GURL& url, content::BrowserContext* context) {
+  return IsPlain(url, context) &&
+         (Asks(context) || !PlainOnly().contains(url.GetHost()));
 }
 
 bool WorthPlain(int error) {
@@ -101,7 +116,8 @@ class Watch : public content::NavigationThrottle {
     State& state = States()[id_];
     const GURL& url = navigation_handle()->GetURL();
     if (state.active && url.SchemeIs(url::kHttpsScheme)) {
-      navigation_handle()->SetNavigationTimeout(kPatience);
+      navigation_handle()->SetNavigationTimeout(
+          Asks(context()) ? kPatience : kQuietPatience);
       return PROCEED;
     }
     if (!state.tried.contains(url.GetHost()) || !IsPlain(url, context())) {
@@ -109,6 +125,10 @@ class Watch : public content::NavigationThrottle {
     }
     state.active = false;
     navigation_handle()->CancelNavigationTimeout();
+    if (!Asks(context()) && !FromForm()) {
+      PlainOnly().insert(url.GetHost());
+      return PROCEED;
+    }
     if (Pesters()) {
       return CANCEL_AND_IGNORE;
     }
@@ -138,8 +158,7 @@ class Watch : public content::NavigationThrottle {
 
   bool Upgrades() {
     return navigation_handle()->GetRequestMethod() == "GET" &&
-           Client::Get()->SecureFirst(context()) &&
-           IsPlain(navigation_handle()->GetURL(), context());
+           Upgradable(navigation_handle()->GetURL(), context());
   }
 
   bool FromForm() {
@@ -238,7 +257,7 @@ class Upgrader : public content::URLLoaderRequestInterceptor,
                          LoaderCallback callback) override {
     auto found = States().find(id_);
     if (found == States().end() || request.method != "GET" ||
-        !IsPlain(request.url, context) ||
+        !Upgradable(request.url, context) ||
         !found->second.tried.insert(request.url.GetHost()).second) {
       std::move(callback).Run({});
       return;

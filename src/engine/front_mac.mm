@@ -573,6 +573,16 @@ bool FocusHere(EngineTab tab) {
   return true;
 }
 
+EngineTab StageHolding(NSWindow* window) {
+  for (NSView* view = base::apple::ObjCCast<NSView>(window.firstResponder);
+       view; view = view.superview) {
+    if ([view isKindOfClass:EngineStage.class]) {
+      return static_cast<EngineStage*>(view).tab;
+    }
+  }
+  return 0;
+}
+
 void TakeNative(uint32_t what, Reader& in) {
   if (what == kKey) {
     const auto it = Places().find(static_cast<EngineTab>(in.Int()));

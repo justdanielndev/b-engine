@@ -4,6 +4,9 @@
 #include <iterator>
 #include <map>
 #include <optional>
+#include <set>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -15,6 +18,7 @@
 #include "base/functional/function_ref.h"
 #include "base/no_destructor.h"
 #include "base/rand_util.h"
+#include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "base/task/sequenced_task_runner.h"
 #include "content/public/browser/browser_thread.h"
@@ -45,6 +49,13 @@ struct Question {
 State& GetState() {
   static base::NoDestructor<State> state;
   return *state;
+}
+
+std::set<std::string, std::less<>>& Chords() {
+  static base::NoDestructor<std::set<std::string, std::less<>>> all(
+      std::initializer_list<std::string>{"q", "w", "t", "n", "shift+w",
+                                         "shift+t", "shift+n"});
+  return *all;
 }
 
 std::map<EngineRequest, Question>& Questions() {
@@ -228,6 +239,10 @@ void LeaveReplies() {
   Drop([](const Question& question) { return !question.kind; }, false);
 }
 
+bool Reserved(const std::string& keys, bool fullscreen) {
+  return Chords().contains(keys) && (!fullscreen || keys == "q");
+}
+
 void LeaveQuestions(EngineTab tab) {
   Drop(
       [&](const Question& question) {
@@ -249,6 +264,15 @@ void LeaveDialogs(EngineTab tab) {
       true);
 }
 
+}
+
+void EngineReserve(EngineText keys) {
+  engine::Chords().clear();
+  for (std::string_view one :
+       base::SplitStringPiece(engine::View(keys), " \n", base::TRIM_WHITESPACE,
+                              base::SPLIT_WANT_NONEMPTY)) {
+    engine::Chords().insert(base::ToLowerASCII(one));
+  }
 }
 
 void EngineAnswer(EngineRequest request, bool yes, EngineText text) {
