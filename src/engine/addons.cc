@@ -61,6 +61,7 @@
 #include "engine/fence.h"
 #include "engine/host.h"
 #include "engine/pane.h"
+#include "engine/roads.h"
 #include "engine/tab.h"
 #include "extensions/browser/api/cookies/cookies_api_delegate.h"
 #include "extensions/browser/api/declarative_net_request/web_contents_helper.h"
@@ -772,6 +773,10 @@ class Installs : public extensions::ExtensionRegistrar::Delegate {
                             const syncer::StringOrdinal& page,
                             int flags,
                             base::DictValue rules) override {
+    if (!extensions::ExtensionPrefs::Get(context_)->HasPrefForExtension(
+            addon->id())) {
+      ForgetRoads(std::string_view(), base::Time());
+    }
     extensions::ExtensionRegistrar::Get(context_)->AddNewOrUpdatedExtension(
         addon, flags, page, std::string(), std::move(rules));
   }

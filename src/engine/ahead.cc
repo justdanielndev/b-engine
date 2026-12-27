@@ -150,7 +150,8 @@ class Hints : public network_hints::SimpleNetworkHintsHandlerImpl {
  private:
   bool Open() const {
     content::RenderFrameHost* frame = content::RenderFrameHost::FromID(frame_);
-    return frame && AheadAllowed() && !Routes::Get().Covers(frame) &&
+    return frame && AheadAllowed() && !IsAddonPage(frame) &&
+           !Routes::Get().Covers(frame) &&
            !IsPane(content::WebContents::FromRenderFrameHost(frame));
   }
 

@@ -500,7 +500,7 @@ bool Client::IsClipboardPasteAllowed(content::RenderFrameHost* frame) {
 }
 
 bool Client::ShouldPreconnectNavigation(content::RenderFrameHost* frame) {
-  return AheadAllowed();
+  return AheadAllowed() && !MayBlock(frame);
 }
 
 void Client::GetMediaDeviceIDSalt(
@@ -513,7 +513,8 @@ void Client::GetMediaDeviceIDSalt(
     std::move(done).Run(false, context->UniqueId());
     return;
   }
-  SaltFor(frame->GetStorageKey(), base::BindOnce(std::move(done), true));
+  SaltFor(frame->GetStoragePartition()->GetConfig().partition_name(),
+          frame->GetStorageKey(), base::BindOnce(std::move(done), true));
 }
 
 void Client::UpdateRendererPreferencesForWorker(

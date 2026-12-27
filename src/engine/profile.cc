@@ -32,6 +32,7 @@
 #include "content/public/browser/notification_event_dispatcher.h"
 #include "content/public/browser/permission_request_description.h"
 #include "content/public/browser/permission_result.h"
+#include "content/public/browser/permission_status_subscription.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/storage_partition.h"
@@ -57,6 +58,7 @@
 #include "services/network/public/mojom/clear_data_filter.mojom.h"
 #include "services/network/public/mojom/cookie_manager.mojom.h"
 #include "services/network/public/mojom/network_context.mojom.h"
+#include "services/network/public/mojom/permissions_policy/permissions_policy_feature.mojom.h"
 #include "third_party/blink/public/common/notifications/notification_resources.h"
 #include "third_party/blink/public/common/notifications/platform_notification_data.h"
 #include "third_party/blink/public/common/permissions/permission_utils.h"
@@ -228,11 +230,64 @@ PermissionResult Permissions::GetPermissionResultForCurrentDocument(
     const blink::mojom::PermissionDescriptorPtr& permission,
     content::RenderFrameHost* frame,
     bool device_status) {
+  using Feature = network::mojom::PermissionsPolicyFeature;
+  const PermissionType type =
+      blink::PermissionDescriptorToPermissionType(permission);
+  const url::Origin site = frame->GetLastCommittedOrigin();
+  const bool lent =
+      (type == PermissionType::AUDIO_CAPTURE &&
+       frame->IsFeatureEnabled(Feature::kMicrophone)) ||
+      (type == PermissionType::VIDEO_CAPTURE &&
+       frame->IsFeatureEnabled(Feature::kCamera));
   return PermissionResult(
-      Status(blink::PermissionDescriptorToPermissionType(permission),
-             frame->GetLastCommittedOrigin(),
-             frame->GetMainFrame()->GetLastCommittedOrigin(),
+      Status(type, site,
+             lent ? site : frame->GetMainFrame()->GetLastCommittedOrigin(),
              SpaceOf(frame->GetStoragePartition())));
+}
+
+PermissionResult Permissions::Now(
+    const content::PermissionResultSubscription& one) {
+  if (auto* frame = content::RenderFrameHost::FromID(one.render_process_id,
+                                                     one.render_frame_id)) {
+    return GetPermissionResultForCurrentDocument(one.permission_descriptor,
+                                                 frame, false);
+  }
+  auto* process = content::RenderProcessHost::FromID(one.render_process_id);
+  const url::Origin site = url::Origin::Create(one.requesting_origin);
+  return PermissionResult(Status(
+      blink::PermissionDescriptorToPermissionType(one.permission_descriptor),
+      site, site,
+      process ? SpaceOf(process->GetStoragePartition()) : std::string()));
+}
+
+void Permissions::OnPermissionStatusChangeSubscriptionAdded(
+    content::PermissionController::SubscriptionId id) {
+  if (auto* one = subscriptions() ? subscriptions()->Lookup(id) : nullptr) {
+    one->permission_result = Now(*one);
+  }
+}
+
+void Permissions::Announce() {
+  if (!subscriptions()) {
+    return;
+  }
+  std::vector<base::OnceClosure> all;
+  for (content::PermissionController::SubscriptionsMap::iterator it(
+           subscriptions());
+       !it.IsAtEnd(); it.Advance()) {
+    content::PermissionResultSubscription* one = it.GetCurrentValue();
+    if (!one || !one->permission_result) {
+      continue;
+    }
+    const PermissionResult now = Now(*one);
+    if (now.status != one->permission_result->status) {
+      one->permission_result = now;
+      all.push_back(base::BindOnce(one->callback, now, false));
+    }
+  }
+  for (base::OnceClosure& tell : all) {
+    std::move(tell).Run();
+  }
 }
 
 PermissionResult Permissions::GetPermissionResultForWorker(
@@ -259,7 +314,7 @@ void Permissions::ResetPermission(PermissionType permission,
 std::optional<bool> Permissions::Told(const url::Origin& site,
                                       PermissionType type) const {
   auto host = told_.find(site.host());
-  if (host == told_.end() ||
+  if (host == told_.end() || type == PermissionType::STORAGE_ACCESS_GRANT ||
       !network::IsOriginPotentiallyTrustworthy(site)) {
     return std::nullopt;
   }
@@ -277,7 +332,7 @@ void Permissions::Tell(const std::string& host,
          base::SplitStringPiece(good ? yes : no, ",", base::TRIM_WHITESPACE,
                                 base::SPLIT_WANT_NONEMPTY)) {
       for (PermissionType type : blink::GetAllPermissionTypes()) {
-        if (type != PermissionType::STORAGE_ACCESS_GRANT && CanAsk(type) &&
+        if (CanAsk(type) &&
             (name == blink::GetPermissionString(type) ||
              (name == "microphone" && type == PermissionType::AUDIO_CAPTURE) ||
              (name == "camera" && type == PermissionType::VIDEO_CAPTURE))) {
@@ -286,11 +341,21 @@ void Permissions::Tell(const std::string& host,
       }
     }
   }
-  if (all.empty()) {
-    told_.erase(host);
-  } else {
-    told_[host] = std::move(all);
+  std::map<PermissionType, bool> before =
+      std::exchange(told_[host], std::move(all));
+  const std::map<PermissionType, bool>& now = told_[host];
+  for (const bool good : {false, true}) {
+    std::erase_if(good ? granted_ : denied_, [&](const Key& key) {
+      const PermissionType type = std::get<2>(key);
+      auto one = now.find(type);
+      return std::get<1>(key).host() == host &&
+             (one == now.end() ? before.contains(type) : one->second != good);
+    });
   }
+  if (now.empty()) {
+    told_.erase(host);
+  }
+  Announce();
 }
 
 void Permissions::Hear(content::RenderFrameHost* frame,
@@ -303,6 +368,7 @@ void Permissions::Hear(content::RenderFrameHost* frame,
   } else {
     granted_.erase(key);
   }
+  Announce();
 }
 
 bool Permissions::Holds(content::RenderFrameHost* frame,
@@ -319,6 +385,7 @@ void Permissions::AskAgain(std::string_view host) {
   };
   std::erase_if(granted_, same);
   std::erase_if(denied_, same);
+  Announce();
 }
 
 Downloads::Downloads() = default;

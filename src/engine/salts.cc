@@ -28,10 +28,12 @@ namespace {
 
 constexpr size_t kMost = 1000;
 constexpr size_t kLongest = 64;
+constexpr base::TimeDelta kDay = base::Days(1);
 
 struct Salt {
   std::string text;
   base::Time when;
+  base::Time used;
 };
 
 class Salts {
@@ -41,28 +43,32 @@ class Salts {
     return *all;
   }
 
-  void For(const blink::StorageKey& key,
+  void For(const std::string& name,
            base::OnceCallback<void(const std::string&)> done) {
     if (!open_) {
       waiting_.push_back(base::BindOnce(&Salts::For, base::Unretained(this),
-                                        key, std::move(done)));
+                                        name, std::move(done)));
       Open();
       return;
     }
-    Salt& salt = all_[key.Serialize()];
-    if (salt.text.empty()) {
-      salt = {base::UnguessableToken::Create().ToString(), base::Time::Now()};
-      if (all_.size() > kMost) {
-        const std::string mine = salt.text;
-        all_.erase(std::ranges::min_element(
-            all_, {}, [](const auto& one) { return one.second.when; }));
-        Keep();
-        std::move(done).Run(mine);
-        return;
-      }
+    const base::Time now = base::Time::Now();
+    Salt& salt = all_[name];
+    const bool fresh = salt.text.empty();
+    if (fresh) {
+      salt.text = base::UnguessableToken::Create().ToString();
+      salt.when = now;
+    }
+    const std::string mine = salt.text;
+    const bool old = now - salt.used > kDay;
+    salt.used = now;
+    if (all_.size() > kMost) {
+      all_.erase(std::ranges::min_element(
+          all_, {}, [](const auto& one) { return one.second.used; }));
+    }
+    if (fresh || old) {
       Keep();
     }
-    std::move(done).Run(salt.text);
+    std::move(done).Run(mine);
   }
 
   void Forget(const std::string& domain, base::Time from) {
@@ -74,7 +80,9 @@ class Salts {
     }
     if (std::erase_if(all_, [&](const auto& one) {
           std::optional<blink::StorageKey> key =
-              blink::StorageKey::Deserialize(one.first);
+              blink::StorageKey::Deserialize(std::string_view(one.first)
+                                                 .substr(one.first.rfind(' ') +
+                                                         1));
           return !key ||
                  (one.second.when >= from &&
                   (IsWithin(key->origin().host(), domain) ||
@@ -106,8 +114,11 @@ class Salts {
         const std::string* salt = one ? one->FindString("salt") : nullptr;
         if (salt && !salt->empty() && salt->size() <= kLongest &&
             all_.size() < kMost) {
-          all_[key] = {*salt, base::Time::FromSecondsSinceUnixEpoch(
-                                  one->FindDouble("when").value_or(0))};
+          all_[key] = {*salt,
+                       base::Time::FromSecondsSinceUnixEpoch(
+                           one->FindDouble("when").value_or(0)),
+                       base::Time::FromSecondsSinceUnixEpoch(
+                           one->FindDouble("used").value_or(0))};
         }
       }
     }
@@ -122,7 +133,8 @@ class Salts {
     for (const auto& [key, salt] : all_) {
       all.Set(key, base::DictValue()
                        .Set("salt", salt.text)
-                       .Set("when", salt.when.InSecondsFSinceUnixEpoch()));
+                       .Set("when", salt.when.InSecondsFSinceUnixEpoch())
+                       .Set("used", salt.used.InSecondsFSinceUnixEpoch()));
     }
     if (std::optional<std::string> text = base::WriteJson(all)) {
       runner_->PostTask(
@@ -143,9 +155,10 @@ class Salts {
 
 }
 
-void SaltFor(const blink::StorageKey& key,
+void SaltFor(const std::string& space,
+             const blink::StorageKey& key,
              base::OnceCallback<void(const std::string&)> done) {
-  Salts::Get().For(key, std::move(done));
+  Salts::Get().For(space + ' ' + key.Serialize(), std::move(done));
 }
 
 void ForgetSalts(std::string_view domain, base::Time from) {

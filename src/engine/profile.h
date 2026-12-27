@@ -58,6 +58,8 @@ class Permissions : public content::PermissionControllerDelegate {
   void ResetPermission(blink::PermissionType permission,
                        const GURL& requester,
                        const GURL& embedder) override;
+  void OnPermissionStatusChangeSubscriptionAdded(
+      content::PermissionController::SubscriptionId id) override;
   void AskAgain(std::string_view host);
   void Tell(const std::string& host, std::string_view yes, std::string_view no);
   void Hear(content::RenderFrameHost* frame,
@@ -76,6 +78,9 @@ class Permissions : public content::PermissionControllerDelegate {
                                    const url::Origin& embedder,
                                    const std::string& space) const;
 
+  content::PermissionResult Now(
+      const content::PermissionResultSubscription& one);
+  void Announce();
   std::optional<bool> Told(const url::Origin& site,
                            blink::PermissionType type) const;
 

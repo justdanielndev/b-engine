@@ -51,6 +51,7 @@
 #include "gin/dictionary.h"
 #include "media/base/eme_constants.h"
 #include "media/base/key_system_info.h"
+#include "media/mojo/mojom/media_player.mojom.h"
 #include "mojo/public/cpp/bindings/associated_receiver_set.h"
 #include "mojo/public/cpp/bindings/binder_map.h"
 #include "mojo/public/cpp/bindings/service_factory.h"
@@ -665,21 +666,41 @@ class Edits : public content::RenderFrameObserver,
 
 class Unseen : public blink::WebViewObserver {
  public:
-  Unseen(blink::WebView* view, base::OnceClosure load)
-      : blink::WebViewObserver(view), load_(std::move(load)) {}
+  Unseen(content::RenderFrame* frame,
+         blink::WebView* view,
+         base::OnceClosure load)
+      : blink::WebViewObserver(view), load_(std::move(load)) {
+    frame->GetBrowserInterfaceBroker().GetInterface(
+        heard_.BindNewPipeAndPassReceiver());
+    heard_->GetHasPlayedBefore(
+        base::BindOnce(&Unseen::Heard, weak_.GetWeakPtr()));
+  }
 
   void OnPageVisibilityChanged(
       content::PageVisibilityState state) override {
     if (state == content::PageVisibilityState::kVisible) {
-      std::move(load_).Run();
-      delete this;
+      Load();
     }
   }
 
   void OnDestruct() override { delete this; }
 
  private:
+  void Heard(bool before) {
+    if (before) {
+      Load();
+    }
+  }
+
+  void Load() {
+    base::OnceClosure load = std::move(load_);
+    delete this;
+    std::move(load).Run();
+  }
+
+  mojo::Remote<media::mojom::MediaPlayerObserverClient> heard_;
   base::OnceClosure load_;
+  base::WeakPtrFactory<Unseen> weak_{this};
 };
 
 class Renderer : public AddonRenderer,
@@ -718,7 +739,7 @@ class Renderer : public AddonRenderer,
       std::move(load).Run();
       return false;
     }
-    new Unseen(web->View(), std::move(load));
+    new Unseen(frame, web->View(), std::move(load));
     return true;
   }
 

@@ -64,6 +64,21 @@ extensions::WebRequestAPI* Requests(BrowserContext* context) {
 
 }
 
+bool IsAddonPage(content::RenderFrameHost* frame) {
+  for (; frame; frame = frame->GetParent()) {
+    if (frame->GetLastCommittedOrigin().scheme() == kAddonScheme) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool MayBlock(content::RenderFrameHost* frame) {
+  extensions::WebRequestAPI* requests = Requests(frame->GetBrowserContext());
+  return IsAddonPage(frame) ||
+         (requests && requests->MayHaveProxiesForFrame(frame));
+}
+
 void KeepSites(user_prefs::PrefRegistrySyncable* registry) {
   registry->RegisterListPref(kSites);
 }
