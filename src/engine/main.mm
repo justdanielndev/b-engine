@@ -175,7 +175,7 @@ namespace {
 constexpr char kOff[] =
     "AttributionReporting,FencedFrames,PrivacySandboxAdsAPIsOverride,"
     "TopicsAPI,PrivateStateTokens,AIWriterAPI,AIRewriterAPI,"
-    "AIProofreadingAPI,WebOTP,WebPayments";
+    "AIProofreadingAPI,WebOTP,WebPayments,HardwareMediaKeyHandling";
 
 constexpr char kOn[] =
     "WebContentsDiscard,HideDelegatedFrameHostMac,AdjustGpuProcessPriority,"

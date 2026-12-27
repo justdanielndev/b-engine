@@ -41,13 +41,12 @@ bool TakesFirst(NSEvent* event, EngineTab tab) {
       !(event.modifierFlags & NSEventModifierFlagCommand)) {
     return false;
   }
-  uint32_t state = 0;
-  const bool whole = (KnownState(tab, state) ? state : EngineGet(tab)) &
-                     EngineIsFullscreen;
-  return (Reserved(ChordOf(event, event.charactersIgnoringModifiers), whole) ||
-          Reserved(ChordOf(event, [event charactersByApplyingModifiers:
-                                             NSEventModifierFlagCommand]),
-                   whole)) &&
+  const bool whole = InFront() ? FillsScreen(tab)
+                               : EngineGet(tab) & EngineIsFullscreen;
+  return Reserved(ChordOf(event, [event charactersByApplyingModifiers:
+                                            NSEventModifierFlagCommand]
+                                     ?: event.charactersIgnoringModifiers),
+                  whole) &&
          [NSApp.mainMenu performKeyEquivalent:event];
 }
 

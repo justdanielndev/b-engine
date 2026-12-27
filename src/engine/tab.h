@@ -47,7 +47,8 @@ class Tab : public content::WebContentsDelegate,
   static EngineTab Adopt(std::unique_ptr<content::WebContents> contents);
   static Tab* Find(EngineTab id);
   static EngineTab IdOf(content::WebContents* contents);
-  static void Asked(content::WebContents* contents, bool agreed);
+  static void Asked(content::WebContents* contents, const GURL& url);
+  static void Answered(content::WebContents* contents, bool yes);
   bool Pesters(content::NavigationHandle* handle) const;
   static void Close(EngineTab id);
   static void CloseAll();
@@ -249,6 +250,9 @@ class Tab : public content::WebContentsDelegate,
   int problem_ = 0;
   int status_ = 0;
   base::TimeTicks asked_at_;
+  GURL asked_for_;
+  bool unanswered_ = false;
+  bool repeated_ = false;
   base::TimeTicks touched_at_;
   std::string shield_;
   std::string motion_;

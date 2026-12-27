@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <map>
+#include <set>
 #include <memory>
 #include <string>
 #include <utility>
@@ -197,6 +198,8 @@ class Link : public mojom::Front {
     return true;
   }
 
+  bool FillsScreen(EngineTab tab) const { return whole_.contains(tab); }
+
   bool KnownText(EngineTab tab, uint32_t what, std::string& text) {
     auto it = facts_.find(tab);
     if (!hearing_ || it == facts_.end() || !it->second.texts.contains(what)) {
@@ -274,6 +277,7 @@ class Link : public mojom::Front {
     sent_.Clear();
     seen_ = 0;
     facts_.clear();
+    whole_.clear();
     DropShot();
     DropPlaces();
     const base::TimeTicks now = base::TimeTicks::Now();
@@ -313,8 +317,14 @@ class Link : public mojom::Front {
       return;
     }
     if (what == kFacts) {
-      Fact& fact = facts_[static_cast<EngineTab>(in.Int())];
+      const EngineTab tab = static_cast<EngineTab>(in.Int());
+      Fact& fact = facts_[tab];
       fact.state = static_cast<uint32_t>(in.Int());
+      if (fact.state & EngineIsFullscreen) {
+        whole_.insert(tab);
+      } else {
+        whole_.erase(tab);
+      }
       while (const uint32_t bit = static_cast<uint32_t>(in.Int())) {
         fact.texts[bit] = in.Text();
       }
@@ -401,6 +411,7 @@ class Link : public mojom::Front {
     std::map<uint32_t, std::string> texts;
   };
   std::map<EngineTab, Fact> facts_;
+  std::set<EngineTab> whole_;
   int hearing_ = 0;
   EngineTab shot_of_ = 0;
   int shot_width_ = 0;
@@ -539,6 +550,10 @@ Reader AskBack(uint32_t what, Words words) {
 
 bool KnownState(EngineTab tab, uint32_t& state) {
   return g_link && g_link->KnownState(tab, state);
+}
+
+bool FillsScreen(EngineTab tab) {
+  return g_link && g_link->FillsScreen(tab);
 }
 
 bool KnownText(EngineTab tab, uint32_t what, std::string& text) {

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "base/functional/bind.h"
+#include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
 #include "base/task/sequenced_task_runner.h"
@@ -45,6 +46,7 @@ constexpr base::TimeDelta kQuietPatience = base::Seconds(3);
 
 struct State {
   EngineTab tab = 0;
+  raw_ptr<content::NavigationHandle> handle = nullptr;
   std::set<std::string> tried;
   GURL plain;
   bool active = false;
@@ -58,6 +60,11 @@ std::map<int64_t, State>& States() {
 
 std::set<std::string>& PlainOnly() {
   static base::NoDestructor<std::set<std::string>> hosts;
+  return *hosts;
+}
+
+std::map<EngineTab, std::string>& Typed() {
+  static base::NoDestructor<std::map<EngineTab, std::string>> hosts;
   return *hosts;
 }
 
@@ -100,7 +107,9 @@ class Watch : public content::NavigationThrottle {
   explicit Watch(content::NavigationThrottleRegistry& registry)
       : content::NavigationThrottle(registry),
         id_(navigation_handle()->GetNavigationId()) {
-    States()[id_].tab = Tab::IdOf(navigation_handle()->GetWebContents());
+    State& state = States()[id_];
+    state.tab = Tab::IdOf(navigation_handle()->GetWebContents());
+    state.handle = navigation_handle();
   }
 
   ~Watch() override {
@@ -109,6 +118,12 @@ class Watch : public content::NavigationThrottle {
   }
 
   ThrottleCheckResult WillStartRequest() override {
+    const GURL& url = navigation_handle()->GetURL();
+    const auto typed = Typed().extract(States()[id_].tab);
+    if (!typed.empty() && typed.mapped() == url.GetHost() &&
+        Asks(context()) && IsPlain(url, context())) {
+      return Later(net::OK);
+    }
     return Exposes(false) && !Upgrades() ? Hold() : PROCEED;
   }
 
@@ -121,6 +136,8 @@ class Watch : public content::NavigationThrottle {
       return PROCEED;
     }
     if (!state.tried.contains(url.GetHost()) || !IsPlain(url, context())) {
+      state.active = false;
+      navigation_handle()->CancelNavigationTimeout();
       return Exposes(true) ? Hold() : PROCEED;
     }
     state.active = false;
@@ -132,11 +149,7 @@ class Watch : public content::NavigationThrottle {
     if (Pesters()) {
       return CANCEL_AND_IGNORE;
     }
-    Tab::Asked(navigation_handle()->GetWebContents(), false);
-    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE,
-        base::BindOnce(&Watch::AskPlain, weak_.GetWeakPtr(), state.error));
-    return DEFER;
+    return Later(state.error);
   }
 
   ThrottleCheckResult WillProcessResponse() override {
@@ -149,6 +162,14 @@ class Watch : public content::NavigationThrottle {
  private:
   content::BrowserContext* context() {
     return navigation_handle()->GetWebContents()->GetBrowserContext();
+  }
+
+  ThrottleCheckResult Later(int error) {
+    Tab::Asked(navigation_handle()->GetWebContents(),
+               navigation_handle()->GetURL());
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&Watch::AskPlain, weak_.GetWeakPtr(), error));
+    return DEFER;
   }
 
   bool Pesters() {
@@ -194,7 +215,8 @@ class Watch : public content::NavigationThrottle {
     if (Pesters()) {
       return CANCEL_AND_IGNORE;
     }
-    Tab::Asked(navigation_handle()->GetWebContents(), false);
+    Tab::Asked(navigation_handle()->GetWebContents(),
+               navigation_handle()->GetURL());
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(&Watch::AskForm, weak_.GetWeakPtr()));
     return DEFER;
@@ -209,11 +231,11 @@ class Watch : public content::NavigationThrottle {
   }
 
   void FormAnswered(bool yes, const std::string&) {
+    Tab::Answered(navigation_handle()->GetWebContents(), yes);
     if (!yes) {
       CancelDeferredNavigation(CANCEL_AND_IGNORE);
       return;
     }
-    Tab::Asked(navigation_handle()->GetWebContents(), true);
     agreed_ = true;
     Resume();
   }
@@ -229,8 +251,8 @@ class Watch : public content::NavigationThrottle {
   }
 
   void Answered(bool yes, const std::string&) {
+    Tab::Answered(navigation_handle()->GetWebContents(), yes);
     if (yes) {
-      Tab::Asked(navigation_handle()->GetWebContents(), true);
       agreed_ = true;
       TrustOf(context()).AllowHttpForHost(
           navigation_handle()->GetURL().GetHost(), nullptr);
@@ -244,6 +266,25 @@ class Watch : public content::NavigationThrottle {
   EngineRequest request_ = 0;
   bool agreed_ = false;
   base::WeakPtrFactory<Watch> weak_{this};
+};
+
+class Early : public content::NavigationThrottle {
+ public:
+  explicit Early(content::NavigationThrottleRegistry& registry)
+      : content::NavigationThrottle(registry) {}
+
+  ThrottleCheckResult WillStartRequest() override { return Check(); }
+  ThrottleCheckResult WillRedirectRequest() override { return Check(); }
+  const char* GetNameForLogging() override { return "Early"; }
+
+ private:
+  ThrottleCheckResult Check() {
+    return Upgradable(
+               navigation_handle()->GetURL(),
+               navigation_handle()->GetWebContents()->GetBrowserContext())
+               ? CANCEL_AND_IGNORE
+               : PROCEED;
+  }
 };
 
 class Upgrader : public content::URLLoaderRequestInterceptor,
@@ -337,6 +378,26 @@ void WatchNavigation(content::NavigationThrottleRegistry& registry) {
   content::NavigationHandle& handle = registry.GetNavigationHandle();
   if (handle.IsInPrimaryMainFrame() && Tab::IdOf(handle.GetWebContents())) {
     registry.AddThrottle(std::make_unique<Watch>(registry));
+  } else if (handle.IsInOutermostMainFrame()) {
+    registry.AddThrottle(std::make_unique<Early>(registry));
+  }
+}
+
+void StopClock(EngineTab tab) {
+  for (auto& [id, state] : States()) {
+    if (state.tab == tab && state.active) {
+      state.handle->CancelNavigationTimeout();
+    }
+  }
+}
+
+void KeepPlain(EngineTab tab, const GURL& url) {
+  content::BrowserContext* context =
+      Tab::Find(tab)->web_contents()->GetBrowserContext();
+  if (Asks(context)) {
+    Typed()[tab] = url.GetHost();
+  } else {
+    PlainOnly().insert(url.GetHost());
   }
 }
 

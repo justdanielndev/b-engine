@@ -44,6 +44,7 @@ Reader AskBack(uint32_t what, Words words);
 void SendLater(uint32_t what, Words words, base::OnceCallback<void(Reader)> done);
 std::string AskText(uint32_t what, Words words, bool keep);
 bool KnownState(EngineTab tab, uint32_t& state);
+bool FillsScreen(EngineTab tab);
 bool KnownText(EngineTab tab, uint32_t what, std::string& text);
 bool Deliver(uint32_t what, Reader& in);
 void GiveShot(EngineTab tab, void* context, EngineShotDone done);

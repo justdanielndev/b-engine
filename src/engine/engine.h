@@ -437,6 +437,7 @@ ENGINE_EXPORT size_t EngineTabs(char* _Nullable out, size_t room);
 ENGINE_EXPORT void EngineClose(EngineTab tab);
 ENGINE_EXPORT void* _Nullable EngineView(EngineTab tab);
 ENGINE_EXPORT bool EngineLoad(EngineTab tab, EngineText address);
+ENGINE_EXPORT bool EngineLoadPlain(EngineTab tab, EngineText address);
 ENGINE_EXPORT size_t EngineTidy(EngineText address,
                                 char* _Nullable out,
                                 size_t room);

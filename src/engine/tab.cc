@@ -81,6 +81,7 @@
 #include "engine/mate.h"
 #include "engine/own.h"
 #include "engine/route.h"
+#include "engine/secure.h"
 #include "engine/media.h"
 #include "engine/mirror.h"
 #include "engine/print.h"
@@ -1389,15 +1390,28 @@ void KeepZoom(content::WebContents* contents,
   }
 }
 
-void Tab::Asked(content::WebContents* contents, bool agreed) {
+void Tab::Asked(content::WebContents* contents, const GURL& url) {
   if (Tab* tab = Find(IdOf(contents))) {
-    tab->asked_at_ = agreed ? base::TimeTicks() : base::TimeTicks::Now();
+    tab->repeated_ = tab->unanswered_ && tab->asked_for_ == url;
+    tab->asked_for_ = url;
+    tab->unanswered_ = true;
+    tab->asked_at_ = base::TimeTicks::Now();
+  }
+}
+
+void Tab::Answered(content::WebContents* contents, bool yes) {
+  if (Tab* tab = Find(IdOf(contents))) {
+    tab->unanswered_ = false;
+    if (yes) {
+      tab->asked_at_ = base::TimeTicks();
+    }
   }
 }
 
 bool Tab::Pesters(content::NavigationHandle* handle) const {
   return handle->IsRendererInitiated() && !asked_at_.is_null() &&
-         asked_at_ >= touched_at_;
+         asked_at_ >= touched_at_ &&
+         !(unanswered_ && !repeated_ && handle->GetURL() == asked_for_);
 }
 
 void Tab::DidGetUserInteraction(const blink::WebInputEvent& event) {
@@ -2048,6 +2062,14 @@ void EngineClose(EngineTab tab) {
 
 void* EngineView(EngineTab tab) {
   return engine::NativeView(tab);
+}
+
+bool EngineLoadPlain(EngineTab tab, EngineText address) {
+  const GURL url(engine::View(address));
+  if (engine::Tab::Find(tab) && url.SchemeIs(url::kHttpScheme)) {
+    engine::KeepPlain(tab, url);
+  }
+  return EngineLoad(tab, address);
 }
 
 bool EngineLoad(EngineTab tab, EngineText address) {

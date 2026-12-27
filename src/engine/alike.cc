@@ -202,15 +202,19 @@ class Doubt : public content::NavigationThrottle {
                  ? PROCEED
                  : CANCEL_AND_IGNORE;
     }
+    Tab* tab = Tab::Find(Tab::IdOf(handle->GetWebContents()));
+    const bool pesters = !ahead && tab && tab->Pesters(handle);
+    if (pesters && (!from || from->host() != url.GetHost())) {
+      return CANCEL_AND_IGNORE;
+    }
     const std::string real = Alike(url);
     if (real.empty() || FineOnes().contains(SiteOf(url.GetHost()))) {
       return PROCEED;
     }
-    Tab* tab = Tab::Find(Tab::IdOf(handle->GetWebContents()));
-    if (ahead || !tab || tab->Pesters(handle)) {
+    if (ahead || !tab || pesters) {
       return CANCEL_AND_IGNORE;
     }
-    Tab::Asked(handle->GetWebContents(), false);
+    Tab::Asked(handle->GetWebContents(), url);
     request_ = Ask(Tab::IdOf(handle->GetWebContents()), EngineAskAlike,
                    url::Origin::Create(url).Serialize(), real,
                    base::BindOnce(&Doubt::Answered, weak_.GetWeakPtr()));
@@ -231,11 +235,11 @@ class Doubt : public content::NavigationThrottle {
 
   void Answered(bool opens, const std::string&) {
     request_ = 0;
+    Tab::Answered(navigation_handle()->GetWebContents(), opens);
     if (!opens) {
       CancelDeferredNavigation(CANCEL_AND_IGNORE);
       return;
     }
-    Tab::Asked(navigation_handle()->GetWebContents(), true);
     FineOnes().insert(SiteOf(navigation_handle()->GetURL().GetHost()));
     Resume();
   }
