@@ -10,6 +10,8 @@
 
 #include "base/barrier_closure.h"
 #include "base/base64.h"
+#include "base/files/file_path.h"
+#include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/weak_ptr.h"
@@ -20,6 +22,7 @@
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/task/thread_pool.h"
 #include "content/public/browser/back_forward_cache.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/browser_thread.h"
@@ -79,16 +82,48 @@ constexpr size_t kMostRanges = 1000;
 constexpr base::TimeDelta kSlow = base::Seconds(4);
 constexpr base::TimeDelta kLongestProbe = base::Seconds(3);
 constexpr uint16_t kNowhere = 9;
+constexpr base::TimeDelta kLift = base::Milliseconds(100);
 
 std::string& Others() {
   static base::NoDestructor<std::string> others;
   return *others;
 }
 
+base::FilePath Marker() {
+  return Folder().Append("Routed");
+}
+
+void Mark(bool on) {
+  static base::NoDestructor<scoped_refptr<base::SequencedTaskRunner>> disk(
+      base::ThreadPool::CreateSequencedTaskRunner(
+          {base::MayBlock(), base::TaskShutdownBehavior::BLOCK_SHUTDOWN}));
+  (*disk)->PostTask(FROM_HERE, base::BindOnce(
+                                   [](const base::FilePath& file, bool on) {
+                                     if (on) {
+                                       base::WriteFile(file, "");
+                                     } else {
+                                       base::DeleteFile(file);
+                                     }
+                                   },
+                                   Marker(), on));
+}
+
 std::string SiteOf(const GURL& url) {
   return url.SchemeIsHTTPOrHTTPS()
              ? std::string(net::SchemefulSite(url).GetURL().GetHost())
              : std::string();
+}
+
+template <typename Sites>
+auto Marked(Sites& sites, std::string_view name) {
+  for (;;) {
+    const auto found = sites.find(std::string(name));
+    const size_t dot = name.find('.');
+    if (found != sites.end() || dot == std::string_view::npos) {
+      return found;
+    }
+    name.remove_prefix(dot + 1);
+  }
 }
 
 GURL SourceOf(content::WebContents* contents) {
@@ -470,6 +505,10 @@ Routes& Routes::Get() {
 }
 
 void Routes::Add(network::mojom::NetworkContextParams* params, bool secret) {
+  if (!secret && !heard_) {
+    held_ = base::PathExists(Marker());
+    heard_ = !held_;
+  }
   mojo::PendingRemote<network::mojom::CustomProxyConfigClient> client;
   params->custom_proxy_config_client_receiver =
       client.InitWithNewPipeAndPassReceiver();
@@ -487,7 +526,8 @@ bool Routes::Server(std::string_view server,
   net::ProxyServer next;
   if (!server.empty()) {
     next = net::ProxyUriToProxyServer(server, net::ProxyServer::SCHEME_INVALID);
-    if (!next.is_valid() || next.is_quic() || user.size() > 255 ||
+    if (!next.is_valid() || next.is_quic() ||
+        next.scheme() == net::ProxyServer::SCHEME_SOCKS4 || user.size() > 255 ||
         password.size() > 255 || user.empty() != password.empty()) {
       return false;
     }
@@ -511,12 +551,16 @@ bool Routes::Server(std::string_view server,
     }
   }
   if (!server_.is_valid()) {
+    if (!sites_.empty() || held_) {
+      Mark(false);
+    }
+    Hear();
     sites_.clear();
     timer_.Stop();
     Close();
     return true;
   }
-  Send(base::DoNothing());
+  Send(base::BindOnce(&Routes::Retry, base::Unretained(this)));
   return true;
 }
 
@@ -525,10 +569,18 @@ bool Routes::Site(const GURL& site, int seconds) {
   if (name.empty() || (seconds > 0 && !server_.is_valid())) {
     return false;
   }
-  if (sites_.contains(name) != (seconds > 0)) {
+  const bool fresh = seconds > 0 && !sites_.contains(name);
+  if (fresh || (seconds <= 0 && sites_.contains(name))) {
     Renew();
   }
   if (seconds > 0) {
+    if (sites_.empty()) {
+      Mark(true);
+    }
+    if (held_) {
+      lifts_.Start(FROM_HERE, kLift, this, &Routes::Lift);
+    }
+    std::set<EngineTab> before = fresh ? Covered() : std::set<EngineTab>();
     sites_[name] = {base::Seconds(seconds), base::TimeTicks::Now()};
     base::TimeDelta often = kLook;
     for (const auto& [other, stay] : sites_) {
@@ -536,13 +588,30 @@ bool Routes::Site(const GURL& site, int seconds) {
     }
     timer_.Start(FROM_HERE, std::max(often, base::Seconds(1)), this,
                  &Routes::Look);
-  } else {
-    sites_.erase(name);
-    Close();
+    Send(fresh ? base::BindOnce(&Routes::Turn, base::Unretained(this),
+                                std::move(before))
+               : base::DoNothing());
     return true;
   }
-  Send(base::DoNothing());
+  if (sites_.erase(name) && sites_.empty()) {
+    Mark(false);
+  }
+  Close();
   return true;
+}
+
+void Routes::Hear() {
+  heard_ = true;
+  held_ = false;
+  lifts_.Stop();
+}
+
+void Routes::Lift() {
+  const bool held = held_;
+  Hear();
+  if (held) {
+    Send(base::DoNothing());
+  }
 }
 
 bool Routes::Privately(std::string_view resolver, bool routed) {
@@ -554,16 +623,49 @@ bool Routes::Privately(std::string_view resolver, bool routed) {
     Renew();
   }
   resolver_ = std::string(resolver);
-  if (std::exchange(secret_, routed) && !routed) {
+  std::set<EngineTab> before = Covered();
+  const bool was = std::exchange(secret_, routed);
+  if (was && !routed) {
     Close();
     return true;
   }
-  Send(base::DoNothing());
+  Send(was == routed ? base::DoNothing()
+                     : base::BindOnce(&Routes::Turn, base::Unretained(this),
+                                      std::move(before)));
   return true;
 }
 
 bool Routes::Has(const GURL& url, bool secret) const {
-  return (secret && secret_) || sites_.contains(SiteOf(url));
+  return (secret && secret_) || Marked(sites_, SiteOf(url)) != sites_.end();
+}
+
+std::set<EngineTab> Routes::Covered() const {
+  std::set<EngineTab> tabs;
+  Tab::ForEach(base::BindRepeating(
+      [](const Routes* routes, std::set<EngineTab>* tabs,
+         content::WebContents* contents) {
+        if (routes->Shows(contents)) {
+          tabs->insert(Tab::IdOf(contents));
+        }
+      },
+      this, &tabs));
+  return tabs;
+}
+
+void Routes::Turn(std::set<EngineTab> before) {
+  for (const EngineTab id : Covered()) {
+    if (Tab* tab = before.contains(id) ? nullptr : Tab::Find(id)) {
+      tab->Afresh(false);
+    }
+  }
+}
+
+void Routes::Retry() {
+  for (const EngineTab id : Covered()) {
+    if (Tab* tab = Tab::Find(id)) {
+      tab->Afresh(true);
+    }
+  }
 }
 
 void Routes::Renew() {
@@ -585,7 +687,7 @@ bool Routes::Asks(bool secret) const {
 bool Routes::Covers(content::RenderFrameHost* frame) const {
   const std::optional<url::Origin>& top =
       frame->GetPendingIsolationInfoForSubresources().top_frame_origin();
-  return Has(top ? top->GetURL() : GURL(),
+  return Has(top ? top->GetTupleOrPrecursorTupleIfOpaque().GetURL() : GURL(),
              frame->GetBrowserContext()->IsOffTheRecord());
 }
 
@@ -726,11 +828,12 @@ void Routes::Fade() {
 
 network::mojom::CustomProxyConfigPtr Routes::Config(bool secret) {
   auto config = network::mojom::CustomProxyConfig::New();
-  const bool all = secret && secret_;
+  const bool held = !secret && held_;
+  const bool all = (secret && secret_) || held;
   if (all || (server_.is_valid() && !sites_.empty())) {
     config->rules.type = net::ProxyConfig::ProxyRules::Type::PROXY_LIST;
     config->rules.single_proxies.SetSingleProxyServer(
-        server_.is_valid()
+        server_.is_valid() && !held
             ? server_
             : net::ProxyServer(net::ProxyServer::SCHEME_SOCKS5,
                                net::HostPortPair("127.0.0.1", kNowhere)));
@@ -739,11 +842,14 @@ network::mojom::CustomProxyConfigPtr Routes::Config(bool secret) {
       config->rules.bypass_rules.AddRulesToSubtractImplicit();
       for (const char* home :
            {"localhost", "*.localhost", "127.0.0.1/8", "[::1]"}) {
-        config->rules.bypass_rules.AddRuleFromString(home);
+        if (!held) {
+          config->rules.bypass_rules.AddRuleFromString(home);
+        }
       }
     } else {
       for (const auto& [name, stay] : sites_) {
         config->rules.bypass_rules.AddRuleFromString(name);
+        config->rules.bypass_rules.AddRuleFromString("." + name);
       }
     }
     config->should_override_existing_config = true;
@@ -830,7 +936,7 @@ void Routes::Look() {
          content::WebContents* contents) {
         for (const GURL& url :
              {contents->GetLastCommittedURL(), SourceOf(contents)}) {
-          const auto found = sites->find(SiteOf(url));
+          const auto found = Marked(*sites, SiteOf(url));
           if (found != sites->end()) {
             found->second.seen = now;
           }
@@ -843,6 +949,7 @@ void Routes::Look() {
     Close();
   }
   if (sites_.empty()) {
+    Mark(false);
     timer_.Stop();
   }
 }

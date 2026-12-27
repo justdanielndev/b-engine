@@ -1497,6 +1497,18 @@ void EngineAllowCookies(EngineText site, bool allow) {
   }
 }
 
+size_t EngineSite(EngineText address, char* out, size_t room) {
+  const GURL url(engine::View(address));
+  const std::string site =
+      url.SchemeIsHTTPOrHTTPS()
+          ? std::string(net::SchemefulSite(url).GetURL().GetHost())
+          : std::string();
+  if (out) {
+    site.copy(out, std::min(room, site.size()));
+  }
+  return site.size();
+}
+
 bool EngineIsSite(EngineText host) {
   const GURL url("https://" + std::string(engine::View(host)) + "/");
   return url.is_valid() && url.has_host() && !url.GetHost().contains('%') &&

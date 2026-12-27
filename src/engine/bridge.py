@@ -165,7 +165,8 @@ with open(front, 'w') as out, open(back, 'w') as far:
             key = ' '.join(put(kind, n, 'key')
                            for kind, n in plain[:KEEPS[name]])
             out.write(f'  engine::Words key;\n  {key}\n'
-                      f'  engine::Keep({number}, key, in);\n')
+                      f'  engine::Keep({number}, key, in, '
+                      f'{str(name == "EngineRoute").lower()});\n')
         near = lambda more: ', '.join(
             more.get(n, n) for _, n in args)
         far.write(f'    case {number}: {{\n')

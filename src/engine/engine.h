@@ -638,6 +638,9 @@ ENGINE_EXPORT bool EngineAway(EngineText sites);
 ENGINE_EXPORT void EngineReserve(EngineText keys);
 ENGINE_EXPORT void EngineKnown(EngineText sites);
 ENGINE_EXPORT bool EngineIsSite(EngineText host);
+ENGINE_EXPORT size_t EngineSite(EngineText address,
+                                char* _Nullable out,
+                                size_t room);
 ENGINE_EXPORT void EngineTold(EngineText site, EngineText yes, EngineText no);
 ENGINE_EXPORT bool EngineKin(EngineText ranges);
 ENGINE_EXPORT bool EngineRoute(EngineText server,

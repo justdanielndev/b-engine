@@ -149,6 +149,7 @@ bool Launch() {
 
 struct Said {
   uint32_t what;
+  bool first;
   Words words;
 };
 
@@ -458,8 +459,12 @@ class Link : public mojom::Front {
       Host().ready();
       return;
     }
-    for (const Said& said : Kept()) {
-      Send(said.what, said.words.Copy());
+    for (const bool first : {true, false}) {
+      for (const Said& said : Kept()) {
+        if (said.first == first) {
+          Send(said.what, said.words.Copy());
+        }
+      }
     }
     if (Host().lost) {
       Host().lost();
@@ -812,7 +817,7 @@ bool KnownText(EngineTab tab, uint32_t what, std::string& text) {
   return g_link && g_link->KnownText(tab, what, text);
 }
 
-void Keep(uint32_t what, const Words& key, const Words& words) {
+void Keep(uint32_t what, const Words& key, const Words& words, bool first) {
   static base::NoDestructor<
       std::map<std::pair<uint32_t, std::vector<uint8_t>>, size_t>>
       places;
@@ -822,7 +827,7 @@ void Keep(uint32_t what, const Words& key, const Words& words) {
   auto [place, fresh] =
       places->try_emplace({what, key.bytes()}, Kept().size());
   if (fresh) {
-    Kept().push_back({what, words.Copy()});
+    Kept().push_back({what, first, words.Copy()});
   } else {
     Kept()[place->second].words = words.Copy();
   }

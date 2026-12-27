@@ -160,6 +160,7 @@ constexpr base::TimeDelta kFreshShot = base::Milliseconds(500);
 constexpr base::TimeDelta kLongestKept = base::Seconds(2);
 constexpr base::TimeDelta kLongestPlace = base::Milliseconds(500);
 constexpr base::TimeDelta kLongestBack = base::Milliseconds(160);
+constexpr base::TimeDelta kSettled = base::Milliseconds(1100);
 
 bool Refused(int error) {
   constexpr int kBroken[] = {net::ERR_FAILED,
@@ -593,7 +594,9 @@ bool Tab::Used() {
 }
 
 EngineTab Tab::Adopt(std::unique_ptr<content::WebContents> contents) {
-  g_used = true;
+  if (!std::exchange(g_used, true)) {
+    Routes::Get().Lift();
+  }
   static EngineTab next = 1 + base::RandGenerator(kTabs);
   EngineTab id = next++;
   ShowView(contents.get());
@@ -1558,6 +1561,45 @@ void Tab::Lock(bool on) {
   }
 }
 
+void Tab::Afresh(bool barred) {
+  content::NavigationController& history = contents_->GetController();
+  content::NavigationEntry* entry = history.GetLastCommittedEntry();
+  const bool failed = problem_ == net::ERR_PROXY_CONNECTION_FAILED ||
+                      problem_ == net::ERR_SOCKS_CONNECTION_FAILED ||
+                      problem_ == net::ERR_SOCKS_CONNECTION_HOST_UNREACHABLE ||
+                      problem_ == net::ERR_TUNNEL_CONNECTION_FAILED ||
+                      problem_ == net::ERR_PROXY_AUTH_UNSUPPORTED;
+  if (content::NavigationEntry* pending = history.GetPendingEntry()) {
+    const GURL next = pending->GetURL();
+    if (!barred && Routes::Get().Has(
+                       next, contents_->GetBrowserContext()->IsOffTheRecord())) {
+      contents_->Stop();
+      Load(next.spec());
+    }
+    return;
+  }
+  if (!entry || entry->IsInitialEntry() || (barred && !failed)) {
+    return;
+  }
+  if (failed || entry->GetHasPostData()) {
+    history.Reload(content::ReloadType::NORMAL, true);
+  } else {
+    turns_.Start(FROM_HERE, kSettled,
+                 base::BindOnce(
+                     &Tab::Turn, base::Unretained(this),
+                     contents_->GetPrimaryMainFrame()->GetWeakDocumentPtr()));
+  }
+}
+
+void Tab::Turn(content::WeakDocumentPtr page) {
+  content::RenderFrameHost* frame = page.AsRenderFrameHostIfValid();
+  content::NavigationController& history = contents_->GetController();
+  if (frame && frame->IsInPrimaryMainFrame() && !history.GetPendingEntry()) {
+    history.SetNeedsReload();
+    history.LoadIfNecessary();
+  }
+}
+
 Visited* Tab::Visits() {
   return static_cast<Profile*>(contents_->GetBrowserContext())->visited();
 }
@@ -1677,7 +1719,11 @@ void Tab::AskAgain(content::WeakDocumentPtr page) {
   content::RenderFrameHost* frame = page.AsRenderFrameHostIfValid();
   if (frame && frame->IsInPrimaryMainFrame() && touched_at_ < arrived_at_ &&
       !contents_->GetController().GetPendingEntry()) {
-    Do(EngineReload);
+    ++rescues_;
+    contents_->GetController().Reload(
+        rescues_ > 1 ? content::ReloadType::BYPASSING_CACHE
+                     : content::ReloadType::NORMAL,
+        false);
   }
 }
 
@@ -1743,11 +1789,13 @@ void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
       handle->GetNavigationEntry()->GetUniqueID() == keeping) {
     kept_ = handle->GetResponseHeaders()->GetDateValue().value_or(base::Time());
   }
+  const bool reloaded = handle->GetReloadType() != content::ReloadType::NONE;
+  if (!reloaded) {
+    rescues_ = 0;
+  }
   old_ = !kept_ && !handle->IsErrorPage() && !handle->IsPost() &&
          !handle->IsServedFromBackForwardCache() &&
-         handle->WasResponseCached() &&
-         handle->GetReloadType() == content::ReloadType::NONE &&
-         !words_;
+         (reloaded ? rescues_ == 1 : handle->WasResponseCached()) && !words_;
   arrived_at_ = base::TimeTicks::Now();
   reopens_ = !handle->IsErrorPage() && !handle->IsPost() &&
              handle->GetRedirectChain().size() < 2 &&

@@ -78,6 +78,7 @@ class Tab : public content::WebContentsDelegate,
   void Search(std::string_view text, bool forward, bool again);
   void StopSearch();
   void Lock(bool on);
+  void Afresh(bool barred);
   bool Pick(bool on);
   void PopupBlocked() { Changed(EnginePopup); }
   void ShowBadge(std::string text);
@@ -95,6 +96,7 @@ class Tab : public content::WebContentsDelegate,
                 base::TimeDelta longest,
                 const GURL& shows = GURL());
   void AskAgain(content::WeakDocumentPtr page);
+  void Turn(content::WeakDocumentPtr page);
   void Drawn();
   std::optional<base::TimeDelta> Took();
   void Resume();
@@ -289,8 +291,10 @@ class Tab : public content::WebContentsDelegate,
   bool covers_ = false;
   base::OneShotTimer covered_;
   base::OneShotTimer settles_;
+  base::OneShotTimer turns_;
   bool old_ = false;
   bool words_ = false;
+  int rescues_ = 0;
   base::TimeTicks arrived_at_;
   base::TimeTicks pressed_at_;
   SkBitmap shot_;

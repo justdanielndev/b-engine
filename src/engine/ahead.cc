@@ -137,7 +137,11 @@ class Hints : public network_hints::SimpleNetworkHintsHandlerImpl {
 
   void PrefetchDNS(const std::vector<url::SchemeHostPort>& hosts) override {
     if (Open()) {
-      network_hints::SimpleNetworkHintsHandlerImpl::PrefetchDNS(hosts);
+      std::vector<url::SchemeHostPort> open = hosts;
+      std::erase_if(open, [](const url::SchemeHostPort& host) {
+        return Routes::Get().Has(host.GetURL(), false);
+      });
+      network_hints::SimpleNetworkHintsHandlerImpl::PrefetchDNS(open);
     }
   }
 
