@@ -56,6 +56,7 @@ class Client : public AddonClient,
   void AllowCookies(const GURL& site, bool allow);
   void AllowPopups(const std::string& host, bool allow);
   void CarefulWith(const std::string& site, bool on);
+  void Know(std::set<std::string> sites);
   void AllowStorage(content::RenderFrameHost* frame,
                     const url::Origin& site,
                     const url::Origin& page);
@@ -68,6 +69,11 @@ class Client : public AddonClient,
   std::string GetDefaultDownloadName() override;
   bool IsHandledURL(const GURL& url) override;
   bool ShouldEnableStrictSiteIsolation() override;
+  bool AreV8OptimizationsEnabledForSite(
+      content::BrowserContext* context,
+      const std::optional<base::SafeRef<content::ProcessSelectionUserData>>&
+          data,
+      const GURL& site) override;
   bool IsJitDisabledForSite(content::BrowserContext* context,
                             const GURL& site) override;
   content::GeneratedCodeCacheSettings GetGeneratedCodeCacheSettings(
@@ -267,6 +273,8 @@ class Client : public AddonClient,
   bool careful_ = false;
   bool secure_first_ = false;
   std::set<std::string> careful_sites_;
+  bool strangers_ = false;
+  std::set<std::string> known_;
   std::unique_ptr<Proxy> proxy_;
 };
 

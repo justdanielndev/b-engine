@@ -239,6 +239,7 @@ typedef enum : uint32_t {
   EngineDisguise,
   EngineKeepShot,
   EngineHideFonts,
+  EngineStrangers,
 } EngineSetting;
 
 typedef enum : uint32_t {
@@ -621,6 +622,7 @@ ENGINE_EXPORT bool EngineFree(EngineText sites);
 ENGINE_EXPORT bool EngineFonts(EngineText sites);
 ENGINE_EXPORT bool EnginePick(EngineTab tab, bool on);
 ENGINE_EXPORT bool EngineAway(EngineText sites);
+ENGINE_EXPORT void EngineKnown(EngineText sites);
 ENGINE_EXPORT bool EngineKin(EngineText ranges);
 ENGINE_EXPORT bool EngineRoute(EngineText server,
                                EngineText user,

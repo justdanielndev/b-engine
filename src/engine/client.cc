@@ -472,6 +472,17 @@ bool Client::IsJitDisabledForSite(content::BrowserContext* context,
   return careful_ || careful_sites_.contains(DomainOf(site));
 }
 
+bool Client::AreV8OptimizationsEnabledForSite(
+    content::BrowserContext* context,
+    const std::optional<base::SafeRef<content::ProcessSelectionUserData>>& data,
+    const GURL& site) {
+  if (!strangers_ || site.is_empty() || IsOwn(site) ||
+      (!site.SchemeIsHTTPOrHTTPS() && !site.SchemeIs(url::kDataScheme))) {
+    return true;
+  }
+  return known_.contains(DomainOf(site));
+}
+
 content::GeneratedCodeCacheSettings Client::GetGeneratedCodeCacheSettings(
     content::BrowserContext* context) {
   const base::FilePath path = context->GetPath();
@@ -1077,6 +1088,9 @@ void Client::Set(EngineSetting setting, bool on) {
     case EngineCareful:
       careful_ = on;
       return;
+    case EngineStrangers:
+      strangers_ = on;
+      return;
     case EngineSecureFirst:
       secure_first_ = on;
       return;
@@ -1127,6 +1141,10 @@ void Client::AllowPopups(const std::string& host, bool allow) {
   } else {
     popup_sites_.erase(host);
   }
+}
+
+void Client::Know(std::set<std::string> sites) {
+  known_ = std::move(sites);
 }
 
 void Client::CarefulWith(const std::string& site, bool on) {
@@ -1251,6 +1269,20 @@ void EngineAllowCookies(EngineText site, bool allow) {
   if (url.SchemeIsHTTPOrHTTPS()) {
     engine::Client::Get()->AllowCookies(url.GetWithEmptyPath(), allow);
   }
+}
+
+void EngineKnown(EngineText sites) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  std::set<std::string> next;
+  for (std::string_view one : base::SplitStringPiece(
+           engine::View(sites), " \n", base::TRIM_WHITESPACE,
+           base::SPLIT_WANT_NONEMPTY)) {
+    const GURL url("https://" + std::string(one) + "/");
+    if (url.is_valid() && url.has_host()) {
+      next.insert(engine::DomainOf(url));
+    }
+  }
+  engine::Client::Get()->Know(std::move(next));
 }
 
 void EngineCarefulWith(EngineText site, bool on) {

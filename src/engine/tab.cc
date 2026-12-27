@@ -891,11 +891,21 @@ std::string Tab::Read(EngineChange what) {
       return size_.IsEmpty() ? std::string()
                              : base::StringPrintf("%d,%d", size_.width(),
                                                   size_.height());
-    case EngineProcess:
-      return base::NumberToString(contents_->GetPrimaryMainFrame()
-                                      ->GetProcess()
-                                      ->GetProcess()
-                                      .Pid());
+    case EngineProcess: {
+      std::vector<std::string> all;
+      contents_->GetPrimaryMainFrame()->ForEachRenderFrameHost(
+          [&all](content::RenderFrameHost* frame) {
+            const base::Process& process = frame->GetProcess()->GetProcess();
+            if (!process.IsValid()) {
+              return;
+            }
+            std::string id = base::NumberToString(process.Pid());
+            if (!std::ranges::contains(all, id)) {
+              all.push_back(std::move(id));
+            }
+          });
+      return all.empty() ? "0" : base::JoinString(all, " ");
+    }
     case EngineIcon:
       for (const auto& icon : contents_->GetFaviconURLs()) {
         if (icon->icon_type == blink::mojom::FaviconIconType::kFavicon) {

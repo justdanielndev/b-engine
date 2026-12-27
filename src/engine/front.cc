@@ -21,6 +21,7 @@
 #include "base/files/scoped_file.h"
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
+#include "base/numerics/byte_conversions.h"
 #include "base/numerics/checked_math.h"
 #include "base/process/launch.h"
 #include "base/run_loop.h"
@@ -94,14 +95,16 @@ bool Launch() {
   words.Text(Languages());
   words.Text(base::as_string_view(base::span(FileKey())));
   const mojo_base::BigBuffer raw = words.Take();
+  std::vector<uint8_t> all(4 + raw.size());
+  auto [size, rest] = base::span(all).split_at<4>();
+  size.copy_from(base::U32ToLittleEndian(static_cast<uint32_t>(raw.size())));
+  rest.copy_from(base::span<const uint8_t>(raw));
   base::ScopedFD warm = std::exchange(Warmed(), base::ScopedFD());
-  if (warm.is_valid() && base::WriteFileDescriptor(
-                             warm.get(), base::span<const uint8_t>(raw))) {
+  if (warm.is_valid() && base::WriteFileDescriptor(warm.get(), all)) {
     return true;
   }
   const base::ScopedFD in = Spawn();
-  return in.is_valid() && base::WriteFileDescriptor(
-                              in.get(), base::span<const uint8_t>(raw));
+  return in.is_valid() && base::WriteFileDescriptor(in.get(), all);
 }
 
 class Link : public mojom::Front {

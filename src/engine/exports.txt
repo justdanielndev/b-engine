@@ -42,6 +42,7 @@ _EngineInspect
 _EngineJoin
 _EngineKey
 _EngineKin
+_EngineKnown
 _EngineLinkTo
 _EngineLoad
 _EngineLock

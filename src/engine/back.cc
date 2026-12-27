@@ -1,5 +1,6 @@
 #include "engine/back.h"
 
+#include <poll.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -13,6 +14,8 @@
 #include "base/files/scoped_file.h"
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
+#include "base/numerics/byte_conversions.h"
+#include "base/posix/eintr_wrapper.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/timer/timer.h"
 #include "build/build_config.h"
@@ -36,6 +39,7 @@ namespace engine {
 namespace {
 
 constexpr base::TimeDelta kLinger = base::Minutes(4);
+constexpr uint32_t kLongestStart = 1 << 20;
 
 struct Start {
   bool on = false;
@@ -269,15 +273,44 @@ Door& Entrance() {
 
 }
 
+namespace {
+
+bool Fill(base::span<uint8_t> out) {
+  const pid_t parent = getppid();
+  while (!out.empty()) {
+    pollfd wait = {STDIN_FILENO, POLLIN, 0};
+    if (HANDLE_EINTR(poll(&wait, 1, 1000)) == 0) {
+      if (getppid() != parent || parent == 1) {
+        return false;
+      }
+      continue;
+    }
+    const ssize_t got = HANDLE_EINTR(read(STDIN_FILENO, out.data(), out.size()));
+    if (got <= 0) {
+      return false;
+    }
+    out = out.subspan(static_cast<size_t>(got));
+  }
+  return true;
+}
+
+}
+
 bool ReadStart(EngineHost& host) {
   Start& start = Began();
-  std::string all;
-  std::array<char, 4096> part;
-  ssize_t got;
-  while ((got = read(STDIN_FILENO, part.data(), part.size())) > 0) {
-    all.append(part.data(), static_cast<size_t>(got));
+  std::array<uint8_t, 4> size;
+  if (!Fill(size)) {
+    return false;
   }
-  Reader in(base::as_byte_span(all));
+  const uint32_t length = base::U32FromLittleEndian(size);
+  if (length > kLongestStart) {
+    return false;
+  }
+  std::vector<uint8_t> all(length);
+  if (!Fill(all)) {
+    return false;
+  }
+  Reader in(all);
   start.folder = in.Text();
   start.languages = in.Text();
   start.key = in.Text();
