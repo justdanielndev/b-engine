@@ -2,20 +2,15 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdint>
 #include <optional>
 #include <vector>
 
-#include "base/containers/span.h"
 #include "base/containers/to_vector.h"
 #include "base/files/file_path.h"
-#include "base/files/file_util.h"
-#include "base/files/important_file_writer.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/no_destructor.h"
-#include "base/strings/string_view_util.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
@@ -24,11 +19,11 @@
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/storage_partition.h"
+#include "content/public/browser/storage_partition_config.h"
 #include "content/public/browser/web_contents.h"
-#include "crypto/aead.h"
-#include "crypto/random.h"
 #include "engine/ahead.h"
 #include "engine/host.h"
+#include "engine/kept.h"
 #include "engine/route.h"
 #include "engine/sealed.h"
 #include "net/base/net_errors.h"
@@ -44,6 +39,7 @@
 namespace engine {
 namespace {
 
+constexpr char kBetween = ' ';
 constexpr size_t kPlaces = 400;
 constexpr size_t kWays = 8;
 constexpr size_t kAtOnce = 4;
@@ -52,8 +48,6 @@ constexpr double kFades = 0.6;
 constexpr double kEnough = 1;
 constexpr double kMost = 4;
 constexpr double kLeast = 0.3;
-constexpr int64_t kLargest = 1 << 20;
-constexpr size_t kNonce = 12;
 constexpr base::TimeDelta kSoon = base::Seconds(20);
 
 struct Way {
@@ -75,16 +69,19 @@ class Roads {
   }
 
   void Open() {
-    if (Seals()) {
+    open_ = !Seals();
+    if (!open_) {
       base::ThreadPool::PostTaskAndReplyWithResult(
           FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_BLOCKING},
-          base::BindOnce(&Read, File(), base::ToVector(KeyFor("roads"))),
+          base::BindOnce(&ReadKept, File(), base::ToVector(KeyFor("roads"))),
           base::BindOnce(&Roads::Take, base::Unretained(this)));
     }
   }
 
-  void Learn(const std::string& host, const Needs& needs) {
-    Place& place = places_[host];
+  uint64_t turn() const { return turn_; }
+
+  void Learn(const std::string& name, const Needs& needs) {
+    Place& place = places_[name];
     place.when = base::Time::Now();
     for (Way& way : place.ways) {
       way.worth *= kFades;
@@ -106,7 +103,7 @@ class Roads {
       place.ways.resize(kWays);
     }
     if (place.ways.empty()) {
-      places_.erase(host);
+      places_.erase(name);
     }
     if (places_.size() > kPlaces) {
       places_.erase(std::ranges::min_element(
@@ -115,9 +112,9 @@ class Roads {
     Changed();
   }
 
-  std::vector<Way> From(const std::string& host) const {
+  std::vector<Way> From(const std::string& name) const {
     std::vector<Way> best;
-    auto place = places_.find(host);
+    auto place = places_.find(name);
     if (place != places_.end()) {
       for (const Way& way : place->second.ways) {
         if (way.worth >= kEnough && best.size() < kAtOnce) {
@@ -129,13 +126,15 @@ class Roads {
   }
 
   void Forget(std::string_view domain, base::Time from) {
-    forgot_ = true;
+    ++turn_;
+    if (!open_) {
+      forgotten_.emplace_back(domain, from);
+    }
     std::erase_if(places_, [&](const auto& one) {
-      const std::string_view host = one.first;
       return one.second.when >= from &&
-             (domain.empty() || host == domain ||
-              (host.size() > domain.size() && host.ends_with(domain) &&
-               host[host.size() - domain.size() - 1] == '.'));
+             IsWithin(std::string_view(one.first)
+                          .substr(one.first.rfind(kBetween) + 1),
+                      domain);
     });
     Changed();
     Keep();
@@ -143,7 +142,7 @@ class Roads {
 
   void Keep() {
     later_.Stop();
-    if (!std::exchange(changed_, false) || !Seals()) {
+    if (!open_ || !std::exchange(changed_, false) || !Seals()) {
       return;
     }
     base::DictValue all;
@@ -161,7 +160,7 @@ class Roads {
     }
     if (std::optional<std::string> text = base::WriteJson(all)) {
       writer_->PostTask(FROM_HERE,
-                        base::BindOnce(&Write, File(),
+                        base::BindOnce(&WriteKept, File(),
                                        base::ToVector(KeyFor("roads")), *text));
     }
   }
@@ -169,39 +168,11 @@ class Roads {
  private:
   static base::FilePath File() { return Folder().Append("Roads"); }
 
-  static std::string Read(const base::FilePath& file,
-                          const std::vector<uint8_t>& key) {
-    std::optional<int64_t> size = base::GetFileSize(file);
-    if (!size || *size > kLargest || *size < static_cast<int64_t>(kNonce)) {
-      return std::string();
-    }
-    const std::optional<std::vector<uint8_t>> all = base::ReadFileToBytes(file);
-    if (!all || all->size() < kNonce) {
-      return std::string();
-    }
-    const auto [nonce, rest] = base::span(*all).split_at(kNonce);
-    const std::optional<std::vector<uint8_t>> text = crypto::aead::Open(
-        crypto::aead::AES_256_GCM_SIV, key, rest, nonce, {});
-    return text ? std::string(base::as_string_view(*text)) : std::string();
-  }
-
-  static void Write(const base::FilePath& file,
-                    const std::vector<uint8_t>& key,
-                    const std::string& text) {
-    std::vector<uint8_t> all(kNonce);
-    crypto::RandBytes(all);
-    const std::vector<uint8_t> sealed =
-        crypto::aead::Seal(crypto::aead::AES_256_GCM_SIV, key,
-                           base::as_byte_span(text), all, {});
-    all.insert(all.end(), sealed.begin(), sealed.end());
-    base::ImportantFileWriter::WriteFileAtomically(file,
-                                                   base::as_string_view(all));
-  }
-
   void Take(const std::string& text) {
     std::optional<base::DictValue> all =
         base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC);
-    if (!all || forgot_) {
+    open_ = true;
+    if (!all) {
       return;
     }
     for (const auto [host, value] : *all) {
@@ -230,6 +201,9 @@ class Roads {
         places_.emplace(host, std::move(place));
       }
     }
+    for (const auto& [domain, from] : std::exchange(forgotten_, {})) {
+      Forget(domain, from);
+    }
   }
 
   void Changed() {
@@ -240,14 +214,21 @@ class Roads {
   }
 
   std::map<std::string, Place> places_;
+  std::vector<std::pair<std::string, base::Time>> forgotten_;
+  uint64_t turn_ = 0;
+  bool open_ = false;
   bool changed_ = false;
-  bool forgot_ = false;
   base::OneShotTimer later_;
   const scoped_refptr<base::SequencedTaskRunner> writer_ =
       base::ThreadPool::CreateSequencedTaskRunner(
           {base::MayBlock(), base::TaskPriority::BEST_EFFORT,
            base::TaskShutdownBehavior::BLOCK_SHUTDOWN});
 };
+
+std::string NameOf(content::RenderFrameHost* frame, const GURL& url) {
+  return frame->GetStoragePartition()->GetConfig().partition_name() +
+         kBetween + url.GetHost();
+}
 
 }
 
@@ -276,13 +257,14 @@ bool Road::Learns() {
 void Road::Go(content::NavigationHandle* handle) {
   const GURL& url = handle->GetURL();
   if (!handle->IsInPrimaryMainFrame() || handle->IsSameDocument() ||
-      handle->IsServedFromBackForwardCache() || !url.SchemeIsHTTPOrHTTPS() ||
-      url.GetHost() == gone_ || !Learns()) {
+      handle->IsServedFromBackForwardCache() ||
+      handle->IsPrerenderedPageActivation() || !url.SchemeIsHTTPOrHTTPS() ||
+      url.DeprecatedGetOriginAsURL().spec() == gone_ || !Learns()) {
     return;
   }
-  gone_ = url.GetHost();
+  gone_ = url.DeprecatedGetOriginAsURL().spec();
   content::RenderFrameHost* frame = web_contents()->GetPrimaryMainFrame();
-  for (const Way& way : Roads::Get().From(gone_)) {
+  for (const Way& way : Roads::Get().From(NameOf(frame, url))) {
     frame->GetStoragePartition()->GetNetworkContext()->PreconnectSockets(
         1, GURL(way.origin),
         way.plain ? network::mojom::CredentialsMode::kOmit
@@ -311,8 +293,10 @@ void Road::DidFinishNavigation(content::NavigationHandle* handle) {
     return;
   }
   needs_.clear();
-  host_ = handle->GetURL().GetHost();
+  place_ = NameOf(handle->GetRenderFrameHost(), handle->GetURL());
+  turn_ = Roads::Get().turn();
   counting_ = !handle->IsServedFromBackForwardCache() &&
+              !handle->IsPrerenderedPageActivation() &&
               !handle->IsErrorPage() &&
               handle->GetURL().SchemeIsHTTPOrHTTPS() && Learns();
 }
@@ -322,7 +306,8 @@ void Road::ResourceLoadComplete(content::RenderFrameHost* frame,
                                 const GURL& original,
                                 const blink::mojom::ResourceLoadInfo& info) {
   using To = network::mojom::RequestDestination;
-  if (!counting_ || info.was_cached || info.net_error != net::OK ||
+  if (!counting_ || !info.network_info ||
+      !info.network_info->network_accessed || info.net_error != net::OK ||
       !info.final_url.SchemeIsHTTPOrHTTPS() ||
       frame != web_contents()->GetPrimaryMainFrame() ||
       info.request_destination == To::kDocument ||
@@ -341,8 +326,8 @@ void Road::ResourceLoadComplete(content::RenderFrameHost* frame,
 }
 
 void Road::DocumentOnLoadCompletedInPrimaryMainFrame() {
-  if (std::exchange(counting_, false)) {
-    Roads::Get().Learn(host_, needs_);
+  if (std::exchange(counting_, false) && turn_ == Roads::Get().turn()) {
+    Roads::Get().Learn(place_, needs_);
   }
   needs_.clear();
 }

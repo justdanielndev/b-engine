@@ -22,6 +22,7 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_media_capture_id.h"
 #include "engine/host.h"
+#include "engine/profile.h"
 #include "engine/tab.h"
 #include "media/mojo/mojom/display_media_information.mojom.h"
 #include "third_party/blink/public/common/mediastream/media_stream_request.h"
@@ -211,6 +212,18 @@ void DeviceAnswered(EngineTab tab,
                     content::MediaResponseCallback callback,
                     bool yes,
                     const std::string&) {
+  if (auto* frame = content::RenderFrameHost::FromID(
+          request.render_process_id, request.render_frame_id)) {
+    auto* kept = static_cast<Permissions*>(
+        frame->GetBrowserContext()->GetPermissionControllerDelegate());
+    for (const auto& [wanted, type] :
+         {std::pair(audio, blink::PermissionType::AUDIO_CAPTURE),
+          std::pair(video, blink::PermissionType::VIDEO_CAPTURE)}) {
+      if (wanted) {
+        kept->Hear(frame, request.url_origin, type, yes);
+      }
+    }
+  }
   if (!yes) {
     Refuse(std::move(callback));
     return;

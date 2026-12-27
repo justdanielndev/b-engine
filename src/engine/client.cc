@@ -31,6 +31,8 @@
 #include "content/public/browser/devtools_manager_delegate.h"
 #include "content/public/browser/generated_code_cache_settings.h"
 #include "content/public/browser/page_navigator.h"
+#include "content/public/browser/permission_controller.h"
+#include "content/public/browser/permission_descriptor_util.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/security_principal.h"
@@ -77,6 +79,7 @@
 #include "engine/profile.h"
 #include "engine/roads.h"
 #include "engine/room.h"
+#include "engine/salts.h"
 #include "engine/sealed.h"
 #include "net/proxy_resolution/proxy_config.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
@@ -478,6 +481,51 @@ bool Client::ShouldEnableStrictSiteIsolation() {
 bool Client::IsJitDisabledForSite(content::BrowserContext* context,
                                   const GURL& site) {
   return careful_ || careful_sites_.contains(DomainOf(site));
+}
+
+bool Client::IsClipboardPasteAllowed(content::RenderFrameHost* frame) {
+  content::WebContents* contents =
+      content::WebContents::FromRenderFrameHost(frame);
+  if (contents->HasRecentInteraction() || MayPaste(frame)) {
+    return true;
+  }
+  return frame->IsFocused() &&
+         frame->GetBrowserContext()
+                 ->GetPermissionController()
+                 ->GetPermissionStatusForCurrentDocument(
+                     content::PermissionDescriptorUtil::
+                         CreatePermissionDescriptorForPermissionType(
+                             blink::PermissionType::CLIPBOARD_READ_WRITE),
+                     frame) == blink::mojom::PermissionStatus::GRANTED;
+}
+
+bool Client::ShouldPreconnectNavigation(content::RenderFrameHost* frame) {
+  return AheadAllowed();
+}
+
+void Client::GetMediaDeviceIDSalt(
+    content::RenderFrameHost* frame,
+    const net::SiteForCookies& site,
+    const blink::StorageKey& key,
+    base::OnceCallback<void(bool, const std::string&)> done) {
+  content::BrowserContext* context = frame->GetBrowserContext();
+  if (context->IsOffTheRecord() || !Seals()) {
+    std::move(done).Run(false, context->UniqueId());
+    return;
+  }
+  SaltFor(frame->GetStorageKey(), base::BindOnce(std::move(done), true));
+}
+
+void Client::UpdateRendererPreferencesForWorker(
+    content::BrowserContext* context,
+    blink::RendererPreferences* preferences) {
+  const bool secret = context->IsOffTheRecord();
+  preferences->is_global_privacy_control_setting_enabled =
+      do_not_sell_ || secret;
+  if (secret) {
+    preferences->webrtc_ip_handling_policy =
+        blink::mojom::WebRtcIpHandlingPolicy::kDefaultPublicInterfaceOnly;
+  }
 }
 
 bool Client::AreV8OptimizationsEnabledForSite(

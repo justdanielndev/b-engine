@@ -71,6 +71,16 @@ class Client : public AddonClient,
   std::string GetDefaultDownloadName() override;
   bool IsHandledURL(const GURL& url) override;
   bool ShouldEnableStrictSiteIsolation() override;
+  bool IsClipboardPasteAllowed(content::RenderFrameHost* frame) override;
+  bool ShouldPreconnectNavigation(content::RenderFrameHost* frame) override;
+  void GetMediaDeviceIDSalt(
+      content::RenderFrameHost* frame,
+      const net::SiteForCookies& site,
+      const blink::StorageKey& key,
+      base::OnceCallback<void(bool, const std::string&)> done) override;
+  void UpdateRendererPreferencesForWorker(
+      content::BrowserContext* context,
+      blink::RendererPreferences* preferences) override;
   bool AreV8OptimizationsEnabledForSite(
       content::BrowserContext* context,
       const std::optional<base::SafeRef<content::ProcessSelectionUserData>>&

@@ -1,6 +1,8 @@
 #ifndef ENGINE_ROADS_H_
 #define ENGINE_ROADS_H_
 
+#include <stdint.h>
+
 #include <map>
 #include <string>
 #include <string_view>
@@ -38,7 +40,8 @@ class Road : public content::WebContentsObserver {
   void Go(content::NavigationHandle* handle);
 
   bool counting_ = false;
-  std::string host_;
+  uint64_t turn_ = 0;
+  std::string place_;
   std::string gone_;
   Needs needs_;
 };

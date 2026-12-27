@@ -33,6 +33,7 @@ inline constexpr char kTellsClicks[] = "hyperlinkAuditingEnabled";
 inline constexpr char kCallPaths[] = "webRTCIPHandlingPolicy";
 
 bool AddonsAllow(std::string_view name);
+bool MayPaste(content::RenderFrameHost* frame);
 std::string CallPaths();
 std::string MenuFor(content::RenderFrameHost* frame,
                     const content::ContextMenuParams& params);

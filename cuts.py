@@ -2208,22 +2208,30 @@ namespace blink {
          'namespace {\n\nconstexpr int kSilentEnough = 3;\n'
          'int g_silent = 0;\n\n}\n\n'
          'base::TimeDelta TcpConnectJob::GetIPv6FallbackTime(\n'),
-        ('  base::TimeDelta fallback_time = kIPv6FallbackTime;\n',
-         '  if (g_silent >= kSilentEnough) {\n'
-         '    return base::TimeDelta();\n  }\n'
-         '  base::TimeDelta fallback_time = kIPv6FallbackTime;\n'),
+        ('    state.slow_timer.Start(FROM_HERE, fallback_time,\n',
+         '    if (g_silent >= kSilentEnough &&\n'
+         '        state.primary_connector->is_connecting_to_ipv6()) {\n'
+         '      fallback_time = base::TimeDelta();\n    }\n'
+         '    state.slow_timer.Start(FROM_HERE, fallback_time,\n'),
         ('    DCHECK(EndpointsCryptoReady());\n    DCHECK(connector);\n',
          '    DCHECK(EndpointsCryptoReady());\n    DCHECK(connector);\n'
          '    if (connector->current_address()) {\n'
          '      if (connector->current_address()->GetFamily() ==\n'
          '          ADDRESS_FAMILY_IPV6) {\n'
-         '        g_silent = 0;\n'
+         '        if (connector->current_address()\n'
+         '                ->address()\n'
+         '                .IsPubliclyRoutable()) {\n'
+         '          g_silent = 0;\n        }\n'
          '      } else {\n'
          '        for (const ConnectionState* state :\n'
          '             {&fresh_state_, &stale_state_}) {\n'
          '          const Connector* other = state->primary_connector.get();\n'
          '          if (other && other != connector && !other->is_done() &&\n'
          '              other->is_connecting_to_ipv6() &&\n'
+         '              other->current_address() &&\n'
+         '              other->current_address()\n'
+         '                  ->address()\n'
+         '                  .IsPubliclyRoutable() &&\n'
          '              g_silent < kSilentEnough) {\n'
          '            ++g_silent;\n'
          '          }\n        }\n      }\n    }\n'),

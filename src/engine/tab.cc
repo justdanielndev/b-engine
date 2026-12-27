@@ -1855,7 +1855,15 @@ void Tab::RequestMediaAccessPermission(
 bool Tab::CheckMediaAccessPermission(content::RenderFrameHost* frame,
                                      const url::Origin& origin,
                                      blink::mojom::MediaStreamType type) {
-  return false;
+  const bool audio = type == blink::mojom::MediaStreamType::DEVICE_AUDIO_CAPTURE;
+  if (!audio && type != blink::mojom::MediaStreamType::DEVICE_VIDEO_CAPTURE) {
+    return false;
+  }
+  return static_cast<Permissions*>(
+             frame->GetBrowserContext()->GetPermissionControllerDelegate())
+      ->Holds(frame, origin,
+              audio ? blink::PermissionType::AUDIO_CAPTURE
+                    : blink::PermissionType::VIDEO_CAPTURE);
 }
 
 void Tab::PrimaryMainFrameRenderProcessGone(base::TerminationStatus status) {

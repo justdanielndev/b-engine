@@ -6,12 +6,14 @@
 #include "base/no_destructor.h"
 #include "base/values.h"
 #include "content/public/browser/browser_context.h"
+#include "content/public/browser/render_frame_host.h"
 #include "engine/addons.h"
 #include "engine/addons_inside.h"
 #include "engine/client.h"
 #include "engine/danger.h"
 #include "engine/host.h"
 #include "extensions/browser/extension_prefs.h"
+#include "extensions/browser/extension_registry.h"
 #include "extensions/common/extension.h"
 #include "extensions/common/mojom/api_permission_id.mojom.h"
 #include "extensions/common/permissions/permissions_data.h"
@@ -204,6 +206,25 @@ Action Clear(Call& call) {
   return call.None();
 }
 
+}
+
+bool MayPaste(content::RenderFrameHost* frame) {
+  content::BrowserContext* context = frame->GetBrowserContext();
+  if (!Addons::Serves(context)) {
+    return false;
+  }
+  const GURL url = frame->GetMainFrame()->GetLastCommittedOrigin().GetURL();
+  for (const auto& addon : extensions::ExtensionRegistry::Get(context)
+                               ->enabled_extensions()) {
+    const extensions::PermissionsData* rights = addon->permissions_data();
+    if (rights->HasAPIPermission(
+            extensions::mojom::APIPermissionID::kClipboardRead) &&
+        (addon->origin().IsSameOriginWith(url) ||
+         rights->CanAccessPage(frame->GetLastCommittedURL(), -1, nullptr))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 bool AddonsAllow(std::string_view name) {

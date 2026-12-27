@@ -6,6 +6,7 @@
 #include "base/functional/bind.h"
 #include "base/json/json_writer.h"
 #include "base/no_destructor.h"
+#include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/time/time.h"
@@ -43,6 +44,7 @@
 #include "engine/client.h"
 #include "engine/host.h"
 #include "engine/roads.h"
+#include "engine/salts.h"
 #include "engine/tab.h"
 #include "mojo/public/cpp/bindings/self_owned_receiver.h"
 #include "net/base/filename_util.h"
@@ -51,6 +53,7 @@
 #include "net/cookies/cookie_options.h"
 #include "net/cookies/cookie_partition_key_collection.h"
 #include "net/http/http_content_disposition.h"
+#include "services/network/public/cpp/is_potentially_trustworthy.h"
 #include "services/network/public/mojom/clear_data_filter.mojom.h"
 #include "services/network/public/mojom/cookie_manager.mojom.h"
 #include "services/network/public/mojom/network_context.mojom.h"
@@ -125,6 +128,9 @@ PermissionStatus Permissions::Status(PermissionType type,
       (type != PermissionType::STORAGE_ACCESS_GRANT &&
        requester != embedder)) {
     return PermissionStatus::DENIED;
+  }
+  if (std::optional<bool> told = Told(requester, type)) {
+    return *told ? PermissionStatus::GRANTED : PermissionStatus::DENIED;
   }
   const Key key(space, requester, type);
   if (granted_.contains(key)) {
@@ -248,6 +254,63 @@ void Permissions::ResetPermission(PermissionType permission,
   };
   std::erase_if(granted_, same);
   std::erase_if(denied_, same);
+}
+
+std::optional<bool> Permissions::Told(const url::Origin& site,
+                                      PermissionType type) const {
+  auto host = told_.find(site.host());
+  if (host == told_.end() ||
+      !network::IsOriginPotentiallyTrustworthy(site)) {
+    return std::nullopt;
+  }
+  auto one = host->second.find(type);
+  return one == host->second.end() ? std::nullopt
+                                   : std::optional<bool>(one->second);
+}
+
+void Permissions::Tell(const std::string& host,
+                       std::string_view yes,
+                       std::string_view no) {
+  std::map<PermissionType, bool> all;
+  for (const bool good : {false, true}) {
+    for (std::string_view name :
+         base::SplitStringPiece(good ? yes : no, ",", base::TRIM_WHITESPACE,
+                                base::SPLIT_WANT_NONEMPTY)) {
+      for (PermissionType type : blink::GetAllPermissionTypes()) {
+        if (type != PermissionType::STORAGE_ACCESS_GRANT && CanAsk(type) &&
+            (name == blink::GetPermissionString(type) ||
+             (name == "microphone" && type == PermissionType::AUDIO_CAPTURE) ||
+             (name == "camera" && type == PermissionType::VIDEO_CAPTURE))) {
+          all[type] = good;
+        }
+      }
+    }
+  }
+  if (all.empty()) {
+    told_.erase(host);
+  } else {
+    told_[host] = std::move(all);
+  }
+}
+
+void Permissions::Hear(content::RenderFrameHost* frame,
+                       const url::Origin& site,
+                       PermissionType type,
+                       bool yes) {
+  const Key key(SpaceOf(frame->GetStoragePartition()), site, type);
+  if (yes) {
+    granted_.insert(key);
+  } else {
+    granted_.erase(key);
+  }
+}
+
+bool Permissions::Holds(content::RenderFrameHost* frame,
+                        const url::Origin& site,
+                        PermissionType type) const {
+  return granted_.contains(
+             Key(SpaceOf(frame->GetStoragePartition()), site, type)) ||
+         Told(site, type).value_or(false);
 }
 
 void Permissions::AskAgain(std::string_view host) {
@@ -750,6 +813,17 @@ void EngineAskAgain(EngineText host) {
                          engine::View(host));
 }
 
+void EngineTold(EngineText site, EngineText yes, EngineText no) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  const GURL url("https://" + std::string(engine::View(site)) + "/");
+  content::BrowserContext* profile = engine::Client::Get()->profile(false);
+  if (profile && url.is_valid() && url.has_host()) {
+    static_cast<engine::Permissions*>(
+        profile->GetPermissionControllerDelegate())
+        ->Tell(url.GetHost(), engine::View(yes), engine::View(no));
+  }
+}
+
 void EngineClear(EngineText site, bool data, bool cache, double seconds) {
   CHECK_CURRENTLY_ON(content::BrowserThread::UI);
   using Remover = content::BrowsingDataRemover;
@@ -797,6 +871,9 @@ void EngineClear(EngineText site, bool data, bool cache, double seconds) {
                               ? base::Time::Now() - base::Seconds(seconds)
                               : base::Time();
   engine::ForgetRoads(domain, from);
+  if (data) {
+    engine::ForgetSalts(domain, from);
+  }
   Remover* remover = profile->GetBrowsingDataRemover();
   if (name.empty()) {
     remover->Remove(from, base::Time::Max(), what,

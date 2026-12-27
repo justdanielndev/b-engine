@@ -3,6 +3,7 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <tuple>
@@ -58,6 +59,14 @@ class Permissions : public content::PermissionControllerDelegate {
                        const GURL& requester,
                        const GURL& embedder) override;
   void AskAgain(std::string_view host);
+  void Tell(const std::string& host, std::string_view yes, std::string_view no);
+  void Hear(content::RenderFrameHost* frame,
+            const url::Origin& site,
+            blink::PermissionType type,
+            bool yes);
+  bool Holds(content::RenderFrameHost* frame,
+             const url::Origin& site,
+             blink::PermissionType type) const;
 
  private:
   using Key = std::tuple<std::string, url::Origin, blink::PermissionType>;
@@ -67,6 +76,10 @@ class Permissions : public content::PermissionControllerDelegate {
                                    const url::Origin& embedder,
                                    const std::string& space) const;
 
+  std::optional<bool> Told(const url::Origin& site,
+                           blink::PermissionType type) const;
+
+  std::map<std::string, std::map<blink::PermissionType, bool>> told_;
   std::set<Key> granted_;
   std::set<Key> denied_;
   base::WeakPtrFactory<Permissions> weak_{this};

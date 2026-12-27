@@ -99,6 +99,7 @@ _EngineAskAgain
 _EngineSweep
 _EngineUnsaved
 _EngineTabs
+_EngineTold
 _EngineRunScripts
 _EngineScreens
 _EngineCastTo
