@@ -47,6 +47,8 @@ class Tab : public content::WebContentsDelegate,
   static EngineTab Adopt(std::unique_ptr<content::WebContents> contents);
   static Tab* Find(EngineTab id);
   static EngineTab IdOf(content::WebContents* contents);
+  static void Asked(content::WebContents* contents, bool agreed);
+  bool Pesters(content::NavigationHandle* handle) const;
   static void Close(EngineTab id);
   static void CloseAll();
   static void LeaveAll(base::OnceClosure done);
@@ -150,6 +152,9 @@ class Tab : public content::WebContentsDelegate,
                          const content::ContextMenuParams& params) override;
   content::JavaScriptDialogManager* GetJavaScriptDialogManager(
       content::WebContents* source) override;
+  void EnumerateDirectory(content::WebContents* contents,
+                          scoped_refptr<content::FileSelectListener> listener,
+                          const base::FilePath& path) override;
   void RunFileChooser(content::RenderFrameHost* frame,
                       scoped_refptr<content::FileSelectListener> listener,
                       const blink::mojom::FileChooserParams& params) override;
@@ -186,6 +191,7 @@ class Tab : public content::WebContentsDelegate,
   void DidStartNavigation(content::NavigationHandle* handle) override;
   void ReadyToCommitNavigation(content::NavigationHandle* handle) override;
   void DidFinishNavigation(content::NavigationHandle* handle) override;
+  void DidGetUserInteraction(const blink::WebInputEvent& event) override;
   void DidFirstVisuallyNonEmptyPaint() override;
   void OnCookiesAccessed(content::NavigationHandle* handle,
                          const content::CookieAccessDetails& details) override;
@@ -241,6 +247,9 @@ class Tab : public content::WebContentsDelegate,
   bool reopens_ = false;
   int64_t dropped_ = 0;
   int problem_ = 0;
+  int status_ = 0;
+  base::TimeTicks asked_at_;
+  base::TimeTicks touched_at_;
   std::string shield_;
   std::string motion_;
   SkBitmap shot_;

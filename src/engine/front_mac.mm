@@ -400,14 +400,6 @@ void MakeWidget(uint64_t id,
 
 namespace {
 
-void GiveFocus(NSView* place) {
-  [place.window makeFirstResponder:place];
-  [base::apple::ObjCCast<WebContentsViewCocoa>(place) passFocus];
-  for (NSView* one in place.subviews) {
-    [base::apple::ObjCCast<WebContentsViewCocoa>(one) passFocus];
-  }
-}
-
 void HostView(content::WebContents* contents,
               uint64_t place,
               int width,
@@ -554,15 +546,31 @@ EngineTab StageAt(NSEvent* event) {
 }
 
 void HoldFocus(EngineTab tab) {
-  if (Cocoa()) {
-    Words words;
-    words.Int(static_cast<int64_t>(tab));
-    Tell(kHold, std::move(words));
-    return;
-  }
   if (Tab* found = Tab::Find(tab)) {
-    GiveFocus(found->web_contents()->GetNativeView().GetNativeNSView());
+    NSView* place = found->web_contents()->GetNativeView().GetNativeNSView();
+    [place.window makeFirstResponder:place];
   }
+}
+
+bool FocusHere(EngineTab tab) {
+  const auto it = Places().find(tab);
+  NSView* stage = it == Places().end() ? nil : it->second.view;
+  if (!stage.window) {
+    return false;
+  }
+  NSView* page = nil;
+  for (NSView* place in stage.subviews) {
+    if (![place isKindOfClass:WebContentsViewCocoa.class]) {
+      continue;
+    }
+    for (NSView* one in place.subviews) {
+      if (!one.hidden && one.acceptsFirstResponder) {
+        page = one;
+      }
+    }
+  }
+  [stage.window makeFirstResponder:page ?: stage];
+  return true;
 }
 
 void TakeNative(uint32_t what, Reader& in) {
@@ -680,13 +688,6 @@ void TakeNative(uint32_t what, Reader& in) {
       [NSAccessibilityRemoteUIElement registerRemoteUIProcessIdentifier:pid];
       it->second.view.far = ui::RemoteAccessibility::GetRemoteElementFromToken(
           base::ToVector(base::as_byte_span(token)));
-    }
-    return;
-  }
-  if (what == kHold) {
-    const auto it = Places().find(static_cast<EngineTab>(in.Int()));
-    if (in.good() && it != Places().end()) {
-      GiveFocus(it->second.view);
     }
     return;
   }

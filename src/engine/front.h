@@ -32,7 +32,6 @@ inline constexpr uint32_t kPane = kRaw + 8;
 inline constexpr uint32_t kPaneHere = kRaw + 9;
 inline constexpr uint32_t kEars = kRaw + 10;
 inline constexpr uint32_t kEarsHere = kRaw + 11;
-inline constexpr uint32_t kHold = kRaw + 12;
 
 bool InFront();
 void Warm();
@@ -64,6 +63,7 @@ void* FrontView(EngineTab tab);
 void DropPlace(EngineTab tab);
 void DropPlaces();
 void TakeNative(uint32_t what, Reader& in);
+bool FocusHere(EngineTab tab);
 #if BUILDFLAG(IS_MAC)
 void HoldFocus(EngineTab tab);
 bool MakeFrontApplication();

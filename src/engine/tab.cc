@@ -268,6 +268,21 @@ std::vector<blink::mojom::FileChooserFileInfoPtr> FilesIn(
   return files;
 }
 
+void GiveFolder(scoped_refptr<content::FileSelectListener> listener,
+                const base::FilePath& folder) {
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock()}, base::BindOnce(&FilesIn, folder),
+      base::BindOnce(
+          [](scoped_refptr<content::FileSelectListener> listener,
+             const base::FilePath& folder,
+             std::vector<blink::mojom::FileChooserFileInfoPtr> files) {
+            listener->FileSelected(
+                std::move(files), folder,
+                blink::mojom::FileChooserParams::Mode::kUploadFolder);
+          },
+          std::move(listener), folder));
+}
+
 blink::PageState StateOf(const GURL& url, const std::string* text) {
   std::string encoded;
   blink::ExplodedPageState state;
@@ -874,6 +889,8 @@ std::string Tab::Read(EngineChange what) {
     case EngineProblem:
       return kept_ ? "KEPT " + base::NumberToString(
                                    kept_->InMillisecondsSinceUnixEpoch() / 1000)
+             : problem_ == net::ERR_HTTP_RESPONSE_CODE_FAILURE
+                 ? "HTTP " + base::NumberToString(status_)
              : problem_ ? net::ErrorToShortString(problem_)
                         : std::string();
     case EngineMotion:
@@ -1372,6 +1389,21 @@ void KeepZoom(content::WebContents* contents,
   }
 }
 
+void Tab::Asked(content::WebContents* contents, bool agreed) {
+  if (Tab* tab = Find(IdOf(contents))) {
+    tab->asked_at_ = agreed ? base::TimeTicks() : base::TimeTicks::Now();
+  }
+}
+
+bool Tab::Pesters(content::NavigationHandle* handle) const {
+  return handle->IsRendererInitiated() && !asked_at_.is_null() &&
+         asked_at_ >= touched_at_;
+}
+
+void Tab::DidGetUserInteraction(const blink::WebInputEvent& event) {
+  touched_at_ = base::TimeTicks::Now();
+}
+
 void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
   if (Visited* visited = Visits()) {
     visited->Committed(handle);
@@ -1398,6 +1430,12 @@ void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
   LeaveQuestions(id_);
   locked_ = Addons::Relocks(handle);
   problem_ = handle->IsErrorPage() ? handle->GetNetErrorCode() : 0;
+  if (!handle->IsRendererInitiated()) {
+    asked_at_ = base::TimeTicks();
+  }
+  status_ = handle->GetResponseHeaders()
+                ? handle->GetResponseHeaders()->response_code()
+                : 0;
   const int keeping = std::exchange(keeping_, 0);
   kept_.reset();
   if (keeping && !handle->IsErrorPage() && handle->WasResponseCached() &&
@@ -1784,6 +1822,13 @@ content::JavaScriptDialogManager* Tab::GetJavaScriptDialogManager(
   return this;
 }
 
+void Tab::EnumerateDirectory(
+    content::WebContents* contents,
+    scoped_refptr<content::FileSelectListener> listener,
+    const base::FilePath& path) {
+  GiveFolder(std::move(listener), path);
+}
+
 void Tab::RunFileChooser(content::RenderFrameHost* frame,
                          scoped_refptr<content::FileSelectListener> listener,
                          const blink::mojom::FileChooserParams& params) {
@@ -1810,18 +1855,7 @@ void Tab::RunFileChooser(content::RenderFrameHost* frame,
                 listener->FileSelectionCanceled();
                 return;
               }
-              base::ThreadPool::PostTaskAndReplyWithResult(
-                  FROM_HERE, {base::MayBlock()},
-                  base::BindOnce(&FilesIn, folder),
-                  base::BindOnce(
-                      [](scoped_refptr<content::FileSelectListener> listener,
-                         const base::FilePath& folder,
-                         std::vector<blink::mojom::FileChooserFileInfoPtr>
-                             files) {
-                        listener->FileSelected(std::move(files), folder,
-                                               Mode::kUploadFolder);
-                      },
-                      listener, folder));
+              GiveFolder(std::move(listener), folder);
               return;
             }
             std::vector<blink::mojom::FileChooserFileInfoPtr> files;
@@ -1956,7 +1990,7 @@ void Tab::RunBeforeUnloadDialog(content::WebContents* contents,
 }
 
 void Tab::CancelDialogs(content::WebContents* contents, bool reset) {
-  LeaveQuestions(id_);
+  LeaveDialogs(id_);
 }
 
 }

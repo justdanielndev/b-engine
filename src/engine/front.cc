@@ -308,7 +308,7 @@ class Link : public mojom::Front {
       return;
     }
     if (what == kKey || what == kFloat || what == kPane ||
-        what == kEarsHere || what == kHold) {
+        what == kEarsHere) {
       TakeNative(what, in);
       return;
     }

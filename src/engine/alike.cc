@@ -1,13 +1,16 @@
 #include "engine/alike.h"
 
+#include <algorithm>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "base/containers/span.h"
 #include "base/functional/bind.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
@@ -15,6 +18,7 @@
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/supports_user_data.h"
+#include "base/task/sequenced_task_runner.h"
 #include "components/url_formatter/spoof_checks/top_domains/top_domain_util.h"
 #include "components/url_formatter/url_formatter.h"
 #include "content/public/browser/browser_context.h"
@@ -32,18 +36,25 @@
 namespace engine {
 namespace {
 
-using net::registry_controlled_domains::EXCLUDE_PRIVATE_REGISTRIES;
+using net::registry_controlled_domains::EXCLUDE_UNKNOWN_REGISTRIES;
 using net::registry_controlled_domains::GetDomainAndRegistry;
+using net::registry_controlled_domains::HostHasRegistryControlledDomain;
+using net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES;
 using url_formatter::top_domains::HostnameWithoutRegistry;
 
 constexpr size_t kMostSites = 20000;
 constexpr size_t kShortName = 5;
-constexpr size_t kMostParts = 24;
+constexpr size_t kLongestSite = 6;
+constexpr int kSlice = 50;
 const char kFine[] = "fine";
 
 struct Known {
   std::set<std::string, std::less<>> sites;
+  std::set<std::string, std::less<>> whole;
   std::map<std::string, std::string> shapes;
+  std::set<std::string> shaped;
+  std::vector<std::string> unread;
+  bool reading = false;
 };
 
 Known& Sites() {
@@ -55,8 +66,16 @@ struct Fine : base::SupportsUserData::Data {
   std::set<std::string, std::less<>> sites;
 };
 
+std::string SiteOf(std::string_view host) {
+  return GetDomainAndRegistry(host, INCLUDE_PRIVATE_REGISTRIES);
+}
+
 std::u16string Written(const std::string& site) {
   return url_formatter::UnsafeIDNToUnicodeWithDetails(site).result;
+}
+
+bool Short(const std::string& site) {
+  return HostnameWithoutRegistry(site).size() < kShortName;
 }
 
 std::set<std::string> Shapes(const std::string& site) {
@@ -67,6 +86,12 @@ std::set<std::string> Shapes(const std::string& site) {
     all.insert(base::ToLowerASCII(shape));
   }
   return all;
+}
+
+bool WellKnown(const std::string& site) {
+  return std::ranges::any_of(Shapes(site), [&](const std::string& shape) {
+    return url_formatter::LookupSkeletonInTopDomains(shape).domain == site;
+  });
 }
 
 std::string Famous(const std::string& site) {
@@ -80,8 +105,7 @@ std::string Famous(const std::string& site) {
 }
 
 std::string SameShape(const std::string& site) {
-  if (HostnameWithoutRegistry(site).size() < kShortName &&
-      base::IsStringASCII(Written(site))) {
+  if (Short(site) && base::IsStringASCII(Written(site))) {
     return std::string();
   }
   for (const std::string& shape : Shapes(site)) {
@@ -93,39 +117,71 @@ std::string SameShape(const std::string& site) {
   return Famous(site);
 }
 
-std::string Inside(const std::string& host, const std::string& site) {
-  const std::vector<std::string_view> parts = base::SplitStringPiece(
-      host, ".-", base::KEEP_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
-  if (parts.size() > kMostParts) {
-    return std::string();
-  }
-  std::string start;
-  for (size_t i = 0; i + 1 < parts.size(); ++i) {
-    start += (i ? "." : "") + std::string(parts[i]);
-    const std::string held =
-        GetDomainAndRegistry(start, EXCLUDE_PRIVATE_REGISTRIES);
-    if (held.empty() || held == site ||
-        HostnameWithoutRegistry(held).size() < kShortName ||
-        HostnameWithoutRegistry(held) == HostnameWithoutRegistry(site)) {
-      continue;
-    }
-    if (Sites().sites.contains(held) || Famous(held) == held) {
-      return held;
+std::string Inside(const std::string& host,
+                   const std::string& site,
+                   bool whichever) {
+  std::string last;
+  for (const char* marks : {".", ".-"}) {
+    const std::vector<std::string_view> parts = base::SplitStringPiece(
+        host, marks, base::KEEP_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
+    for (size_t end = 2; end < parts.size(); ++end) {
+      const size_t from = end > kLongestSite ? end - kLongestSite : 0;
+      const std::string held = SiteOf(base::JoinString(
+          base::span(parts).subspan(from, end - from), "."));
+      if (held.empty() || held == site || held == last || Short(held) ||
+          HostnameWithoutRegistry(held) == HostnameWithoutRegistry(site) ||
+          !HostHasRegistryControlledDomain(held, EXCLUDE_UNKNOWN_REGISTRIES,
+                                           INCLUDE_PRIVATE_REGISTRIES)) {
+        continue;
+      }
+      last = held;
+      if (whichever || Sites().sites.contains(held) || Famous(held) == held) {
+        return held;
+      }
     }
   }
   return std::string();
 }
 
+bool Below(std::string_view host) {
+  while (!host.empty()) {
+    if (Sites().whole.contains(host)) {
+      return true;
+    }
+    const size_t dot = host.find('.');
+    host.remove_prefix(dot == std::string_view::npos ? host.size() : dot + 1);
+  }
+  return false;
+}
+
 std::string Alike(const GURL& url) {
   const std::string host = url.GetHost();
-  const std::string site =
-      GetDomainAndRegistry(host, EXCLUDE_PRIVATE_REGISTRIES);
+  const std::string site = SiteOf(host);
   if (!url.SchemeIsHTTPOrHTTPS() || site.empty() ||
-      Sites().sites.contains(site) || url_formatter::IsTopDomain(url)) {
+      Sites().sites.contains(site) || Below(host) || WellKnown(site)) {
     return std::string();
   }
   const std::string same = SameShape(site);
-  return same.empty() || same == site ? Inside(host, site) : same;
+  return same.empty() || same == site ? Inside(host, site, false) : same;
+}
+
+void Learn() {
+  Known& all = Sites();
+  for (int i = 0; i < kSlice && !all.unread.empty(); ++i) {
+    const std::string site = std::move(all.unread.back());
+    all.unread.pop_back();
+    if (!all.sites.contains(site) || !all.shaped.insert(site).second) {
+      continue;
+    }
+    for (const std::string& shape : Shapes(site)) {
+      all.shapes.emplace(shape, site);
+    }
+  }
+  all.reading = !all.unread.empty();
+  if (all.reading) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&Learn));
+  }
 }
 
 class Doubt : public content::NavigationThrottle {
@@ -137,15 +193,26 @@ class Doubt : public content::NavigationThrottle {
 
   ThrottleCheckResult WillProcessResponse() override {
     content::NavigationHandle* handle = navigation_handle();
-    const std::string real = Alike(handle->GetURL());
-    if (real.empty() || FineOnes().contains(Site())) {
+    const GURL& url = handle->GetURL();
+    const std::optional<url::Origin>& from = handle->GetInitiatorOrigin();
+    const bool ahead = !handle->IsInPrimaryMainFrame();
+    if (ahead && from) {
+      const std::string host = url.GetHost();
+      return host == from->host() || Inside(host, SiteOf(host), true).empty()
+                 ? PROCEED
+                 : CANCEL_AND_IGNORE;
+    }
+    const std::string real = Alike(url);
+    if (real.empty() || FineOnes().contains(SiteOf(url.GetHost()))) {
       return PROCEED;
     }
-    if (!handle->IsInPrimaryMainFrame()) {
+    Tab* tab = Tab::Find(Tab::IdOf(handle->GetWebContents()));
+    if (ahead || !tab || tab->Pesters(handle)) {
       return CANCEL_AND_IGNORE;
     }
+    Tab::Asked(handle->GetWebContents(), false);
     request_ = Ask(Tab::IdOf(handle->GetWebContents()), EngineAskAlike,
-                   url::Origin::Create(handle->GetURL()).Serialize(), real,
+                   url::Origin::Create(url).Serialize(), real,
                    base::BindOnce(&Doubt::Answered, weak_.GetWeakPtr()));
     return DEFER;
   }
@@ -153,11 +220,6 @@ class Doubt : public content::NavigationThrottle {
   const char* GetNameForLogging() override { return "Doubt"; }
 
  private:
-  std::string Site() {
-    return GetDomainAndRegistry(navigation_handle()->GetURL(),
-                                EXCLUDE_PRIVATE_REGISTRIES);
-  }
-
   std::set<std::string, std::less<>>& FineOnes() {
     content::BrowserContext* context =
         navigation_handle()->GetWebContents()->GetBrowserContext();
@@ -173,7 +235,8 @@ class Doubt : public content::NavigationThrottle {
       CancelDeferredNavigation(CANCEL_AND_IGNORE);
       return;
     }
-    FineOnes().insert(Site());
+    Tab::Asked(navigation_handle()->GetWebContents(), true);
+    FineOnes().insert(SiteOf(navigation_handle()->GetURL().GetHost()));
     Resume();
   }
 
@@ -189,20 +252,34 @@ void WatchAlike(content::NavigationThrottleRegistry& registry) {
   }
 }
 
-void Acquaint(const std::set<std::string>& sites) {
-  Known next;
-  for (const std::string& one : sites) {
-    const std::string site =
-        GetDomainAndRegistry(one, EXCLUDE_PRIVATE_REGISTRIES);
-    if (site.empty() || next.sites.size() >= kMostSites ||
-        !next.sites.insert(site).second) {
-      continue;
-    }
-    for (const std::string& shape : Shapes(site)) {
-      next.shapes.emplace(shape, site);
+void Acquaint(const std::vector<std::string>& hosts) {
+  Known& all = Sites();
+  std::set<std::string, std::less<>> sites;
+  all.whole.clear();
+  for (const std::string& host : hosts) {
+    if (host.starts_with("*.")) {
+      all.whole.insert(host.substr(2));
+    } else if (const std::string site = SiteOf(host);
+               !site.empty() && sites.size() < kMostSites) {
+      sites.insert(site);
     }
   }
-  Sites() = std::move(next);
+  all.sites = std::move(sites);
+  std::erase_if(all.shapes, [&](const auto& one) {
+    return !all.sites.contains(one.second);
+  });
+  std::erase_if(all.shaped, [&](const std::string& site) {
+    return !all.sites.contains(site);
+  });
+  all.unread.clear();
+  for (const std::string& site : all.sites) {
+    if (!Short(site) && !all.shaped.contains(site)) {
+      all.unread.push_back(site);
+    }
+  }
+  if (!all.reading) {
+    Learn();
+  }
 }
 
 }

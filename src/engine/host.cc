@@ -238,6 +238,17 @@ void LeaveQuestions(EngineTab tab) {
       true);
 }
 
+void LeaveDialogs(EngineTab tab) {
+  Drop(
+      [&](const Question& question) {
+        return question.tab == tab && (question.kind == EngineAskAlert ||
+                                       question.kind == EngineAskConfirm ||
+                                       question.kind == EngineAskPrompt ||
+                                       question.kind == EngineAskLeave);
+      },
+      true);
+}
+
 }
 
 void EngineAnswer(EngineRequest request, bool yes, EngineText text) {

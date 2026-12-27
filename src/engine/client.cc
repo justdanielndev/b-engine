@@ -32,6 +32,8 @@
 #include "content/public/browser/client_certificate_delegate.h"
 #include "content/public/browser/devtools_manager_delegate.h"
 #include "content/public/browser/generated_code_cache_settings.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/page_navigator.h"
 #include "content/public/browser/permission_controller.h"
 #include "content/public/browser/permission_descriptor_util.h"
@@ -43,6 +45,7 @@
 #include "content/public/browser/dom_storage_context.h"
 #include "content/public/browser/session_storage_namespace_handle.h"
 #include "content/public/browser/spare_render_process_host_manager.h"
+#include "content/public/browser/ssl_status.h"
 #include "content/public/browser/download_manager.h"
 #include "content/public/browser/network_quality_observer_factory.h"
 #include "content/public/browser/network_service_instance.h"
@@ -109,6 +112,8 @@
 #include "net/base/auth.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include "net/base/schemeful_site.h"
+#include "net/base/url_util.h"
+#include "net/cert/cert_status_flags.h"
 #include "net/cert/internal/trust_store_chrome.h"
 #include "net/cert/x509_util.h"
 #include "net/http/http_util.h"
@@ -131,6 +136,10 @@
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/native_theme/native_theme.h"
 #include "url/url_constants.h"
+
+#if BUILDFLAG(IS_MAC)
+#include "base/mac/mac_util.h"
+#endif
 
 namespace engine {
 namespace {
@@ -743,6 +752,28 @@ void Client::OpenURL(
   std::move(callback).Run(tab->web_contents());
 }
 
+bool Client::HasErrorPage(int status) {
+  return status >= 400 && status < 600;
+}
+
+bool Client::IsSecurityLevelAcceptableForWebAuthn(
+    content::RenderFrameHost* frame,
+    const url::Origin& caller) {
+  content::NavigationEntry* entry =
+      content::WebContents::FromRenderFrameHost(frame)
+          ->GetController()
+          .GetLastCommittedEntry();
+  return !entry || net::IsLocalhost(entry->GetURL()) ||
+         !net::IsCertStatusError(entry->GetSSL().cert_status);
+}
+
+#if BUILDFLAG(IS_MAC)
+void Client::ShowCaptionSettings(content::RenderFrameHost* frame) {
+  base::mac::OpenSystemSettingsPane(
+      base::mac::SystemSettingsPane::kAccessibility_Captions);
+}
+#endif
+
 void Client::AllowCertificateError(
     content::WebContents* contents,
     int error,
@@ -805,8 +836,8 @@ Client::WillCreateURLLoaderRequestInterceptors(
   }
   content::WebContents* contents =
       content::WebContents::FromFrameTreeNodeId(frame);
-  if ((secure_first_ ||
-       (contents && contents->GetBrowserContext()->IsOffTheRecord())) &&
+  if ((contents ? SecureFirst(contents->GetBrowserContext())
+                : secure_first_) &&
       !keep_plain) {
     list.push_back(Upgrade(navigation));
   }
@@ -1334,6 +1365,10 @@ void Client::AllowPopups(const std::string& host, bool allow) {
   }
 }
 
+bool Client::SecureFirst(content::BrowserContext* context) const {
+  return secure_first_ || context->IsOffTheRecord();
+}
+
 void Client::Know(std::set<std::string> sites) {
   known_ = std::move(sites);
 }
@@ -1463,15 +1498,17 @@ void EngineAllowCookies(EngineText site, bool allow) {
 void EngineKnown(EngineText sites) {
   CHECK_CURRENTLY_ON(content::BrowserThread::UI);
   std::set<std::string> next;
+  std::vector<std::string> hosts;
   for (std::string_view one : base::SplitStringPiece(
            engine::View(sites), " \n", base::TRIM_WHITESPACE,
            base::SPLIT_WANT_NONEMPTY)) {
+    hosts.emplace_back(one);
     const GURL url("https://" + std::string(one) + "/");
-    if (url.is_valid() && url.has_host()) {
+    if (!one.starts_with("*.") && url.is_valid() && url.has_host()) {
       next.insert(engine::DomainOf(url));
     }
   }
-  engine::Acquaint(next);
+  engine::Acquaint(hosts);
   engine::Client::Get()->Know(std::move(next));
 }
 

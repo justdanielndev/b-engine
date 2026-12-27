@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "base/timer/timer.h"
+#include "build/build_config.h"
 #include "components/os_crypt/async/browser/os_crypt_async.h"
 #include "content/public/browser/authenticator_request_client_delegate.h"
 #include "content/public/browser/commit_deferring_condition.h"
@@ -63,6 +64,7 @@ class Client : public AddonClient,
   void AllowPopups(const std::string& host, bool allow);
   void CarefulWith(const GURL& site, bool on);
   void Know(std::set<std::string> sites);
+  bool SecureFirst(content::BrowserContext* context) const;
   bool LendsCookies(const url::Origin& site,
                     const url::Origin& page,
                     bool secret) const;
@@ -141,6 +143,13 @@ class Client : public AddonClient,
       content::SiteInstance* site,
       const content::OpenURLParams& params,
       base::OnceCallback<void(content::WebContents*)> callback) override;
+  bool HasErrorPage(int status) override;
+  bool IsSecurityLevelAcceptableForWebAuthn(
+      content::RenderFrameHost* frame,
+      const url::Origin& caller) override;
+#if BUILDFLAG(IS_MAC)
+  void ShowCaptionSettings(content::RenderFrameHost* frame) override;
+#endif
   void AllowCertificateError(
       content::WebContents* contents,
       int error,

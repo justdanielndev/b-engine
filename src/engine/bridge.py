@@ -187,6 +187,9 @@ with open(front, 'w') as out, open(back, 'w') as far:
         elif ret == 'void':
             if name == 'EngineClose':
                 out.write('  engine::DropPlace(tab);\n')
+            if name == 'EngineDo':
+                out.write('  if (action == EngineFocus && '
+                          'engine::FocusHere(tab)) {\n    return;\n  }\n')
             out.write(f'  engine::Send({number}, std::move(in));\n}}\n')
             far.write(f'      Near{name}({near({})});\n')
         else:

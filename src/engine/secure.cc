@@ -17,6 +17,7 @@
 #include "content/public/browser/navigation_throttle_registry.h"
 #include "content/public/browser/url_loader_request_interceptor.h"
 #include "content/public/browser/web_contents.h"
+#include "engine/client.h"
 #include "engine/host.h"
 #include "engine/profile.h"
 #include "engine/tab.h"
@@ -93,13 +94,10 @@ class Watch : public content::NavigationThrottle {
   }
 
   ThrottleCheckResult WillStartRequest() override {
-    return Exposes(false) ? Hold() : PROCEED;
+    return Exposes(false) && !Upgrades() ? Hold() : PROCEED;
   }
 
   ThrottleCheckResult WillRedirectRequest() override {
-    if (Exposes(true)) {
-      return Hold();
-    }
     State& state = States()[id_];
     const GURL& url = navigation_handle()->GetURL();
     if (state.active && url.SchemeIs(url::kHttpsScheme)) {
@@ -107,10 +105,14 @@ class Watch : public content::NavigationThrottle {
       return PROCEED;
     }
     if (!state.tried.contains(url.GetHost()) || !IsPlain(url, context())) {
-      return PROCEED;
+      return Exposes(true) ? Hold() : PROCEED;
     }
     state.active = false;
     navigation_handle()->CancelNavigationTimeout();
+    if (Pesters()) {
+      return CANCEL_AND_IGNORE;
+    }
+    Tab::Asked(navigation_handle()->GetWebContents(), false);
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE,
         base::BindOnce(&Watch::AskPlain, weak_.GetWeakPtr(), state.error));
@@ -129,14 +131,29 @@ class Watch : public content::NavigationThrottle {
     return navigation_handle()->GetWebContents()->GetBrowserContext();
   }
 
+  bool Pesters() {
+    const Tab* tab = Tab::Find(States()[id_].tab);
+    return !tab || tab->Pesters(navigation_handle());
+  }
+
+  bool Upgrades() {
+    return navigation_handle()->GetRequestMethod() == "GET" &&
+           Client::Get()->SecureFirst(context()) &&
+           IsPlain(navigation_handle()->GetURL(), context());
+  }
+
+  bool FromForm() {
+    content::NavigationHandle* handle = navigation_handle();
+    const std::optional<url::Origin>& from = handle->GetInitiatorOrigin();
+    return handle->IsFormSubmission() && from &&
+           from->GetTupleOrPrecursorTupleIfOpaque().scheme() ==
+               url::kHttpsScheme;
+  }
+
   bool Exposes(bool redirect) {
     content::NavigationHandle* handle = navigation_handle();
     const GURL& url = handle->GetURL();
-    const std::optional<url::Origin>& from = handle->GetInitiatorOrigin();
-    if (agreed_ || !handle->IsFormSubmission() || !from ||
-        from->GetTupleOrPrecursorTupleIfOpaque().scheme() !=
-            url::kHttpsScheme ||
-        !url.SchemeIs(url::kHttpScheme) ||
+    if (agreed_ || !FromForm() || !url.SchemeIs(url::kHttpScheme) ||
         network::IsUrlPotentiallyTrustworthy(url)) {
       return false;
     }
@@ -155,6 +172,10 @@ class Watch : public content::NavigationThrottle {
   }
 
   ThrottleCheckResult Hold() {
+    if (Pesters()) {
+      return CANCEL_AND_IGNORE;
+    }
+    Tab::Asked(navigation_handle()->GetWebContents(), false);
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(&Watch::AskForm, weak_.GetWeakPtr()));
     return DEFER;
@@ -173,6 +194,7 @@ class Watch : public content::NavigationThrottle {
       CancelDeferredNavigation(CANCEL_AND_IGNORE);
       return;
     }
+    Tab::Asked(navigation_handle()->GetWebContents(), true);
     agreed_ = true;
     Resume();
   }
@@ -181,12 +203,16 @@ class Watch : public content::NavigationThrottle {
     request_ =
         Ask(States()[id_].tab, EngineAskPlain,
             url::Origin::Create(navigation_handle()->GetURL()).Serialize(),
-            error == net::OK ? std::string() : net::ErrorToShortString(error),
+            FromForm()          ? "form"
+            : error == net::OK ? std::string()
+                               : net::ErrorToShortString(error),
             base::BindOnce(&Watch::Answered, weak_.GetWeakPtr()));
   }
 
   void Answered(bool yes, const std::string&) {
     if (yes) {
+      Tab::Asked(navigation_handle()->GetWebContents(), true);
+      agreed_ = true;
       TrustOf(context()).AllowHttpForHost(
           navigation_handle()->GetURL().GetHost(), nullptr);
       Resume();

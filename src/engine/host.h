@@ -54,6 +54,7 @@ void Update(EngineRequest request, std::string_view detail);
 void Forget(EngineRequest request);
 void ForgetQuestions(EngineTab tab);
 void LeaveQuestions(EngineTab tab);
+void LeaveDialogs(EngineTab tab);
 void LeaveReplies();
 
 struct Paper {
