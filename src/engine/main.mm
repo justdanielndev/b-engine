@@ -10,6 +10,7 @@
 #include <string>
 #include <variant>
 
+#include "base/apple/bridging.h"
 #include "base/apple/bundle_locations.h"
 #include "base/apple/foundation_util.h"
 #include "base/apple/scoped_cftyperef.h"
@@ -364,7 +365,7 @@ bool ChipPlaysAv1() {
 
 base::apple::ScopedCFTypeRef<IOSurfaceRef> SurfaceOf(const SkBitmap& bitmap) {
   if (bitmap.drawsNothing()) {
-    return {};
+    return base::apple::ScopedCFTypeRef<IOSurfaceRef>();
   }
   const size_t row = IOSurfaceAlignProperty(
       kIOSurfaceBytesPerRow, static_cast<size_t>(bitmap.width()) * 4);
@@ -380,7 +381,7 @@ base::apple::ScopedCFTypeRef<IOSurfaceRef> SurfaceOf(const SkBitmap& bitmap) {
       IOSurfaceCreate((__bridge CFDictionaryRef)how));
   if (!surface ||
       IOSurfaceLock(surface.get(), 0, nullptr) != kIOReturnSuccess) {
-    return {};
+    return base::apple::ScopedCFTypeRef<IOSurfaceRef>();
   }
   const SkImageInfo info =
       SkImageInfo::Make(bitmap.dimensions(), kBGRA_8888_SkColorType,
@@ -390,7 +391,7 @@ base::apple::ScopedCFTypeRef<IOSurfaceRef> SurfaceOf(const SkBitmap& bitmap) {
       IOSurfaceGetBytesPerRow(surface.get()), 0, 0);
   IOSurfaceUnlock(surface.get(), 0, nullptr);
   if (!read) {
-    return {};
+    return base::apple::ScopedCFTypeRef<IOSurfaceRef>();
   }
   IOSurfaceSetValue(surface.get(), kIOSurfaceColorSpace, kCGColorSpaceSRGB);
   return surface;
