@@ -152,6 +152,8 @@ constexpr size_t kLongestMemory = 64;
 constexpr int32_t kTimes = 3;
 constexpr base::TimeDelta kPatience = base::Milliseconds(450);
 constexpr base::TimeDelta kLongestShot = base::Milliseconds(60);
+constexpr base::TimeDelta kLongestPlaceShot = base::Milliseconds(100);
+constexpr base::TimeDelta kSettle = base::Milliseconds(50);
 constexpr base::TimeDelta kFreshShot = base::Milliseconds(500);
 constexpr base::TimeDelta kLongestKept = base::Seconds(2);
 constexpr base::TimeDelta kLongestPlace = base::Milliseconds(500);
@@ -1083,14 +1085,13 @@ bool Tab::Hidden() const {
 
 bool Tab::KeepShot(base::OnceClosure resume) {
   if (Fresh()) {
-    TellTaken();
     return false;
   }
   shot_ = SkBitmap();
   if (InBack()) {
     TellShot(id_, shot_);
   }
-  if (!TakeShot(std::move(resume))) {
+  if (!TakeShot(std::move(resume), kLongestShot)) {
     return false;
   }
   return true;
@@ -1102,29 +1103,33 @@ bool Tab::Fresh() const {
          base::TimeTicks::Now() - shot_at_ < kFreshShot;
 }
 
-void Tab::TellTaken() {
-  if (!std::exchange(told_, true) && InBack()) {
-    TellShot(id_, shot_);
-  }
-}
-
 void Tab::ChangedInPlace(content::NavigationHandle* handle) {
   const GURL& before = handle->GetPreviousPrimaryMainFrameURL();
   const bool asked =
       !handle->IsRendererInitiated() ||
       base::TimeTicks::Now() - touched_at_ < kLongestKept;
-  if (!KeepsShots() || !asked || handle->DidReplaceEntry() ||
+  if (!KeepsShots()) {
+    return;
+  }
+  if (!asked || handle->DidReplaceEntry() ||
       handle->GetURL().EqualsIgnoringRef(before) ||
       contents_->GetVisibility() != content::Visibility::VISIBLE) {
+    LetGo();
     return;
   }
   const base::TimeDelta longest =
       handle->IsRendererInitiated() ? kLongestPlace : kLongestBack;
   if (!shot_.drawsNothing() && shot_of_ == before) {
     CoverPlace(longest);
-  } else if (taking_ == before || TakeShot(base::DoNothing(), true)) {
+  } else if (taking_ == before || TakeShot(base::DoNothing(), kLongestPlaceShot)) {
     awaits_ = longest;
+  } else {
+    LetGo();
   }
+}
+
+void Tab::LetGo() {
+  HoldFrames(contents_->GetPrimaryMainFrame(), false);
 }
 
 std::optional<base::TimeDelta> Tab::Took() {
@@ -1133,12 +1138,13 @@ std::optional<base::TimeDelta> Tab::Took() {
 }
 
 void Tab::CoverPlace(base::TimeDelta longest) {
-  TellTaken();
   motion_ = wanted_;
   covers_ = true;
   Changed(EngineMotion);
   covered_.Start(FROM_HERE, longest,
                  base::BindOnce(&Tab::Drawn, base::Unretained(this)));
+  settles_.Start(FROM_HERE, kSettle,
+                 base::BindOnce(&Tab::LetGo, base::Unretained(this)));
 }
 
 void Tab::Drawn() {
@@ -1151,6 +1157,7 @@ void Tab::Drawn() {
 
 void Tab::MovesInPlace() {
   awaits_.reset();
+  LetGo();
   if (std::exchange(covers_, false)) {
     covered_.Stop();
     motion_ = "none";
@@ -1158,7 +1165,7 @@ void Tab::MovesInPlace() {
   }
 }
 
-bool Tab::TakeShot(base::OnceClosure resume, bool quiet) {
+bool Tab::TakeShot(base::OnceClosure resume, base::TimeDelta longest) {
   content::RenderWidgetHostView* view = contents_->GetRenderWidgetHostView();
   if (Hidden() || !view || view->GetVisibleViewportSize().IsEmpty() ||
       contents_->GetVisibility() != content::Visibility::VISIBLE ||
@@ -1169,12 +1176,12 @@ bool Tab::TakeShot(base::OnceClosure resume, bool quiet) {
   auto [taken, late] = base::SplitOnceCallback(std::move(resume));
   auto once = base::MakeRefCounted<base::RefCountedData<bool>>(false);
   view->CopyFromSurface(
-      gfx::Rect(), gfx::Size(), kLongestShot,
+      gfx::Rect(), gfx::Size(), longest,
       base::BindOnce(
           [](base::WeakPtr<Tab> tab,
              scoped_refptr<base::RefCountedData<bool>> once, const GURL& of,
              content::WeakDocumentPtr page, base::OnceClosure resume,
-             bool quiet, const content::CopyFromSurfaceResult& copied) {
+             const content::CopyFromSurfaceResult& copied) {
             if (std::exchange(once->data, true)) {
               return;
             }
@@ -1186,21 +1193,22 @@ bool Tab::TakeShot(base::OnceClosure resume, bool quiet) {
               tab->shot_ = copied->bitmap;
               tab->shot_of_ = of;
               tab->shot_at_ = base::TimeTicks::Now();
-              tab->told_ = false;
-              if (!quiet) {
-                tab->TellTaken();
+              if (InBack()) {
+                TellShot(IdOf(tab->contents_.get()), tab->shot_);
               }
               tab->shot_over_.Start(FROM_HERE, kLongestKept,
                                     base::BindOnce(&Tab::DropShot, tab));
               if (awaits) {
                 tab->CoverPlace(*awaits);
               }
+            } else if (awaits) {
+              tab->LetGo();
             }
             std::move(resume).Run();
           },
           weak_.GetWeakPtr(), once, contents_->GetLastCommittedURL(),
           contents_->GetPrimaryMainFrame()->GetWeakDocumentPtr(),
-          std::move(taken), quiet));
+          std::move(taken)));
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
       FROM_HERE,
       base::BindOnce(
@@ -1208,14 +1216,14 @@ bool Tab::TakeShot(base::OnceClosure resume, bool quiet) {
              scoped_refptr<base::RefCountedData<bool>> once,
              base::OnceClosure resume) {
             if (!std::exchange(once->data, true)) {
-              if (tab) {
-                tab->Took();
+              if (tab && tab->Took()) {
+                tab->LetGo();
               }
               std::move(resume).Run();
             }
           },
           weak_.GetWeakPtr(), once, std::move(late)),
-      kLongestShot);
+      longest);
   return true;
 }
 
@@ -1252,12 +1260,10 @@ void Tab::DidStartNavigation(content::NavigationHandle* handle) {
       (!handle->IsSameDocument() || !handle->IsRendererInitiated()) &&
       handle->GetReloadType() == content::ReloadType::NONE) {
     if (handle->IsSameDocument()) {
-      HoldFrames(handle->GetWebContents()->GetPrimaryMainFrame());
+      HoldFrames(contents_->GetPrimaryMainFrame(), true);
     }
-    if (Fresh()) {
-      TellTaken();
-    } else {
-      TakeShot(base::DoNothing(), handle->IsSameDocument());
+    if (!Fresh()) {
+      TakeShot(base::DoNothing(), kLongestPlaceShot);
     }
   }
 }
@@ -1590,7 +1596,7 @@ void Tab::DidGetUserInteraction(const blink::WebInputEvent& event) {
           blink::WebPointerProperties::Button::kLeft &&
       KeepsShots() && hover_.is_valid() &&
       url::IsSameOriginWith(hover_, contents_->GetLastCommittedURL())) {
-    TakeShot(base::DoNothing(), true);
+    TakeShot(base::DoNothing(), kLongestPlaceShot);
   }
 }
 

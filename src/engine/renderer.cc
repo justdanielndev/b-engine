@@ -478,7 +478,7 @@ addEventListener('mousedown', e => {
 })())js";
 
 constexpr base::TimeDelta kLook = base::Milliseconds(16);
-constexpr base::TimeDelta kLongestHold = base::Milliseconds(100);
+constexpr base::TimeDelta kLongestHold = base::Milliseconds(160);
 constexpr int kLooks = 4;
 
 class InPlace : public content::RenderFrameObserver,
@@ -495,7 +495,17 @@ class InPlace : public content::RenderFrameObserver,
   void Hold() {
     if (blink::WebFrameWidget* widget =
             render_frame()->GetWebFrame()->FrameWidget()) {
+      held_at_ = base::TimeTicks::Now();
       widget->Hold(kLongestHold);
+    }
+  }
+
+  void LetGo() {
+    blink::WebFrameWidget* widget =
+        render_frame()->GetWebFrame()->FrameWidget();
+    if (widget && base::TimeTicks::Now() - std::exchange(held_at_, {}) <
+                      kLongestHold) {
+      widget->Hold(base::TimeDelta());
     }
   }
 
@@ -570,6 +580,7 @@ class InPlace : public content::RenderFrameObserver,
   bool next_ = false;
   bool on_ = false;
   GURL at_;
+  base::TimeTicks held_at_;
   int left_ = 0;
   base::OneShotTimer again_;
   mojo::AssociatedRemote<mojom::Arrivals> browser_;
@@ -651,9 +662,12 @@ class Edits : public content::RenderFrameObserver,
     }
   }
 
-  void Hold() override {
-    if (InPlace* place = InPlace::Get(render_frame())) {
+  void Hold(bool on) override {
+    InPlace* place = InPlace::Get(render_frame());
+    if (place && on) {
       place->Hold();
+    } else if (place) {
+      place->LetGo();
     }
   }
 

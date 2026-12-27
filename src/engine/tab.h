@@ -91,7 +91,7 @@ class Tab : public content::WebContentsDelegate,
   void Picture(int width, void* context, EngineImageDone done);
   void Shot(void* context, EngineShotDone done);
   bool KeepShot(base::OnceClosure resume);
-  bool TakeShot(base::OnceClosure resume, bool quiet = false);
+  bool TakeShot(base::OnceClosure resume, base::TimeDelta longest);
   void Drawn();
   std::optional<base::TimeDelta> Took();
   void MovesInPlace();
@@ -209,7 +209,7 @@ class Tab : public content::WebContentsDelegate,
       const GURL& url,
       const blink::mojom::ResourceLoadInfo& info) override;
   bool Fresh() const;
-  void TellTaken();
+  void LetGo();
   void ChangedInPlace(content::NavigationHandle* handle);
   void CoverPlace(base::TimeDelta longest);
   void DidFinishLoad(content::RenderFrameHost* frame,
@@ -279,11 +279,11 @@ class Tab : public content::WebContentsDelegate,
   std::string shield_;
   std::string motion_;
   std::string wanted_;
-  bool told_ = false;
   GURL taking_;
   std::optional<base::TimeDelta> awaits_;
   bool covers_ = false;
   base::OneShotTimer covered_;
+  base::OneShotTimer settles_;
   bool old_ = false;
   base::TimeTicks arrived_at_;
   SkBitmap shot_;

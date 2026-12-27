@@ -17,7 +17,7 @@ interface Edits {
   Wear(string style, bool now);
   Allow(bool free, bool fonts, bool site);
   Holds();
-  Hold();
+  Hold(bool on);
   At(gfx.mojom.PointF point) => (string found);
 };
 

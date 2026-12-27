@@ -150,11 +150,11 @@ void Tell(content::RenderFrameHost* frame,
 
 }
 
-void HoldFrames(content::RenderFrameHost* frame) {
+void HoldFrames(content::RenderFrameHost* frame, bool on) {
   if (frame->IsRenderFrameLive()) {
     mojo::AssociatedRemote<mojom::Edits> edits;
     frame->GetRemoteAssociatedInterfaces()->GetInterface(&edits);
-    edits->Hold();
+    edits->Hold(on);
   }
 }
 

@@ -2333,6 +2333,10 @@ namespace blink {
     'third_party/blink/renderer/core/frame/web_frame_widget_impl.cc': [
         ('void WebFrameWidgetImpl::StopDeferringCommits() {\n',
          'void WebFrameWidgetImpl::Hold(base::TimeDelta longest) {\n'
+         '  if (longest.is_zero()) {\n'
+         '    StopDeferringCommits();\n'
+         '    return;\n'
+         '  }\n'
          '  StartDeferringCommits(longest, '
          'cc::PaintHoldingReason::kViewTransition);\n'
          '}\n\n'
