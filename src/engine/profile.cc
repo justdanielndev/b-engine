@@ -42,6 +42,7 @@
 #include "engine/addons_program.h"
 #include "engine/client.h"
 #include "engine/host.h"
+#include "engine/roads.h"
 #include "engine/tab.h"
 #include "mojo/public/cpp/bindings/self_owned_receiver.h"
 #include "net/base/filename_util.h"
@@ -795,6 +796,7 @@ void EngineClear(EngineText site, bool data, bool cache, double seconds) {
   const base::Time from = seconds > 0
                               ? base::Time::Now() - base::Seconds(seconds)
                               : base::Time();
+  engine::ForgetRoads(domain, from);
   Remover* remover = profile->GetBrowsingDataRemover();
   if (name.empty()) {
     remover->Remove(from, base::Time::Max(), what,

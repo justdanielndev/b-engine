@@ -233,6 +233,8 @@ source_set("library") {
     "push.h",
     "renderer.cc",
     "renderer.h",
+    "roads.cc",
+    "roads.h",
     "room.cc",
     "room.h",
     "route.cc",

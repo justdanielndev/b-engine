@@ -17,6 +17,7 @@
 #include "engine/addons.h"
 #include "engine/engine.h"
 #include "mojo/public/cpp/bindings/receiver_set.h"
+#include "services/network/public/cpp/network_quality_tracker.h"
 #include "services/network/public/mojom/cookie_encryption_provider.mojom.h"
 #include "url/gurl.h"
 #include "url/origin.h"
@@ -50,6 +51,7 @@ class Client : public AddonClient,
               void(scoped_refptr<os_crypt_async::Encryptor>)> callback);
   void Set(EngineSetting setting, bool on);
   void Ready();
+  void WatchLine();
   void Apply(content::WebContents* contents);
   void Rein();
   bool Chosen(std::string_view name) const;
@@ -252,6 +254,10 @@ class Client : public AddonClient,
   std::unique_ptr<device::GeolocationSystemPermissionManager> location_;
   std::unique_ptr<os_crypt_async::OSCryptAsync> crypt_;
   mojo::ReceiverSet<network::mojom::CookieEncryptionProvider> encryptors_;
+  std::unique_ptr<network::NetworkQualityTracker> line_;
+  std::unique_ptr<
+      network::NetworkQualityTracker::RTTAndThroughputEstimatesObserver>
+      line_teller_;
   std::unique_ptr<Profile> normal_;
   std::unique_ptr<Profile> private_;
   std::vector<std::unique_ptr<Profile>> ended_;

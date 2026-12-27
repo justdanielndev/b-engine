@@ -19,6 +19,7 @@
 #include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "engine/ahead.h"
+#include "engine/roads.h"
 #include "engine/engine.h"
 #include "engine/media.h"
 #include "third_party/skia/include/core/SkBitmap.h"
@@ -227,6 +228,7 @@ class Tab : public content::WebContentsDelegate,
   const EngineTab id_;
   std::unique_ptr<content::WebContents> contents_;
   Ahead ahead_{contents_.get()};
+  Road road_{contents_.get()};
   GURL hover_;
   bool fullscreen_ = false;
   bool leaving_ = false;

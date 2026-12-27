@@ -13,6 +13,7 @@
 #include "engine/client.h"
 #include "engine/host.h"
 #include "engine/profile.h"
+#include "engine/roads.h"
 #include "net/base/schemeful_site.h"
 #include "url/gurl.h"
 #include "url/origin.h"
@@ -128,4 +129,5 @@ void EngineForgetVisits() {
   if (profile) {
     profile->visited()->Clear();
   }
+  engine::ForgetRoads("", base::Time());
 }

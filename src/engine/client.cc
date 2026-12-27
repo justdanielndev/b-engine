@@ -40,6 +40,8 @@
 #include "content/public/browser/session_storage_namespace_handle.h"
 #include "content/public/browser/spare_render_process_host_manager.h"
 #include "content/public/browser/download_manager.h"
+#include "content/public/browser/network_quality_observer_factory.h"
+#include "content/public/browser/network_service_instance.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/storage_partition_config.h"
 #include "content/public/browser/url_loader_request_interceptor.h"
@@ -73,6 +75,7 @@
 #include "engine/passkey.h"
 #include "engine/print.h"
 #include "engine/profile.h"
+#include "engine/roads.h"
 #include "engine/room.h"
 #include "engine/sealed.h"
 #include "net/proxy_resolution/proxy_config.h"
@@ -221,6 +224,7 @@ class Parts : public content::BrowserMainParts {
     WatchRoom();
     Host().ready();
     Client::Get()->Ready();
+    Client::Get()->WatchLine();
   }
 
   void PostMainMessageLoopRun() override {
@@ -346,6 +350,7 @@ void Client::Start() {
   location_ = MakeLocation();
   proxy_ = std::make_unique<Proxy>();
   SetUpCertificates();
+  OpenRoads();
   Addons::SetUp();
   SetUpOwn();
   SetUpMedia();
@@ -403,6 +408,9 @@ void Client::EndPrivate() {
 }
 
 void Client::Stop() {
+  line_teller_.reset();
+  line_.reset();
+  KeepRoads();
   ending_.Stop();
   Chip::Get().Stop();
   Addons::TearDown();
@@ -990,6 +998,12 @@ void Client::OnNetworkServiceCreated(
 
 void Client::Ready() {
   content::SpareRenderProcessHostManager::Get().WarmupSpare(profile(false));
+}
+
+void Client::WatchLine() {
+  line_ = std::make_unique<network::NetworkQualityTracker>(
+      base::BindRepeating(&content::GetNetworkService));
+  line_teller_ = content::CreateNetworkQualityObserver(line_.get());
 }
 
 void Client::Renew() {
