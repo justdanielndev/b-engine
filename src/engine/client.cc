@@ -124,6 +124,7 @@ base::FilePath Web() {
 
 constexpr base::TimeDelta kEnding = base::Seconds(1);
 constexpr size_t kLongestMemory = 64;
+constexpr char kForgets[] = "Forgets";
 
 Client* g_client = nullptr;
 
@@ -219,8 +220,7 @@ class Parts : public content::BrowserMainParts {
     Quit() = loop->QuitClosure();
     WatchRoom();
     Host().ready();
-    content::SpareRenderProcessHostManager::Get().WarmupSpare(
-        Client::Get()->profile(false));
+    Client::Get()->Ready();
   }
 
   void PostMainMessageLoopRun() override {
@@ -332,6 +332,7 @@ void Client::Start() {
       {base::MayBlock(), base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
       base::GetDeletePathRecursivelyCallback(Folder().Append("Shared")));
   base::CreateDirectory(Web());
+  keep_session_ = !base::PathExists(Folder().Append(kForgets));
   std::vector<std::pair<os_crypt_async::OSCryptAsync::Precedence,
                         std::unique_ptr<os_crypt_async::KeyProvider>>>
       keys;
@@ -976,10 +977,50 @@ void Client::OnNetworkServiceCreated(
   SetUpNetwork(service);
 }
 
+void Client::Ready() {
+  content::SpareRenderProcessHostManager::Get().WarmupSpare(profile(false));
+}
+
+void Client::Renew() {
+  auto& spares = content::SpareRenderProcessHostManager::Get();
+  if (!spares.GetSpares().empty()) {
+    spares.CleanupSparesForTesting();
+    Ready();
+  }
+}
+
+void Client::KeepSession(bool on) {
+  if (keep_session_ == on) {
+    return;
+  }
+  keep_session_ = on;
+  const base::FilePath file = Folder().Append(kForgets);
+  base::ThreadPool::PostTask(
+      FROM_HERE, {base::MayBlock()},
+      on ? base::BindOnce([](const base::FilePath& file) {
+             base::DeleteFile(file);
+           }, file)
+         : base::BindOnce([](const base::FilePath& file) {
+             base::WriteFile(file, std::string_view());
+           }, file));
+  if (on || !normal_ || Tab::Used()) {
+    return;
+  }
+  ForEachCookies(normal_.get(), [](network::mojom::CookieManager* cookies) {
+    auto which = network::mojom::CookieDeletionFilter::New();
+    which->session_control =
+        network::mojom::CookieDeletionSessionControl::SESSION_COOKIES;
+    cookies->DeleteCookies(std::move(which), base::DoNothing());
+  });
+}
+
 void Client::Set(EngineSetting setting, bool on) {
   switch (setting) {
     case EngineDoNotSell:
-      do_not_sell_ = on;
+      if (do_not_sell_ != on) {
+        do_not_sell_ = on;
+        Renew();
+      }
       break;
     case EngineDarkPages:
       dark_pages_ = on;
@@ -1013,16 +1054,22 @@ void Client::Set(EngineSetting setting, bool on) {
       keep_shot_ = on;
       return;
     case EngineDisguise:
-      disguise_ = on;
+      if (disguise_ != on) {
+        disguise_ = on;
+        Renew();
+      }
       return;
     case EngineHideFonts:
-      HideFonts(on);
+      if (HidesFonts() != on) {
+        HideFonts(on);
+        Renew();
+      }
       return;
     case EngineStill:
       still_ = on;
       break;
     case EngineKeepSession:
-      keep_session_ = on;
+      KeepSession(on);
       return;
     case EngineLocalPasskeys:
       Chip::Get().Allow(on);

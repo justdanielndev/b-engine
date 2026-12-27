@@ -40,6 +40,7 @@ class Tab : public content::WebContentsDelegate,
                           content::BrowserContext* context,
                           std::string_view saved);
   static bool Uses(content::BrowserContext* context);
+  static bool Used();
   static EngineTab OpenIn(const content::StoragePartitionConfig& space,
                           content::BrowserContext* context);
   static EngineTab Adopt(std::unique_ptr<content::WebContents> contents);

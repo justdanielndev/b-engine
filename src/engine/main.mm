@@ -442,6 +442,12 @@ bool engine::FindBundles(int up) {
   return true;
 }
 
+void EngineWarm(void) {
+  if (engine::FindBundles(2)) {
+    engine::Warm();
+  }
+}
+
 int EngineRun(const EngineHost* host) {
   static bool used = false;
   if (used || !NSThread.isMainThread || !engine::SetHost(host)) {
@@ -473,12 +479,12 @@ int EngineRun(const EngineHost* host) {
 extern "C" ENGINE_EXPORT int EngineChild(int argc, const char** argv) {
   for (int i = 1; i < argc; ++i) {
     if (std::string_view(argv[i]) == "--back") {
+      [EngineApplication sharedApplication];
       EngineHost host = {};
       if (!engine::ReadStart(host) || !engine::SetHost(&host) ||
           !engine::KeyFits()) {
         return 1;
       }
-      [EngineApplication sharedApplication];
       [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
       return engine::Run(1, argv);
     }

@@ -15,7 +15,7 @@ STRUCTS = {name: [f.strip() for f in body.split(';') if f.strip()]
 DONES = dict(re.findall(r'typedef void \(\*(Engine\w+)\)\(([^)]*)\);', text))
 WAITS = {'want'}
 FACTS = {'changed': 'tab, changes', 'opened': 'tab, 0'}
-HAND = {'EngineRun', 'EngineQuit', 'EngineView', 'EngineShot'}
+HAND = {'EngineRun', 'EngineWarm', 'EngineQuit', 'EngineView', 'EngineShot'}
 WHOLE = {'bool', 'int32_t', 'uint32_t', 'int64_t', 'uint64_t', 'size_t',
          'EngineTab', 'EngineRequest'} | ENUMS
 
@@ -111,7 +111,7 @@ for ret, name, args in re.findall(
 
 with open(names, 'w') as out:
     for _, name, _ in calls:
-        if name not in ('EngineRun', 'EngineQuit'):
+        if name not in ('EngineRun', 'EngineWarm', 'EngineQuit'):
             out.write(f'#define {name} Near{name}\n')
     out.write('#define EngineQuit NearEngineQuit\n')
 
@@ -128,11 +128,11 @@ def spelled(args):
 
 with open(opened, 'w') as out:
     for _, name, _ in calls:
-        if name != 'EngineRun':
+        if name not in ('EngineRun', 'EngineWarm'):
             out.write(f'#undef {name}\n')
     out.write('extern "C" {\n')
     for ret, name, args in calls:
-        if name != 'EngineRun':
+        if name not in ('EngineRun', 'EngineWarm'):
             out.write(f'ENGINE_EXPORT {ret} {name}({spelled(args)});\n')
     out.write('}\n')
 

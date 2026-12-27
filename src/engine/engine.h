@@ -423,6 +423,7 @@ typedef struct {
 typedef void (*EngineImageDone)(void* _Nullable context, EngineText png);
 typedef void (*EngineTextDone)(void* _Nullable context, EngineText text);
 
+ENGINE_EXPORT void EngineWarm(void);
 ENGINE_EXPORT int EngineRun(const EngineHost* _Nonnull host);
 ENGINE_EXPORT void EngineQuit(void);
 ENGINE_EXPORT EngineTab EngineOpen(bool secret);

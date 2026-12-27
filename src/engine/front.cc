@@ -1,5 +1,6 @@
 #include "engine/front.h"
 
+#include <fcntl.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -63,28 +64,44 @@ constexpr size_t kMostLosses = 5;
 
 bool g_early = false;
 
-bool Launch() {
+base::ScopedFD& Warmed() {
+  static base::NoDestructor<base::ScopedFD> pipe;
+  return *pipe;
+}
+
+base::ScopedFD Spawn() {
   int ends[2];
   if (pipe(ends) != 0) {
-    return false;
+    return {};
   }
   base::ScopedFD out(ends[0]);
   base::ScopedFD in(ends[1]);
+  fcntl(in.get(), F_SETFD, FD_CLOEXEC);
+#if BUILDFLAG(IS_MAC)
+  fcntl(in.get(), F_SETNOSIGPIPE, 1);
+#endif
   base::LaunchOptions options;
   options.fds_to_remap.emplace_back(out.get(), STDIN_FILENO);
   base::CommandLine line(BackProgram());
   line.AppendSwitch(kBack);
-  if (!base::LaunchProcess(line, options).IsValid()) {
-    return false;
-  }
-  out.reset();
+  return base::LaunchProcess(line, options).IsValid() ? std::move(in)
+                                                      : base::ScopedFD();
+}
+
+bool Launch() {
   Words words;
   words.Text(Folder().value());
   words.Text(Languages());
   words.Text(base::as_string_view(base::span(FileKey())));
   const mojo_base::BigBuffer raw = words.Take();
-  return base::WriteFileDescriptor(in.get(),
-                                   base::span<const uint8_t>(raw));
+  base::ScopedFD warm = std::exchange(Warmed(), base::ScopedFD());
+  if (warm.is_valid() && base::WriteFileDescriptor(
+                             warm.get(), base::span<const uint8_t>(raw))) {
+    return true;
+  }
+  const base::ScopedFD in = Spawn();
+  return in.is_valid() && base::WriteFileDescriptor(
+                              in.get(), base::span<const uint8_t>(raw));
 }
 
 class Link : public mojom::Front {
@@ -458,10 +475,18 @@ bool InFront() {
   return g_front;
 }
 
+void Warm() {
+  if (!Warmed().is_valid()) {
+    Warmed() = Spawn();
+  }
+}
+
 void StartEarly() {
-  g_early =
-      !mojo::NamedPlatformChannel::ConnectToServer(LinkName()).is_valid() &&
-      Launch();
+  if (mojo::NamedPlatformChannel::ConnectToServer(LinkName()).is_valid()) {
+    Warmed().reset();
+  } else {
+    g_early = Launch();
+  }
 }
 
 int RunFront(int argc, const char** argv) {

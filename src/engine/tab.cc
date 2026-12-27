@@ -472,7 +472,14 @@ EngineTab Tab::Reopen(const content::StoragePartitionConfig& space,
   return id;
 }
 
+bool g_used = false;
+
+bool Tab::Used() {
+  return g_used;
+}
+
 EngineTab Tab::Adopt(std::unique_ptr<content::WebContents> contents) {
+  g_used = true;
   static EngineTab next = 1 + base::RandGenerator(kTabs);
   EngineTab id = next++;
   ShowView(contents.get());

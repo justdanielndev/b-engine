@@ -49,6 +49,7 @@ class Client : public AddonClient,
   void Unlock(base::OnceCallback<
               void(scoped_refptr<os_crypt_async::Encryptor>)> callback);
   void Set(EngineSetting setting, bool on);
+  void Ready();
   void Apply(content::WebContents* contents);
   void Rein();
   bool Chosen(std::string_view name) const;
@@ -239,6 +240,9 @@ class Client : public AddonClient,
   void GetEncryptor(GetEncryptorCallback callback) override;
 
  private:
+  void Renew();
+  void KeepSession(bool on);
+
   std::unique_ptr<device::GeolocationSystemPermissionManager> location_;
   std::unique_ptr<os_crypt_async::OSCryptAsync> crypt_;
   mojo::ReceiverSet<network::mojom::CookieEncryptionProvider> encryptors_;
