@@ -108,9 +108,22 @@ void Mark(bool on) {
                                    Marker(), on));
 }
 
+GURL Undotted(const GURL& url) {
+  const std::string host(url.GetHost());
+  if (host.size() < 2 || !host.ends_with('.')) {
+    return url;
+  }
+  const std::string bare = host.substr(0, host.size() - 1);
+  GURL::Replacements change;
+  change.SetHostStr(bare);
+  return url.ReplaceComponents(change);
+}
+
 std::string SiteOf(const GURL& url) {
   return url.SchemeIsHTTPOrHTTPS()
-             ? std::string(net::SchemefulSite(url).GetURL().GetHost())
+             ? std::string(base::TrimString(
+                   net::SchemefulSite(Undotted(url)).GetURL().GetHost(), ".",
+                   base::TRIM_TRAILING))
              : std::string();
 }
 

@@ -295,6 +295,10 @@ void Picking::Found(content::GlobalRenderFrameHostId id,
       }
     }
   }
+  found->Set("site", frame->GetLastCommittedOrigin()
+                         .GetTupleOrPrecursorTupleIfOpaque()
+                         .GetURL()
+                         .spec());
   found->Set("chosen", chosen);
   std::string text = base::WriteJson(*found).value_or(std::string());
   if (text != found_) {
