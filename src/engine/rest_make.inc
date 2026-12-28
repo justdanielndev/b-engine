@@ -1,5 +1,9 @@
 ROB(EntryName, PerformanceEntry, name_)
 ROB(EntryStart, PerformanceEntry, start_time_)
+ROB(ShownAt, PerformanceElementTiming, render_time_)
+ROB(ToldLine, LocationReportBody, line_number_)
+ROB(ToldColumn, LocationReportBody, column_number_)
+ROB(CastSeen, PresentationRequest, availability_)
 ROB(EntryLong, PerformanceEntry, duration_)
 ROB(EntryPaint, PerformanceEntry, paint_timing_info_)
 ROB(ResInfo, PerformanceResourceTiming, info_)
@@ -372,6 +376,81 @@ bool KeepKind(std::string_view kind, ScriptWrappable* native, Sack& o) {
       o.S(String());
     return true;
   }
+  if (kind == "OffscreenCanvas") {
+    auto* one =
+        static_cast<OffscreenCanvas*>(static_cast<EventTarget*>(native));
+    if (one->RenderingContext() || one->IsNeutered())
+      return false;
+    o.N(one->width());
+    o.N(one->height());
+    return true;
+  }
+  if (kind == "Report") {
+    auto* one = static_cast<Report*>(native);
+    o.S(one->type());
+    o.S(one->url());
+    o.W(one->body());
+    return true;
+  }
+  if (kind.ends_with("ReportBody")) {
+    auto* one = static_cast<LocationReportBody*>(native);
+    o.S(one->sourceFile());
+    o.N(one->lineNumber() ? *one->lineNumber() : -1.);
+    o.N(one->columnNumber() ? *one->columnNumber() : -1.);
+    if (kind[0] == 'P') {
+      auto* its = static_cast<PermissionsPolicyViolationReportBody*>(native);
+      for (const String& s :
+           {its->featureId(), its->message(), its->disposition(),
+            its->allowAttribute(), its->srcAttribute()})
+        o.S(s);
+    } else if (kind[0] == 'I') {
+      auto* its = static_cast<InterventionReportBody*>(native);
+      o.S(its->id());
+      o.S(its->message());
+    } else {
+      auto* its = static_cast<DeprecationReportBody*>(native);
+      o.S(its->id());
+      o.S(its->message());
+      o.N(its->AnticipatedRemoval()
+              ? its->AnticipatedRemoval()->InMillisecondsFSinceUnixEpoch()
+              : -1.);
+    }
+    return true;
+  }
+  if (kind == "PresentationRequest") {
+    auto* one = static_cast<PresentationRequest*>(native);
+    auto* seen = (one->*Get(CastSeen())).Get();
+    o.W(seen && g_keeping->ids.contains(static_cast<ScriptWrappable*>(
+                    static_cast<EventTarget*>(seen)))
+            ? static_cast<ScriptWrappable*>(static_cast<EventTarget*>(seen))
+            : nullptr);
+    for (const KURL& url : one->Urls())
+      o.S(url.GetString());
+    return true;
+  }
+  if (kind == "PresentationAvailability") {
+    auto* one = static_cast<PresentationAvailability*>(
+        static_cast<EventTarget*>(native));
+    o.N(one->value());
+    for (const KURL& url : one->Urls())
+      o.S(url.GetString());
+    return true;
+  }
+  if (kind == "KeyboardLayoutMap") {
+    for (const auto& one : static_cast<KeyboardLayoutMap*>(native)->Map()) {
+      o.S(one.key);
+      o.S(one.value);
+    }
+    return true;
+  }
+  if (kind == "TimeRanges") {
+    auto* one = static_cast<TimeRanges*>(native);
+    for (unsigned n = 0; n < one->length(); ++n) {
+      o.N(one->start(n, IGNORE_EXCEPTION));
+      o.N(one->end(n, IGNORE_EXCEPTION));
+    }
+    return true;
+  }
   if (kind == "IdleDeadline") {
     o.N(static_cast<IdleDeadline*>(native)->didTimeout());
     return true;
@@ -580,6 +659,25 @@ bool KeepKind(std::string_view kind, ScriptWrappable* native, Sack& o) {
     base();
     return true;
   }
+  if (kind == "PerformanceElementTiming") {
+    base();
+    auto* one = static_cast<PerformanceElementTiming*>(entry);
+    auto* r = one->intersectionRect();
+    o.S(one->url());
+    for (double n :
+         {r->x(), r->y(), r->width(), r->height(), one->loadTime(),
+          one->renderTime(), static_cast<double>(one->naturalWidth()),
+          static_cast<double>(one->naturalHeight())})
+      o.N(n);
+    o.S(one->identifier());
+    o.S(one->id());
+    Element* element = one->element();
+    if (element && !g_keeping->ids.contains(static_cast<ScriptWrappable*>(
+                       static_cast<Node*>(element))))
+      element = nullptr;
+    o.W(static_cast<ScriptWrappable*>(static_cast<Node*>(element)));
+    return true;
+  }
   if (kind == "LargestContentfulPaint") {
     base();
     auto* one = static_cast<LargestContentfulPaint*>(entry);
@@ -708,8 +806,16 @@ bool KeepKind(std::string_view kind, ScriptWrappable* native, Sack& o) {
     auto* one = static_cast<PerformanceResourceTiming*>(entry);
     o.S(one->*Get(ResKind()));
     o.N((one->*Get(ResZero())).since_origin().InMicroseconds());
-    auto bytes =
-        mojom::blink::ResourceTimingInfo::Serialize(&(one->*Get(ResInfo())));
+    auto info = (one->*Get(ResInfo())).Clone();
+    for (String* words :
+         {&info->name, &info->alpn_negotiated_protocol, &info->connection_info,
+          &info->content_type, &info->content_encoding})
+      if (words->IsNull())
+        *words = g_empty_string;
+    if (info->timing && !info->timing->connect_timing)
+      info->timing->connect_timing =
+          network::mojom::blink::LoadTimingInfoConnectTiming::New();
+    auto bytes = mojom::blink::ResourceTimingInfo::Serialize(&info);
     o.S(Bytes(bytes));
     o.N(kind == "PerformanceNavigationTiming"
             ? static_cast<int>(static_cast<PerformanceNavigationTiming*>(entry)
@@ -782,6 +888,85 @@ ScriptWrappable* OpenKind(std::string_view kind,
       for (unsigned n = 0; n < raw.length(); ++n)
         bytes.push_back(raw[n]);
       one->*Get(ReqBytes()) = SharedBuffer::Create(bytes);
+    }
+    return one;
+  }
+  if (kind == "OffscreenCanvas") {
+    const double w = o.N(), h = o.N();
+    return static_cast<EventTarget*>(MakeGarbageCollected<OffscreenCanvas>(
+        window, gfx::Size(w, h), 0, 0, kInvalidDOMNodeId));
+  }
+  if (kind == "Report") {
+    const String type = o.S(), url = o.S();
+    return MakeGarbageCollected<Report>(type, url,
+                                        static_cast<ReportBody*>(o.W()));
+  }
+  if (kind.ends_with("ReportBody")) {
+    const String file = o.S();
+    const double line = o.N(), column = o.N();
+    LocationReportBody* one = nullptr;
+    if (kind[0] == 'P') {
+      String s[5];
+      for (String& each : s)
+        each = o.S();
+      auto* its = MakeGarbageCollected<PermissionsPolicyViolationReportBody>(
+          s[0], s[1], s[2], s[3], s[4], window);
+      const_cast<String&>(its->message()) = s[1];
+      one = its;
+    } else if (kind[0] == 'I') {
+      const String id = o.S(), words = o.S();
+      one = MakeGarbageCollected<InterventionReportBody>(id, words, window);
+    } else {
+      const String id = o.S(), words = o.S();
+      const double gone = o.N();
+      one = MakeGarbageCollected<DeprecationReportBody>(
+          id,
+          gone < 0 ? std::nullopt
+                   : std::make_optional(
+                         base::Time::FromMillisecondsSinceUnixEpoch(gone)),
+          words, window);
+    }
+    const_cast<String&>(one->sourceFile()) = file;
+    const_cast<std::optional<uint32_t>&>(one->*Get(ToldLine())) =
+        line < 0 ? std::nullopt
+                 : std::make_optional(static_cast<uint32_t>(line));
+    const_cast<std::optional<uint32_t>&>(one->*Get(ToldColumn())) =
+        column < 0 ? std::nullopt
+                   : std::make_optional(static_cast<uint32_t>(column));
+    return one;
+  }
+  if (kind == "PresentationRequest" || kind == "PresentationAvailability") {
+    ScriptWrappable* seen = nullptr;
+    bool there = false;
+    if (kind == "PresentationRequest")
+      seen = o.W();
+    else
+      there = o.N();
+    Vector<KURL> urls;
+    while (o.at < o.data->Length())
+      urls.push_back(KURL(o.S()));
+    if (kind == "PresentationAvailability")
+      return static_cast<EventTarget*>(
+          PresentationAvailability::Take(window, urls, there));
+    auto* one = MakeGarbageCollected<PresentationRequest>(window, urls);
+    if (seen)
+      one->*Get(CastSeen()) = static_cast<PresentationAvailability*>(
+          static_cast<EventTarget*>(seen));
+    return static_cast<EventTarget*>(one);
+  }
+  if (kind == "KeyboardLayoutMap") {
+    HashMap<String, String> all;
+    while (o.at < o.data->Length()) {
+      const String key = o.S();
+      all.Set(key, o.S());
+    }
+    return MakeGarbageCollected<KeyboardLayoutMap>(all);
+  }
+  if (kind == "TimeRanges") {
+    auto* one = MakeGarbageCollected<TimeRanges>();
+    while (o.at < o.data->Length()) {
+      const double from = o.N();
+      one->Add(from, o.N());
     }
     return one;
   }
@@ -965,7 +1150,18 @@ ScriptWrappable* OpenKind(std::string_view kind,
         paint, window, 1);
   else if (kind == "VisibilityStateEntry")
     entry = MakeGarbageCollected<VisibilityStateEntry>(name, start, window, 1);
-  else if (kind == "LargestContentfulPaint") {
+  else if (kind == "PerformanceElementTiming") {
+    const String url = o.S();
+    double n[8];
+    for (double& each : n)
+      each = o.N();
+    const AtomicString called = o.A(), id = o.A();
+    auto* one = MakeGarbageCollected<PerformanceElementTiming>(
+        name, url, gfx::RectF(n[0], n[1], n[2], n[3]), n[4], called, n[6], n[7],
+        id, static_cast<Element*>(static_cast<Node*>(o.W())), window);
+    one->*Get(ShownAt()) = n[5];
+    entry = one;
+  } else if (kind == "LargestContentfulPaint") {
     const double size = o.N(), load = o.N();
     const AtomicString id = o.A();
     const String url = o.S();
@@ -1242,6 +1438,29 @@ void DoCall(const v8::FunctionCallbackInfo<v8::Value>& info) {
       const_cast<Member<MessagePort>&>(channel->*Get(ChannelOne())) = port;
     return;
   }
+  if (kind == "list") {
+    auto* one = MakeGarbageCollected<DOMStringList>();
+    auto all = info[2].As<v8::Array>();
+    for (uint32_t n = 0; n < all->Length(); ++n)
+      one->Append(ToCoreString(
+          isolate, all->Get(context, n).ToLocalChecked().As<v8::String>()));
+    return info.GetReturnValue().Set(
+        one->ToV8(ScriptState::ForCurrentRealm(isolate)));
+  }
+  if (kind == "ended") {
+    auto* on =
+        static_cast<Element*>(static_cast<Node*>(Behind(isolate, info[1])));
+    auto* effect = MakeGarbageCollected<KeyframeEffect>(
+        on,
+        MakeGarbageCollected<StringKeyframeEffectModel>(StringKeyframeVector()),
+        Timing());
+    return info.GetReturnValue().Set(
+        static_cast<ScriptWrappable*>(
+            static_cast<EventTarget*>(MakeGarbageCollected<CSSAnimation>(
+                window, &on->GetDocument().Timeline(), effect, 0,
+                ToCoreString(isolate, info[2].As<v8::String>()))))
+            ->ToV8(ScriptState::ForCurrentRealm(isolate)));
+  }
   if (kind == "ruled")
     return info.GetReturnValue().Set(
         (static_cast<FontFace*>(Behind(isolate, info[1]))->*Get(FaceRule()))
@@ -1256,9 +1475,10 @@ void DoCall(const v8::FunctionCallbackInfo<v8::Value>& info) {
     for (auto& ear : AllSignalEars())
       if (ear->signal == signal && ear->target && ear->listener)
         ++ears;
-    return info.GetReturnValue().Set(
-        std::max(0, static_cast<int>((signal->*Get(StopCalls())).size()) -
-                        ears - (g_credentials ? 1 : 0)));
+
+    return info.GetReturnValue().Set(std::max(
+        0, static_cast<int>((signal->*Get(StopCalls())).size()) - ears -
+               TasksStoppedBy(signal) - (g_credentials ? 1 : 0)));
   }
   if (kind == "started")
     return info.GetReturnValue().Set(

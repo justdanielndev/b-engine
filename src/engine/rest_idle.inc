@@ -26,10 +26,11 @@ struct IdleCall {
   friend auto Get(IdleCall);
 };
 template struct RobI<IdleCall, &WindowIdleTasksManager::V8IdleTask::callback_>;
-struct IdleNumber {
-  friend auto Get(IdleNumber);
+struct IdleIds {
+  friend auto Get(IdleIds);
 };
-template struct RobI<IdleNumber, &WindowIdleTasksManager::V8IdleTask::id_>;
+template struct RobI<IdleIds,
+                     &WindowIdleTasksManager::web_exposed_ids_to_callback_ids_>;
 struct IdleAsk {
   friend auto Get(IdleAsk);
 };
@@ -52,9 +53,11 @@ R Ask(WindowIdleTasksManager* manager,
 int KeepIdle(LocalDOMWindow* window,
              std::vector<std::pair<int, v8::Local<v8::Object>>>& all) {
   auto& manager = WindowIdleTasksManager::From(*window);
-  for (auto& one : (*(manager.*Get(IdleHolder()))).*Get(IdleTasks()))
-    all.emplace_back(Of(one.value.Get(), Get(IdleNumber())),
-                     Of(one.value.Get(), Get(IdleCall()))->CallbackObject());
+  auto& tasks = (*(manager.*Get(IdleHolder()))).*Get(IdleTasks());
+  for (auto& [id, place] : manager.*Get(IdleIds()))
+    if (auto one = tasks.find(place); one != tasks.end() && one->value)
+      all.emplace_back(id,
+                       Of(one->value.Get(), Get(IdleCall()))->CallbackObject());
   return manager.*Get(IdleLast());
 }
 

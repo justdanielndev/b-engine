@@ -204,6 +204,136 @@ void OpenCustom(ScriptState* state,
   }
 }
 
+struct HushOf final : GarbageCollected<HushOf> {
+  void Trace(Visitor*) const {}
+  String src;
+  int ready = -1;
+  bool plays = false;
+  base::TimeTicks since = base::TimeTicks::Now();
+};
+using HushList = GCedHeapHashMap<WeakMember<Node>, Member<HushOf>>;
+HushList& Hushed() {
+  static base::NoDestructor<Persistent<HushList>> all(
+      MakeGarbageCollected<HushList>());
+  return **all;
+}
+
+void KeepHushed(const std::vector<Node*>& nodes, base::Pickle& out) {
+  std::vector<std::pair<int, String>> ended;
+  for (size_t n = 0; n < nodes.size(); ++n) {
+    if (!nodes[n]->IsElementNode() || !nodes[n]->GetDocument().GetFrame())
+      continue;
+    if (auto* image = DynamicTo<HTMLImageElement>(nodes[n])) {
+      if (image->complete() && !image->currentSrc().empty())
+        ended.emplace_back(n, image->currentSrc());
+    } else if (IsA<HTMLLinkElement>(nodes[n]) ||
+               IsA<HTMLStyleElement>(nodes[n]) ||
+               IsA<HTMLScriptElement>(nodes[n]) ||
+               IsA<SVGImageElement>(nodes[n]) ||
+               IsA<HTMLInputElement>(nodes[n]))
+      ended.emplace_back(n, String());
+  }
+  out.WriteInt(ended.size());
+  for (auto& [n, src] : ended) {
+    out.WriteInt(n);
+    Put(out, src);
+  }
+}
+
+void OpenHushed(base::PickleIterator& in) {
+  for (int n = TakeInt(in); n > 0; --n) {
+    Node* node = Saved().nodes->at(TakeInt(in));
+    auto* one = MakeGarbageCollected<HushOf>();
+    CHECK(Take(in, one->src));
+    Hushed().Set(node, one);
+  }
+}
+
+ROB(MovesNow, CSSAnimations, running_animations_)
+template <typename T>
+struct MoveEvents {
+  friend AnimationEffect::EventDelegate* NewMoveEvents(
+      Element* on,
+      const AtomicString& name,
+      Timing::Phase phase,
+      std::optional<double> round) {
+    return MakeGarbageCollected<T>(on, name, phase, round);
+  }
+};
+AnimationEffect::EventDelegate* NewMoveEvents(Element*,
+                                              const AtomicString&,
+                                              Timing::Phase,
+                                              std::optional<double>);
+template struct MoveEvents<CSSAnimations::AnimationEventDelegate>;
+using MoveList =
+    std::remove_reference_t<decltype(std::declval<CSSAnimations&>().*
+                                     Get(MovesNow()))>;
+Element* PartOf(Element* element, int part) {
+  return part ? element->GetPseudoElement(part == 1 ? kPseudoIdBefore
+                                                    : kPseudoIdAfter)
+              : element;
+}
+
+void KeepMoves(const std::vector<Node*>& nodes, base::Pickle& out) {
+  std::vector<std::tuple<int, int, const MoveList*>> all;
+  for (size_t n = 0; n < nodes.size(); ++n)
+    if (auto* element = DynamicTo<Element>(nodes[n]);
+        element && element->GetDocument().GetFrame())
+      for (int part = 0; part < 3; ++part)
+        if (Element* on = PartOf(element, part);
+            on && on->GetElementAnimations())
+          if (auto& list =
+                  on->GetElementAnimations()->CssAnimations().*Get(MovesNow());
+              !list.empty())
+            all.emplace_back(n, part, &list);
+  out.WriteInt(all.size());
+  for (auto& [n, part, list] : all) {
+    out.WriteInt(n);
+    out.WriteInt(part);
+    out.WriteInt(list->size());
+    for (auto& one : *list) {
+      auto now = one->animation->TimelineInternal() ==
+                         &nodes[n]->GetDocument().Timeline()
+                     ? one->animation->CurrentTimeInternal()
+                     : std::nullopt;
+      Put(out, one->name);
+      out.WriteBool(now.has_value());
+      out.WriteDouble(now ? now->InMillisecondsF() : 0);
+      out.WriteBool(one->animation->Paused());
+    }
+  }
+}
+
+void OpenMoves(base::PickleIterator& in) {
+  for (int n = TakeInt(in); n > 0; --n) {
+    auto* element = To<Element>(Saved().nodes->at(TakeInt(in)).Get());
+    Element* on = PartOf(element, TakeInt(in));
+    auto* list =
+        on && on->GetElementAnimations()
+            ? &(on->GetElementAnimations()->CssAnimations().*Get(MovesNow()))
+            : nullptr;
+    for (int m = 0, count = TakeInt(in); m < count; ++m) {
+      String name;
+      bool has, still;
+      double when;
+      CHECK(Take(in, name) && in.ReadBool(&has) && in.ReadDouble(&when) &&
+            in.ReadBool(&still));
+      if (!has || !list || m >= static_cast<int>(list->size()) ||
+          (*list)[m]->name != name)
+        continue;
+      Animation* one = (*list)[m]->animation;
+      one->setCurrentTime(MakeGarbageCollected<V8CSSNumberish>(when),
+                          IGNORE_EXCEPTION);
+      if (still && !one->Paused())
+        one->pause(IGNORE_EXCEPTION);
+      if (AnimationEffect* effect = one->effect())
+        effect->SetEventDelegate(NewMoveEvents(on, AtomicString(name),
+                                               effect->GetPhase(),
+                                               effect->CurrentIteration()));
+    }
+  }
+}
+
 String RulesOf(CSSStyleSheet* sheet) {
   StringBuilder all;
   for (unsigned n = 0; n < sheet->length(); ++n) {
@@ -313,7 +443,10 @@ void KeepParts(const std::vector<Node*>& nodes,
     out.WriteBool(one->muted());
     out.WriteDouble(one->playbackRate());
     out.WriteBool(one->paused());
+    out.WriteInt(one->getReadyState());
   }
+  KeepHushed(nodes, out);
+  KeepMoves(nodes, out);
   out.WriteInt(scopes.size());
   for (auto& [n, scope] : scopes) {
     out.WriteInt(n);
@@ -375,12 +508,29 @@ void OpenParts(base::PickleIterator& in) {
     bool muted, paused;
     CHECK(in.ReadDouble(&when) && in.ReadDouble(&loud) && in.ReadBool(&muted) &&
           in.ReadDouble(&fast) && in.ReadBool(&paused));
+    auto* hush = MakeGarbageCollected<HushOf>();
+    hush->ready = TakeInt(in);
+    hush->plays = !paused;
+    Hushed().Set(one, hush);
     one->setVolume(loud, IGNORE_EXCEPTION);
     one->setMuted(muted);
     one->setPlaybackRate(fast, IGNORE_EXCEPTION);
     one->setCurrentTime(when);
     if (!paused)
       std::ignore = one->Play();
+  }
+  OpenHushed(in);
+  Saved().moves = in;
+  for (int n = TakeInt(in); n > 0; --n) {
+    TakeInt(in);
+    TakeInt(in);
+    for (int m = TakeInt(in); m > 0; --m) {
+      String name;
+      bool a, b;
+      double c;
+      CHECK(Take(in, name) && in.ReadBool(&a) && in.ReadDouble(&c) &&
+            in.ReadBool(&b));
+    }
   }
   Saved().scopes = in;
   for (int n = TakeInt(in); n > 0; --n) {

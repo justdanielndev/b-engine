@@ -18,6 +18,8 @@
 #include "base/synchronization/waitable_event.h"
 #include "engine/rest_ear.h"
 #include "engine/rest_memory.h"
+
+#include "base/debug/stack_trace.h"
 #include "services/network/public/mojom/content_security_policy.mojom-blink.h"
 #include "third_party/blink/public/common/messaging/message_port_channel.h"
 #include "third_party/blink/public/common/messaging/message_port_descriptor.h"
@@ -261,6 +263,44 @@
 #include "third_party/blink/renderer/modules/service_worker/service_worker_container.h"
 #include "third_party/blink/renderer/modules/wake_lock/wake_lock_sentinel.h"
 #include "third_party/blink/renderer/core/scheduler/idle_deadline.h"
+#include "third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.h"
+#include "third_party/blink/renderer/core/dom/tree_walker.h"
+#include "third_party/blink/renderer/core/dom/node_iterator.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_tree_walker.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_node_iterator.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_node_filter.h"
+#include "third_party/blink/renderer/platform/heap/collection_support/heap_hash_map.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_union_cssnumericvalue_double.h"
+#include "third_party/blink/renderer/core/dom/pseudo_element.h"
+#include "third_party/blink/renderer/core/svg/svg_image_element.h"
+#include "third_party/blink/renderer/core/html/html_script_element.h"
+#include "third_party/blink/renderer/core/html/html_image_element.h"
+#include "third_party/blink/renderer/core/animation/element_animations.h"
+#include "third_party/blink/renderer/core/animation/css/css_animations.h"
+#include "third_party/blink/renderer/platform/heap/collection_support/heap_hash_set.h"
+#include "third_party/blink/renderer/core/frame/external.h"
+#include "third_party/blink/renderer/modules/screen_orientation/screen_orientation.h"
+#include "third_party/blink/renderer/modules/screen_orientation/screen_screen_orientation.h"
+#include "third_party/blink/renderer/core/animation/css/css_animation.h"
+#include "third_party/blink/renderer/core/animation/keyframe_effect.h"
+#include "third_party/blink/renderer/core/animation/keyframe_effect_model.h"
+#include "third_party/blink/renderer/core/animation/document_timeline.h"
+#include "third_party/blink/renderer/core/dom/dom_string_list.h"
+#include "third_party/blink/renderer/core/frame/deprecation/deprecation_report_body.h"
+#include "third_party/blink/renderer/core/frame/intervention_report_body.h"
+#include "third_party/blink/renderer/core/frame/permissions_policy_violation_report_body.h"
+#include "third_party/blink/renderer/core/frame/report.h"
+#include "third_party/blink/renderer/core/geolocation/geo_notifier_v8.h"
+#include "third_party/blink/renderer/core/geolocation/geolocation.h"
+#include "third_party/blink/renderer/core/geolocation/geolocation_watchers.h"
+#include "third_party/blink/renderer/core/html/time_ranges.h"
+#include "third_party/blink/renderer/core/timing/performance_element_timing.h"
+#include "third_party/blink/renderer/modules/keyboard/keyboard_layout_map.h"
+#include "third_party/blink/renderer/modules/presentation/presentation_availability.h"
+#include "third_party/blink/renderer/modules/presentation/presentation_request.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_position_callback.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_position_error_callback.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_position_options.h"
 #include "third_party/blink/renderer/core/streams/miscellaneous_operations.h"
 #include "third_party/blink/renderer/core/streams/queue_with_sizes.h"
 #include "third_party/blink/renderer/core/streams/read_request.h"
@@ -455,6 +495,16 @@ base::UnguessableToken OtherEnd(const base::UnguessableToken& one) {
   return Ends::Get().Other(one);
 }
 
+}
+
+using TimedOnes = GCedHeapHashSet<WeakMember<const Element>>;
+TimedOnes& TimedBefore() {
+  static base::NoDestructor<Persistent<TimedOnes>> all(
+      MakeGarbageCollected<TimedOnes>());
+  return **all;
+}
+bool WasTimed(const Element* element) {
+  return element && TimedBefore().Contains(element);
 }
 
 int FlowAsks(v8::Isolate*,
@@ -928,7 +978,7 @@ struct Opened {
   int size = 0;
   std::string url;
   std::set<std::string> frames;
-  base::PickleIterator in;
+  STACK_ALLOCATED_IGNORE("") base::PickleIterator in;
   std::unique_ptr<base::Pickle> pickle;
   int opening = -1;
   bool done = false, finished = false;
@@ -944,13 +994,15 @@ struct Opened {
   String formats;
   int formats_at = 0, formats_count = 0, loaded_at = 0, loaded_count = 0;
   std::vector<int> away;
-  base::PickleIterator scopes;
+  STACK_ALLOCATED_IGNORE("") base::PickleIterator scopes;
+  STACK_ALLOCATED_IGNORE("") base::PickleIterator moves;
   std::vector<int> contexts, owners;
   std::map<int, Persistent<HTMLIFrameElement>> stand_ins;
   std::vector<v8::Global<v8::Object>> tasks;
   std::vector<std::vector<std::string>> allowed;
   std::vector<std::string> addresses;
   std::vector<bool> firsts;
+  std::vector<std::string> written;
   std::vector<v8::Global<v8::Data>> values;
   std::vector<String> texts;
   int left = 0;
@@ -1071,6 +1123,11 @@ ScriptWrappable* NativeOf(int id) {
         return window->customElements();
       case 9:
         return GlobalCrypto::crypto(*window);
+      case 10:
+        return window->external();
+      case 11:
+        return static_cast<EventTarget*>(
+            ScreenScreenOrientation::orientation(*window->screen()));
       default:
         return nullptr;
     }
@@ -1457,7 +1514,7 @@ void KeepNow(LocalDOMWindow* window) {
   auto* mine = V8PerIsolateData::From(isolate);
   const base::TimeTicks begun = base::TimeTicks::Now();
   LetGo();
-  isolate->LowMemoryNotification();
+  v8::Sweep(isolate);
   const base::TimeTicks swept = base::TimeTicks::Now();
   Keeping keeping;
   base::Pickle out;
@@ -1476,7 +1533,12 @@ void KeepNow(LocalDOMWindow* window) {
          one = one->Tree().TraverseNext())
       if (auto* local = DynamicTo<LocalFrame>(one))
         realms.push_back(
-            {local->DomWindow(), ToScriptStateForMainWorld(local), {}, {}});
+            {local->DomWindow(),
+             ToScriptStateForMainWorld(local),
+             {},
+             {},
+             !local->IsMainFrame() &&
+                 !DynamicTo<HTMLFrameOwnerElement>(local->Owner())});
       else
         away.push_back(one);
     std::vector<v8::Local<v8::Object>> alive;
@@ -1514,9 +1576,19 @@ void KeepNow(LocalDOMWindow* window) {
     std::vector<v8::Local<v8::Data>> kept, values;
     out.WriteString(window->Url().GetString().Utf8());
     out.WriteInt(realms.size());
+
+    auto written = [](LocalDOMWindow* one) {
+      auto* loader = one->document()->Loader();
+      return !one->GetFrame()->IsMainFrame() && loader &&
+             !loader->GetResponse()
+                  .CurrentRequestUrl()
+                  .ProtocolIsInHttpFamily() &&
+             one->Url().ProtocolIsInHttpFamily();
+    };
     for (auto& realm : realms)
-      out.WriteString(realm.gone ? "about:blank"
-                                 : realm.window->Url().GetString().Utf8());
+      out.WriteString(realm.gone || written(realm.window)
+                          ? "about:blank"
+                          : realm.window->Url().GetString().Utf8());
 
     KeepDirect(isolate, out);
     out.WriteInt((mine->*Get(MainPlans())).size());
@@ -1823,6 +1895,7 @@ void KeepNow(LocalDOMWindow* window) {
       if (realm.gone) {
         out.WriteInt(-2);
         out.WriteBool(false);
+        out.WriteString("");
         continue;
       }
       Element* on =
@@ -1832,6 +1905,8 @@ void KeepNow(LocalDOMWindow* window) {
                    .ids[static_cast<ScriptWrappable*>(static_cast<Node*>(on))]
              : -1);
       out.WriteBool(realm.window->document()->IsInitialEmptyDocument());
+      out.WriteString(
+          written(realm.window) ? realm.window->Url().GetString().Utf8() : "");
     }
     for (auto& realm : realms) {
       if (realm.gone) {
@@ -1871,18 +1946,29 @@ void KeepNow(LocalDOMWindow* window) {
     for (size_t r = 0; r < realms.size(); ++r) {
       keeping.ids[static_cast<ScriptWrappable*>(
           static_cast<DOMWindow*>(realms[r].window))] = kWindow + r;
-      if (realms[r].gone)
-        realms[r].singles = {realms[r].window->location(),
-                             realms[r].window->navigator(),
-                             realms[r].window->history(),
-                             nullptr,
-                             nullptr,
-                             nullptr,
-                             &realms[r].window->document()->implementation(),
-                             nullptr,
-                             nullptr,
-                             GlobalCrypto::crypto(*realms[r].window)};
-      else
+      if (realms[r].gone) {
+        auto* its = realms[r].window;
+        auto rules = std::ranges::find_if(others, [&](const auto& one) {
+          return static_cast<size_t>(one.second) == r &&
+                 std::string_view(
+                     ToWrapperTypeInfo(one.first)->interface_name) ==
+                     "TrustedTypePolicyFactory";
+        });
+        realms[r].singles = {
+            its->location(),
+            its->navigator(),
+            its->history(),
+            its->screen(),
+            DOMWindowPerformance::performance(*its),
+            nullptr,
+            &its->document()->implementation(),
+            nullptr,
+            rules == others.end() ? nullptr : rules->first,
+            GlobalCrypto::crypto(*its),
+            its->external(),
+            static_cast<EventTarget*>(
+                ScreenScreenOrientation::orientation(*its->screen()))};
+      } else
         realms[r].singles = Singles(realms[r].window);
       for (size_t n = 0; n < realms[r].singles.size(); ++n)
         if (realms[r].singles[n])
@@ -2080,6 +2166,7 @@ void KeepNow(LocalDOMWindow* window) {
       late.out.WriteDouble(at.x());
       late.out.WriteDouble(at.y());
     }
+    late.out.WriteBool(window->document()->hidden());
     std::vector<std::tuple<int, int, int>> follow;
     std::vector<std::pair<int, int>> dropped;
     std::vector<v8::Local<v8::Data>> answered;
@@ -2156,7 +2243,7 @@ void KeepNow(LocalDOMWindow* window) {
         loaded.push_back(one);
 
     std::vector<v8::Local<v8::Function>> usual;
-    std::vector<std::pair<int, int>> usual_at;
+    std::vector<std::array<int, 3>> usual_at;
     for (size_t r = 0; r < realms.size(); ++r)
       for (int n = 0; n < 2; ++n) {
         v8::Local<v8::Value> chrome, call;
@@ -2165,20 +2252,27 @@ void KeepNow(LocalDOMWindow* window) {
         v8::TryCatch quiet(isolate);
         auto its = realms[r].state->GetContext();
         v8::Context::Scope inside(its);
-        if (!v8::InnerGlobal(its)
-                 ->GetRealNamedProperty(its, V8AtomicString(isolate, "chrome"))
-                 .ToLocal(&chrome) ||
-            !chrome->IsObject() ||
-            !chrome.As<v8::Object>()
-                 ->GetRealNamedProperty(
-                     its, V8AtomicString(isolate, n ? "loadTimes" : "csi"))
-                 .ToLocal(&call) ||
-            !call->IsFunction() ||
-            v8::DataOf(call.As<v8::Function>()).IsEmpty())
-          continue;
-        usual.push_back(call.As<v8::Function>());
-        usual_at.emplace_back(r * 2 + n, values.size());
-        values.push_back(call);
+        int how = 0;
+        if (v8::InnerGlobal(its)
+                ->GetRealNamedProperty(its, V8AtomicString(isolate, "chrome"))
+                .ToLocal(&chrome) &&
+            chrome->IsObject())
+          how =
+              !chrome.As<v8::Object>()
+                      ->GetRealNamedProperty(
+                          its, V8AtomicString(isolate, n ? "loadTimes" : "csi"))
+                      .ToLocal(&call)
+                  ? 1
+              : call->IsFunction() &&
+                      !v8::DataOf(call.As<v8::Function>()).IsEmpty()
+                  ? 3
+                  : 2;
+        if (how == 3)
+          usual.push_back(call.As<v8::Function>());
+        usual_at.push_back({static_cast<int>(r * 2 + n), how,
+                            static_cast<int>(values.size())});
+        if (how > 1)
+          values.push_back(call);
       }
 
     const int loaded_at = values.size();
@@ -2213,8 +2307,9 @@ void KeepNow(LocalDOMWindow* window) {
       out.WriteInt(fetch);
     }
     out.WriteInt(usual_at.size());
-    for (auto [which, at] : usual_at) {
+    for (auto [which, how, at] : usual_at) {
       out.WriteInt(which);
+      out.WriteInt(how);
       out.WriteInt(at);
     }
     out.WriteInt(heard);
@@ -2234,6 +2329,13 @@ void KeepNow(LocalDOMWindow* window) {
       if (one->IsValue() && one.As<v8::Value>()->IsObject()) {
         auto o = one.As<v8::Object>();
         v8::Local<v8::Context> world;
+        if (const int r = o->GetCreationContext(isolate).ToLocal(&world)
+                              ? realm_of(world)
+                              : -1;
+            r >= 0 && realms[r].gone && realms[r].window->GetFrame()) {
+          ++own;
+          continue;
+        }
         if (o->GetCreationContext(isolate).ToLocal(&world) &&
             realm_of(world) < 0) {
           ScriptState* its = ScriptState::MaybeFrom(isolate, world);
@@ -2368,13 +2470,17 @@ void KeepPage(LocalDOMWindow* window) {
   if (!window->GetFrame())
     return Finish({});
   v8::Isolate* isolate = window->GetIsolate();
+  LetGo();
+  v8::Sweep(isolate);
   v8::HandleScope scope(isolate);
   ScriptForbiddenScope::AllowUserAgentScript allowed;
   ScriptState* ours = Ours(window->GetFrame());
   ScriptState::Scope inside(ours);
   v8::Local<v8::Context> there = ours->GetContext();
-  LetGo();
-  isolate->LowMemoryNotification();
+  auto next = [&] {
+    window->GetTaskRunner(TaskType::kInternalDefault)
+        ->PostTask(FROM_HERE, BindOnce(&KeepNow, WrapPersistent(window)));
+  };
   static int waited = 0;
   if (v8::Cleaning(isolate) && ++waited < 40) {
     window->GetTaskRunner(TaskType::kInternalDefault)
@@ -2399,7 +2505,7 @@ void KeepPage(LocalDOMWindow* window) {
       list.push_back(native->ToV8(ours));
     }
   if (blobs.empty())
-    return KeepNow(window);
+    return next();
   static base::NoDestructor<std::vector<const void*>> order;
   *order = blobs;
   v8::MicrotasksScope soon(there, v8::MicrotasksScope::kRunMicrotasks);
@@ -2412,7 +2518,7 @@ void KeepPage(LocalDOMWindow* window) {
            .As<v8::Function>()
            ->Call(there, table, 1, with)
            .ToLocal(&said))
-    return KeepNow(window);
+    return next();
   std::ignore = said.As<v8::Promise>()->Then(
       there,
       v8::Function::New(there, [](const v8::FunctionCallbackInfo<v8::Value>&
@@ -2661,12 +2767,14 @@ void OpenPapers() {
               ? static_cast<HTMLFrameOwnerElement*>(page.stand_ins[n].Get())
               : DynamicTo<HTMLFrameOwnerElement>(
                     page.nodes->at(page.owners[n]).Get());
+      if (owner && !page.tries)
+        owner->LoadImmediatelyIfLazy();
       auto* frame =
           owner ? DynamicTo<LocalFrame>(owner->ContentFrame()) : nullptr;
       if ((!frame || !frame->GetDocument()->LoadEventFinished() ||
            (frame->GetDocument()->IsInitialEmptyDocument() &&
             !page.firsts[n])) &&
-          ++page.tries < 400) {
+          ++page.tries < 200) {
         window->GetTaskRunner(TaskType::kInternalDefault)
             ->PostDelayedTask(FROM_HERE, BindOnce(&OpenPapers),
                               base::Milliseconds(5));
@@ -2675,8 +2783,12 @@ void OpenPapers() {
       if (!frame) {
         return Woken(false);
       }
+
+      page.tries = 0;
       page.windows->push_back(frame->DomWindow());
       document = frame->GetDocument();
+      if (!page.written[n].empty())
+        document->SetURL(KURL(String::FromUtf8(page.written[n])));
     } else {
       document = n ? nullptr : window->document();
     }
@@ -2707,6 +2819,7 @@ void OpenPapers() {
     document->RemoveChildren();
     ScriptForbiddenScope no_script;
     ReadNode(*document, in, document);
+
     ++page.next;
   }
   OpenOthers();
@@ -2733,9 +2846,11 @@ void OpenPage(LocalDOMWindow* window) {
                   base::TimeTicks::Now();
   for (int n = 0; n < page.realms; ++n) {
     bool first;
+    std::string url;
     page.owners.push_back(TakeInt(in));
-    CHECK(in.ReadBool(&first));
+    CHECK(in.ReadBool(&first) && in.ReadString(&url));
     page.firsts.push_back(first);
+    page.written.push_back(url);
   }
   for (int n = 0; n < page.realms; ++n) {
     page.allowed.emplace_back();
@@ -2913,26 +3028,42 @@ void OpenRest() {
     v8::Load(values[page.loaded_at + 2 * n].As<v8::Function>(),
              values[page.loaded_at + 2 * n + 1]);
   for (int n = TakeInt(in); n > 0; --n) {
-    const int which = TakeInt(in), at = TakeInt(in);
+    const int which = TakeInt(in), how = TakeInt(in), at = TakeInt(in);
     v8::Local<v8::Value> chrome, call;
+    auto name = V8AtomicString(isolate, which % 2 ? "loadTimes" : "csi");
     if (!states[which / 2])
       continue;
     auto its = states[which / 2]->GetContext();
     v8::Context::Scope inside(its);
     v8::TryCatch quiet(isolate);
-    if (page.owners[which / 2] == -2)
+    const bool over = page.owners[which / 2] == -2;
+    if (over && how != 3)
+      continue;
+    if (over)
       its = states[0]->GetContext();
+    auto global = v8::InnerGlobal(its);
+    if (how < 3 &&
+        global->GetRealNamedProperty(its, V8AtomicString(isolate, "chrome"))
+            .ToLocal(&chrome) &&
+        chrome->IsObject())
+      std::ignore =
+          !how       ? global->Delete(its, V8AtomicString(isolate, "chrome"))
+          : how == 1 ? chrome.As<v8::Object>()->Delete(its, name)
+                     : chrome.As<v8::Object>()->Set(its, name, values[at]);
+    if (how < 3)
+      continue;
     if (v8::InnerGlobal(its)
             ->GetRealNamedProperty(its, V8AtomicString(isolate, "chrome"))
             .ToLocal(&chrome) &&
         chrome->IsObject() &&
-        chrome.As<v8::Object>()
-            ->GetRealNamedProperty(
-                its, V8AtomicString(isolate, which % 2 ? "loadTimes" : "csi"))
-            .ToLocal(&call) &&
+        chrome.As<v8::Object>()->GetRealNamedProperty(its, name).ToLocal(
+            &call) &&
         call->IsFunction() && call != values[at])
-      if (auto data = v8::DataOf(call.As<v8::Function>()); !data.IsEmpty())
+      if (auto data = v8::DataOf(call.As<v8::Function>()); !data.IsEmpty()) {
         v8::Load(values[at].As<v8::Function>(), data);
+        if (!over)
+          std::ignore = chrome.As<v8::Object>()->Set(its, name, values[at]);
+      }
   }
   if (page.formats_count) {
     ScriptForbiddenScope::AllowUserAgentScript allowed;
@@ -3004,10 +3135,18 @@ void OpenRest() {
             V8EventListener::Create(values[e.at].As<v8::Object>())),
         how);
   }
+  for (Node* node : *page.nodes)
+    if (auto* element = DynamicTo<Element>(node);
+        element && element->FastHasAttribute(html_names::kElementtimingAttr))
+      TimedBefore().insert(element);
   for (int r = 0; r < page.realms; ++r) {
-    if (page.owners[r] == -2)
-      continue;
     LocalDOMWindow* window = page.windows->at(r);
+    if (page.owners[r] == -2) {
+      if (Saved().waiting.contains(kSingle + (r << 5) + 8))
+        Bind(isolate, kSingle + (r << 5) + 8,
+             GlobalTrustedTypes::trustedTypes(states[r], *window));
+      continue;
+    }
     ScriptState::Scope inside(states[r]);
     Bind(isolate, kSingle + (r << 5) + 8,
          GlobalTrustedTypes::trustedTypes(states[r], *window));
@@ -3028,6 +3167,24 @@ void OpenRest() {
     if (one.left)
       element->setScrollLeft(one.left);
   }
+  {
+    auto moves = page.moves;
+    OpenMoves(moves);
+  }
+  if (bool hid;
+      in.ReadBool(&hid) && hid != page.windows->at(0)->document()->hidden())
+    for (int r = 0; r < page.realms; ++r)
+      if (page.owners[r] != -2)
+        page.windows->at(r)
+            ->GetTaskRunner(TaskType::kDOMManipulation)
+            ->PostTask(FROM_HERE,
+                       BindOnce(
+                           [](LocalDOMWindow* window) {
+                             if (Document* document = window->document())
+                               document->DispatchEvent(*Event::CreateBubble(
+                                   event_type_names::kVisibilitychange));
+                           },
+                           WrapPersistent(page.windows->at(r).Get())));
 
   for (auto& all : page.built)
     for (auto& one : *all)
@@ -3091,6 +3248,23 @@ void StartRests() {
   MessagePortDescriptor::SetInstrumentationDelegate(&Ends::Get());
 }
 
+void AwaitEnd(LocalDOMWindow* window, int waited) {
+  if (!window || !window->GetFrame())
+    return Finish({});
+  const bool ended = window->document()->LoadEventFinished();
+  if (!ended && waited >= 20) {
+    return Finish({});
+  }
+  if (ended)
+    window->GetTaskRunner(TaskType::kInternalDefault)
+        ->PostTask(FROM_HERE, BindOnce(&KeepPage, WrapPersistent(window)));
+  else
+    window->GetTaskRunner(TaskType::kInternalDefault)
+        ->PostDelayedTask(
+            FROM_HERE, BindOnce(&AwaitEnd, WrapPersistent(window), waited + 1),
+            base::Milliseconds(25));
+}
+
 void RestPage(WebLocalFrame* frame,
               base::OnceCallback<void(std::string, bool)> done) {
   LocalFrame* its = frame ? To<WebLocalFrameImpl>(frame)->GetFrame() : nullptr;
@@ -3103,8 +3277,48 @@ void RestPage(WebLocalFrame* frame,
   for (Frame* one = its; one; one = one->Tree().TraverseNext(its))
     if (auto* local = DynamicTo<LocalFrame>(one))
       local->Loader().StopAllLoaders(true);
-  window->GetTaskRunner(TaskType::kInternalDefault)
-      ->PostTask(FROM_HERE, BindOnce(&KeepPage, WrapPersistent(window)));
+  AwaitEnd(window, 0);
+}
+
+bool Hushes(Node* node, const Event& event) {
+  LocalDOMWindow* window = node->GetDocument().domWindow();
+  if (window && IsWaking(window))
+    return true;
+  auto& all = Hushed();
+  if (all.empty() || !event.isTrusted())
+    return false;
+  auto at = all.find(node);
+  if (at == all.end())
+    return false;
+  HushOf* one = at->value;
+  const AtomicString& type = event.type();
+  if (auto* media = DynamicTo<HTMLMediaElement>(node)) {
+    static const base::NoDestructor<std::set<std::string>> again(
+        {"loadstart", "progress", "suspend", "emptied", "durationchange",
+         "loadedmetadata", "loadeddata", "canplay", "canplaythrough", "seeking",
+         "seeked", "timeupdate", "volumechange", "ratechange", "resize",
+         "waiting"});
+    const bool begins =
+        type == event_type_names::kPlay || type == event_type_names::kPlaying;
+    const bool over =
+        type == event_type_names::kError ||
+        base::TimeTicks::Now() - one->since > base::Seconds(10) ||
+        (type == event_type_names::kTimeupdate &&
+         media->getReadyState() >= one->ready && !media->seeking());
+    if (over)
+      all.erase(at);
+    else if (type == event_type_names::kCanplaythrough ||
+             (one->plays && type == event_type_names::kPlaying))
+      all.erase(at);
+    return type != event_type_names::kError &&
+           (again->contains(type.Utf8()) || (begins && one->plays));
+  }
+  if (type != event_type_names::kLoad && type != event_type_names::kError)
+    return false;
+  auto* image = DynamicTo<HTMLImageElement>(node);
+  const bool same = !image || image->currentSrc() == one->src;
+  all.erase(at);
+  return same;
 }
 
 bool WasGiven() {

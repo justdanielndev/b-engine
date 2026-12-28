@@ -3109,6 +3109,15 @@ REST = {
          '          "modules/v8/v8_context_snapshot_impl.cc",\n'),
     ],
     'third_party/blink/renderer/core/frame/local_dom_window.cc': [
+        ('                                                  EventTarget*'
+         ' target) {\n'
+         '#if DCHECK_IS_ON()\n',
+         '                                                  EventTarget*'
+         ' target) {\n'
+         '  if (IsWaking(this)) {\n'
+         '    return DispatchEventResult::kCanceledBeforeDispatch;\n'
+         '  }\n'
+         '#if DCHECK_IS_ON()\n'),
         ('void LocalDOMWindow::DispatchLoadEvent() {\n',
          'void LocalDOMWindow::DispatchLoadEvent() {\n'
          '  if (IsWaking(this)) {\n'
@@ -3135,6 +3144,20 @@ REST = {
          '    return;\n'
          '  }\n'
          '  PerformancePaintTiming* entry'),
+    ],
+    'third_party/blink/renderer/core/timing/window_performance.cc': [
+        ('void WindowPerformance::AddElementTiming(PerformanceElementTim'
+         'ing* entry) {\n'
+         '  if (!DomWindow()) {\n',
+         'void WindowPerformance::AddElementTiming(PerformanceElementTim'
+         'ing* entry) {\n'
+         '  if (!DomWindow() || WasTimed(entry->element())) {\n'),
+        ('#include "third_party/blink/renderer/core/timing/window_perfor'
+         'mance.h"\n',
+         '#include "third_party/blink/renderer/core/timing/window_perfor'
+         'mance.h"\n'
+         '\n'
+         '#include "engine/rest_inside.h"\n'),
     ],
     'third_party/blink/renderer/core/workers/worker_backing_thread.cc': [
         ('  isolate_ = V8PerIsolateData::Initialize(\n',
@@ -3266,6 +3289,21 @@ REST = {
          '\n'
          '#include "engine/rest_inside.h"\n'),
     ],
+    'third_party/blink/renderer/core/dom/events/event_dispatcher.cc': [
+        ('DispatchEventResult EventDispatcher::DispatchEvent(Node& node,'
+         ' Event& event) {\n',
+         'DispatchEventResult EventDispatcher::DispatchEvent(Node& node,'
+         ' Event& event) {\n'
+         '  if (IsHushed(&node, event)) {\n'
+         '    return DispatchEventResult::kCanceledBeforeDispatch;\n'
+         '  }\n'),
+        ('#include "third_party/blink/renderer/core/dom/events/event_dis'
+         'patcher.h"\n',
+         '#include "third_party/blink/renderer/core/dom/events/event_dis'
+         'patcher.h"\n'
+         '\n'
+         '#include "engine/rest_inside.h"\n'),
+    ],
     'third_party/blink/renderer/core/dom/events/event_target.cc': [
         ('      AbortSignal::AlgorithmHandle* handle =\n',
          '      KeepSignalEar(options.Signal(), this, event_type, listen'
@@ -3313,6 +3351,25 @@ REST = {
          '\n'
          'bool ReadableStreamDefaultReader::HasPendingActivity() const {'
          '\n'),
+    ],
+    'third_party/blink/renderer/core/scheduler/dom_task.cc': [
+        ('  CHECK(scheduler_task_context);\n',
+         '  CHECK(scheduler_task_context);\n'
+         '  AddTask(this);\n'),
+        ('void DOMTask::OnPendingPromiseSettled() {\n',
+         '}\n'
+         '\n'
+         '#include "engine/rest_task.inc"\n'
+         '\n'
+         'namespace blink {\n'
+         '\n'
+         'void DOMTask::OnPendingPromiseSettled() {\n'),
+        ('#include "third_party/blink/renderer/core/scheduler/dom_task.h'
+         '"\n',
+         '#include "third_party/blink/renderer/core/scheduler/dom_task.h'
+         '"\n'
+         '\n'
+         '#include "engine/rest_inside.h"\n'),
     ],
     'third_party/blink/renderer/core/scheduler/dom_timer.cc': [
         ('  nesting_level_ = base::ClampAdd(nesting_level_, 1);\n'

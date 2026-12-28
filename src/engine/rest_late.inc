@@ -195,6 +195,90 @@ std::vector<base::TimeTicks*> Times(Document& document) {
           &b->critical_ch_restart};
 }
 
+ROB(WalkerAt, NodeIterator, reference_node_)
+void PutWalker(NodeIterator* one, Node* node, bool before) {
+  auto& at = one->*Get(WalkerAt());
+  at.node = node;
+  at.is_pointer_before_node = before;
+}
+
+ROB(PlaceOnce, Geolocation, one_shots_)
+ROB(PlaceAlways, Geolocation, watchers_)
+ROB(PlaceGood, GeoNotifierV8, success_callback_)
+ROB(PlaceBad, GeoNotifierV8, error_callback_)
+ROB(PlaceIds, GeolocationWatchers, id_to_notifier_map_)
+
+void KeepPlaces(LocalDOMWindow* window, LateOut& to) {
+  auto& out = to.out;
+  auto* where = Supplement<Navigator>::From<Geolocation>(*window->navigator());
+  std::vector<std::pair<int, GeoNotifier*>> all;
+  if (where) {
+    for (auto& one : *(where->*Get(PlaceOnce())))
+      all.emplace_back(0, one.Get());
+    for (auto& one : (where->*Get(PlaceAlways()))->*Get(PlaceIds()))
+      all.emplace_back(one.key, one.value.Get());
+  }
+  out.WriteInt(all.size());
+  if (all.empty())
+    return;
+  auto kind = [](GeoNotifier* one) {
+    return *reinterpret_cast<const void* const*>(one);
+  };
+  static const void* const own = kind(MakeGarbageCollected<GeoNotifierV8>(
+      where, PositionOptions::Create(), nullptr, nullptr));
+  for (auto& [id, one] : all) {
+    const bool page = kind(one) == own;
+    out.WriteInt(page ? id : -1);
+    if (!page) {
+      to.keeping.strange.Add();
+      continue;
+    }
+    auto* its = static_cast<GeoNotifierV8*>(one);
+    to.Value((its->*Get(PlaceGood()))->CallbackObject());
+    auto* bad = (its->*Get(PlaceBad())).Get();
+    out.WriteBool(bad);
+    if (bad)
+      to.Value(bad->CallbackObject());
+    out.WriteBool(one->Options()->enableHighAccuracy());
+    out.WriteInt64(one->Options()->timeout());
+    out.WriteInt64(one->Options()->maximumAge());
+  }
+}
+
+void OpenPlaces(LocalDOMWindow* window,
+                base::PickleIterator& in,
+                const std::vector<v8::Local<v8::Value>>& values) {
+  auto call = [&] { return values[TakeInt(in)].As<v8::Function>(); };
+  for (int n = TakeInt(in); n > 0; --n) {
+    const int id = TakeInt(in);
+    if (id < 0)
+      continue;
+    auto* good = V8PositionCallback::Create(call());
+    V8PositionErrorCallback* bad = nullptr;
+    bool has, exact;
+    int64_t wait, old;
+    CHECK(in.ReadBool(&has));
+    if (has)
+      bad = V8PositionErrorCallback::Create(call());
+    CHECK(in.ReadBool(&exact) && in.ReadInt64(&wait) && in.ReadInt64(&old));
+    auto* how = PositionOptions::Create();
+    how->setEnableHighAccuracy(exact);
+    how->setTimeout(wait);
+    how->setMaximumAge(old);
+    auto* where = Geolocation::geolocation(*window->navigator());
+    if (!id) {
+      where->getCurrentPositionForBindings(good, bad, how);
+      continue;
+    }
+    const int now = where->watchPositionForBindings(good, bad, how);
+    auto* list = (where->*Get(PlaceAlways())).Get();
+    if (GeoNotifier* one = list->Find(now)) {
+      list->Remove(now);
+      list->Add(id, one);
+    }
+  }
+}
+
 void KeepLate(const Realm& realm,
               const std::vector<Node*>& nodes,
               LateOut& to) {
@@ -550,6 +634,54 @@ void KeepLate(const Realm& realm,
     to.Value(value);
   }
   KeepStreams(made, state, to);
+
+  const auto tasks_ = KeepTasks(window);
+  out.WriteInt(tasks_.size());
+  for (const auto& one : tasks_) {
+    to.Value(one.call);
+    to.Value((one.by->*Get(SolverOf())).Get(isolate));
+    to.solvers.insert(one.by);
+    out.WriteDouble(one.later);
+    out.WriteInt(one.priority);
+    AbortSignal* stop = one.from ? one.from : one.stop;
+    auto* its =
+        stop ? static_cast<ScriptWrappable*>(static_cast<EventTarget*>(stop))
+             : nullptr;
+    if (one.from && one.stop != one.from)
+      to.keeping.strange.Add();
+    if (its && !to.keeping.ids.contains(its) && (one.from || stop->CanAbort()))
+      to.keeping.strange.Add();
+    out.WriteInt(its && to.keeping.ids.contains(its) ? to.keeping.ids[its]
+                                                     : -1);
+  }
+  KeepPlaces(window, to);
+
+  std::vector<std::tuple<ScriptWrappable*, NodeIteratorBase*, Node*, int>>
+      walkers;
+  for (auto* one : made) {
+    if (IsKind(one, V8TreeWalker::GetWrapperTypeInfo())) {
+      auto* its = static_cast<TreeWalker*>(one);
+      walkers.emplace_back(one, its, its->currentNode(), -1);
+    }
+    if (IsKind(one, V8NodeIterator::GetWrapperTypeInfo())) {
+      auto* its = static_cast<NodeIterator*>(one);
+      walkers.emplace_back(one, its, its->referenceNode(),
+                           its->pointerBeforeReferenceNode());
+    }
+  }
+  out.WriteInt(walkers.size());
+  for (auto& [one, its, at, before] : walkers) {
+    if (!to.Place(its->root()) || !to.Place(at))
+      to.keeping.strange.Add();
+    to.Id(one);
+    to.Id(static_cast<ScriptWrappable*>(its->root()));
+    to.Id(static_cast<ScriptWrappable*>(at));
+    out.WriteInt(before);
+    out.WriteInt(static_cast<int>(its->whatToShow()));
+    out.WriteBool(its->filter());
+    if (its->filter())
+      to.Value(its->filter()->CallbackObject());
+  }
 }
 
 void Bind(v8::Isolate* isolate, int id, ScriptWrappable* native) {
@@ -944,4 +1076,36 @@ void OpenLate(ScriptState* state,
           .insert(state, TraceWrapperV8Reference<v8::Value>(isolate, value));
   }
   OpenStreams(state, in, values);
+  for (int n = TakeInt(in); n > 0; --n) {
+    auto one = call();
+    auto promise = value();
+    double later;
+    CHECK(in.ReadDouble(&later));
+    const int priority = TakeInt(in);
+    ScriptWrappable* stop = NativeOf(TakeInt(in));
+    if (auto* by = OpenTask(window, state, one, later, priority,
+                            stop ? static_cast<AbortSignal*>(stop) : nullptr))
+      (by->*Get(SolverOf()))
+          .Reset(isolate, promise.As<v8::Promise::Resolver>());
+  }
+  OpenPlaces(window, in, values);
+  for (int n = TakeInt(in); n > 0; --n) {
+    const int id = TakeInt(in);
+    Node* root = nodes[TakeInt(in)];
+    Node* at = nodes[TakeInt(in)];
+    const int before = TakeInt(in);
+    const unsigned show = TakeInt(in);
+    bool has;
+    CHECK(in.ReadBool(&has));
+    auto* filter = has ? V8NodeFilter::Create(value()) : nullptr;
+    if (before < 0) {
+      auto* one = MakeGarbageCollected<TreeWalker>(root, show, filter);
+      one->setCurrentNode(at);
+      Bind(isolate, id, one);
+      continue;
+    }
+    auto* one = MakeGarbageCollected<NodeIterator>(root, show, filter);
+    PutWalker(one, at, before);
+    Bind(isolate, id, one);
+  }
 }

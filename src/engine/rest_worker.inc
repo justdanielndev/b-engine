@@ -21,7 +21,7 @@ void KeepInside(WorkerThread* thread, WorkerKept* kept) {
   auto& strange = kept->strange;
   v8::Isolate* isolate = thread->GetIsolate();
   auto* mine = V8PerIsolateData::From(isolate);
-  isolate->LowMemoryNotification();
+  v8::Sweep(isolate);
   Keeping keeping;
   base::Pickle out;
   {

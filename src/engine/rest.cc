@@ -7,7 +7,6 @@
 #include <string_view>
 #include <utility>
 
-#include "base/barrier_closure.h"
 #include "base/command_line.h"
 #include "base/containers/span.h"
 #include "base/files/file_enumerator.h"
@@ -16,6 +15,7 @@
 #include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/read_only_shared_memory_region.h"
+#include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
 #include "base/pickle.h"
@@ -81,8 +81,11 @@ constexpr size_t kNonce = 12;
 constexpr size_t kMost = 256 << 20;
 constexpr int64_t kAll = 1 << 30;
 constexpr int64_t kFree = int64_t{4} << 30;
-constexpr base::TimeDelta kWriting = base::Seconds(6);
+constexpr base::TimeDelta kWriting = base::Seconds(15);
+constexpr base::TimeDelta kLeaving = base::Seconds(6);
+constexpr size_t kAtOnce = 4;
 constexpr base::TimeDelta kOpening = base::Seconds(12);
+constexpr base::TimeDelta kEcho = base::Milliseconds(700);
 constexpr base::TimeDelta kEnding = base::Seconds(3);
 constexpr base::TimeDelta kSensitive = base::Hours(24);
 constexpr base::TimeDelta kMoment = base::Milliseconds(20);
@@ -349,7 +352,7 @@ class Rest : public content::WebContentsObserver,
     return FromWebContents(contents);
   }
 
-  void Write(base::OnceCallback<void(bool)> done) {
+  void Write(base::TimeDelta limit, base::OnceCallback<void(bool)> done) {
     const std::string name = NameOf(web_contents());
 
     if (name.empty() || writing_ || Wakes() || !Fits()) {
@@ -359,23 +362,14 @@ class Rest : public content::WebContentsObserver,
     writing_ = true;
     spent_ = false;
     done_ = std::move(done);
-    late_.Start(FROM_HERE, kWriting,
+    late_.Start(FROM_HERE, limit,
                 base::BindOnce(&Rest::Wrote, base::Unretained(this), false));
     const net::HttpResponseHeaders* asks = web_contents()
                                                ->GetPrimaryMainFrame()
                                                ->GetLastResponseHead()
                                                ->headers.get();
-    if (asks->HasHeaderValue("cache-control", "no-store"))
-      Signs(web_contents(),
-            base::BindOnce(&Rest::Ask, weak_.GetWeakPtr(), name));
-    else
-      Ask(name, std::string());
-  }
-
-  void Ask(const std::string& name, const std::string& signs) {
-    if (!writing_ ||
-        !web_contents()->GetPrimaryMainFrame()->IsRenderFrameLive())
-      return;
+    minds_ = asks->HasHeaderValue("cache-control", "no-store");
+    leaves_ = limit < kWriting;
     Heads heads;
     content::RenderProcessHost* process =
         web_contents()->GetPrimaryMainFrame()->GetProcess();
@@ -394,7 +388,7 @@ class Rest : public content::WebContentsObserver,
         ->GetInterface(&asked_);
     auto got = mojo::WrapCallbackWithDefaultInvokeIfNotRun(
         base::BindOnce(&Rest::Got, weak_.GetWeakPtr(), name,
-                       web_contents()->GetLastCommittedURL().spec(), signs,
+                       web_contents()->GetLastCommittedURL().spec(),
                        std::move(heads)),
         base::ReadOnlySharedMemoryRegion(), true);
     spent_ = true;
@@ -473,7 +467,7 @@ class Rest : public content::WebContentsObserver,
            entry->GetPageType() != content::PAGE_TYPE_NORMAL ||
            !frame->GetLastCommittedURL().SchemeIsHTTPOrHTTPS()) ||
         no(entry->GetHasPostData()) ||
-        no(!contents->IsDocumentOnLoadCompletedInPrimaryMainFrame() ||
+        no(!contents->GetPrimaryMainFrame()->IsDOMContentLoaded() ||
            contents->GetController().GetPendingEntry()) ||
         no(!contents->GetInnerWebContents().empty() ||
            contents->IsBeingCaptured() || Mate::Of(contents) ||
@@ -495,7 +489,6 @@ class Rest : public content::WebContentsObserver,
 
   void Got(const std::string& name,
            const std::string& address,
-           const std::string& signs,
            Heads heads,
            base::ReadOnlySharedMemoryRegion memory,
            bool spent) {
@@ -505,6 +498,30 @@ class Rest : public content::WebContentsObserver,
       return;
     if (!memory.IsValid() || memory.GetSize() > kMost)
       return Wrote(false);
+    auto keep = base::BindOnce(&Rest::Keep, weak_.GetWeakPtr(), name, address,
+                               std::move(heads), std::move(memory));
+    if (!minds_)
+      return std::move(keep).Run(std::string());
+
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE,
+        base::BindOnce(
+            [](base::WeakPtr<Rest> rest,
+               base::OnceCallback<void(const std::string&)> keep) {
+              if (rest)
+                Signs(rest->web_contents(), std::move(keep));
+            },
+            weak_.GetWeakPtr(), std::move(keep)),
+        leaves_ ? base::TimeDelta() : kEcho);
+  }
+
+  void Keep(const std::string& name,
+            const std::string& address,
+            Heads heads,
+            base::ReadOnlySharedMemoryRegion memory,
+            const std::string& signs) {
+    if (!writing_)
+      return;
     base::ThreadPool::PostTaskAndReplyWithResult(
         FROM_HERE,
         {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
@@ -662,6 +679,8 @@ class Rest : public content::WebContentsObserver,
   bool committed_ = false;
   bool writing_ = false;
   bool spent_ = false;
+  bool minds_ = false;
+  bool leaves_ = false;
   Looking looked_ = Looking::kNot;
   bool sleeps_ = false;
   int waited_ = 0;
@@ -772,13 +791,51 @@ bool Resting(content::WebContents* contents) {
   return rest && rest->Rests();
 }
 
+namespace {
+
+struct Leaving : base::RefCounted<Leaving> {
+  void Next() {
+    while (at < left.size() &&
+           (!left[at] || base::TimeTicks::Now() - since >= kLeaving))
+      ++at;
+    if (at >= left.size()) {
+      if (!going && done)
+        std::move(done).Run();
+      return;
+    }
+    ++going;
+    base::WeakPtr<content::WebContents> contents = left[at++];
+    if (contents->GetVisibility() == content::Visibility::VISIBLE)
+      contents->WasHidden();
+    Rest::Of(contents.get())
+        ->Write(kLeaving - (base::TimeTicks::Now() - since),
+                base::BindOnce(&Leaving::Wrote, this, contents));
+  }
+  void Wrote(base::WeakPtr<content::WebContents> contents, bool ended) {
+    if (ended && contents)
+      EndRest(contents.get());
+    --going;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&Leaving::Next, this));
+  }
+  std::vector<base::WeakPtr<content::WebContents>> left;
+  size_t at = 0, going = 0;
+  base::OnceClosure done;
+  const base::TimeTicks since = base::TimeTicks::Now();
+
+ private:
+  friend class base::RefCounted<Leaving>;
+  ~Leaving() = default;
+};
+}
+
 void WriteRest(content::WebContents* contents,
                base::OnceCallback<void(bool)> done) {
   if (!g_allowed) {
     std::move(done).Run(false);
     return;
   }
-  Rest::Of(contents)->Write(std::move(done));
+  Rest::Of(contents)->Write(kWriting, std::move(done));
 }
 
 void WriteRests(std::vector<content::WebContents*> all,
@@ -787,18 +844,15 @@ void WriteRests(std::vector<content::WebContents*> all,
     std::move(done).Run();
     return;
   }
-  auto one =
-      base::BarrierClosure(static_cast<int>(all.size()), std::move(done));
-  for (content::WebContents* contents : all) {
-    WriteRest(contents, base::BindOnce(
-                            [](base::WeakPtr<content::WebContents> contents,
-                               base::OnceClosure one, bool ended) {
-                              if (ended && contents)
-                                EndRest(contents.get());
-                              std::move(one).Run();
-                            },
-                            contents->GetWeakPtr(), one));
-  }
+  std::ranges::sort(all, std::greater<>(), [](content::WebContents* one) {
+    return one->GetLastActiveTime();
+  });
+  auto last = base::MakeRefCounted<Leaving>();
+  for (content::WebContents* contents : all)
+    last->left.push_back(contents->GetWeakPtr());
+  last->done = std::move(done);
+  for (size_t n = 0; n < kAtOnce; ++n)
+    last->Next();
 }
 
 void SweepRests(const std::vector<std::string>& names) {

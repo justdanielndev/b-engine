@@ -737,6 +737,15 @@ int DataCount(Local<Context> one) {
              : 0;
 }
 
+void Sweep(Isolate* raw) {
+  auto* heap = reinterpret_cast<internal::Isolate*>(raw)->heap();
+  internal::EmbedderStackStateScope clean(
+      heap, internal::EmbedderStackStateOrigin::kExplicitInvocation,
+      cppgc::EmbedderStackState::kNoHeapPointers);
+  heap->CollectAllAvailableGarbage(
+      internal::GarbageCollectionReason::kLowMemoryNotification);
+}
+
 bool Unheard(Isolate* raw, Local<Promise> one) {
   auto p = Utils::OpenDirectHandle(*one);
   return p->status() == Promise::kPending && internal::IsSmi(p->reactions());

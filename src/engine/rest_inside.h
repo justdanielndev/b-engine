@@ -15,10 +15,16 @@
 
 namespace blink {
 
+class AbortSignal;
+class DOMTask;
 class Document;
+class Element;
+class Event;
 class ExecutionContext;
 class LocalDOMWindow;
 class MutationObserver;
+class Node;
+class ScriptPromiseResolverBase;
 class ScriptState;
 class ScriptWrappable;
 class String;
@@ -52,6 +58,12 @@ v8::Local<v8::Context> OpenWorkerContext(v8::Isolate* isolate,
                                          v8::MicrotaskQueue* queue,
                                          ScriptWrappable* scope);
 void OpenWorkerRest(WorkerGlobalScope* global);
+bool WasTimed(const Element* element);
+bool Hushes(Node* node, const Event& event);
+inline bool IsHushed(Node* node, const Event& event) {
+  static const bool woken = RestsOn() && WasGiven();
+  return woken && Hushes(node, event);
+}
 bool TakeAddress(const void* frame, std::string* address);
 
 int KeepIdle(LocalDOMWindow*,
@@ -59,6 +71,23 @@ int KeepIdle(LocalDOMWindow*,
 void OpenIdle(LocalDOMWindow*, int, v8::Local<v8::Function>);
 void OpenIdleLast(LocalDOMWindow*, int);
 v8::Local<v8::Object> WatchCall(MutationObserver*);
+struct TaskKept {
+  v8::Local<v8::Object> call;
+  ScriptPromiseResolverBase* by;
+  double later;
+  int priority;
+  AbortSignal* stop;
+  AbortSignal* from;
+};
+void AddTask(DOMTask*);
+std::vector<TaskKept> KeepTasks(LocalDOMWindow*);
+int TasksStoppedBy(const AbortSignal*);
+ScriptPromiseResolverBase* OpenTask(LocalDOMWindow*,
+                                    ScriptState*,
+                                    v8::Local<v8::Function>,
+                                    double,
+                                    int,
+                                    AbortSignal*);
 void KeepTimers(ExecutionContext*,
                 base::Pickle&,
                 std::vector<v8::Local<v8::Data>>&);
