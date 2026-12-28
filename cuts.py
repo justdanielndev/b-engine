@@ -1157,6 +1157,12 @@ void WebRequestEventRouter::ResolvePendingTarget(
     ],
     'third_party/blink/renderer/modules/canvas/canvas2d/'
     'base_rendering_context_2d.cc': [
+        ('#include "base/check.h"\n',
+         '#include "base/check.h"\n'
+         '#include "engine/drawn.h"\n'),
+        ('  bool resource_is_lost_ = false;\n',
+         '  bool resource_is_lost_ = false;\n'
+         '  engine::Drawing counted_;\n'),
         ('  if (snapshot) {\n'
          '    gfx::Rect snapshot_rect{snapshot->Size()};\n',
          '  const bool partly = snapshot && '
@@ -1846,6 +1852,149 @@ void WebRequestEventRouter::ResolvePendingTarget(
          '          network_service_->host_resolver_factory());\n'
          '    }\n'),
     ],
+    'services/network/url_loader.h': [
+        ('#include "net/base/load_states.h"\n',
+         '#include "engine/drawn.h"\n'
+         '#include "net/base/load_states.h"\n'),
+        ('  bool has_credentialed_cached_redirect_ = false;\n',
+         '  bool has_credentialed_cached_redirect_ = false;\n'
+         '  engine::Load counted_;\n'),
+    ],
+    'services/network/websocket.h': [
+        ('#include "net/base/network_handle.h"\n',
+         '#include "engine/drawn.h"\n'
+         '#include "net/base/network_handle.h"\n'),
+        ('  class WebSocketEventHandler;\n'
+         '  struct CloseInfo;\n',
+         '  class WebSocketEventHandler;\n'
+         '  struct CloseInfo;\n'
+         '  engine::Line counted_;\n'),
+    ],
+    'services/network/web_transport.h': [
+        ('#include "base/timer/timer.h"\n',
+         '#include "engine/drawn.h"\n'
+         '#include "base/timer/timer.h"\n'),
+        ('  class DatagramWritable;\n',
+         '  class DatagramWritable;\n'
+         '  engine::Line counted_;\n'),
+    ],
+    'services/network/p2p/socket.h': [
+        ('#include "net/base/ip_endpoint.h"\n',
+         '#include "engine/drawn.h"\n'
+         '#include "net/base/ip_endpoint.h"\n'),
+        ('  ProtocolType protocol_type_;\n',
+         '  ProtocolType protocol_type_;\n'
+         '  engine::Line counted_;\n'),
+    ],
+    'services/network/tcp_connected_socket.h': [
+        ('#include "net/base/address_family.h"\n',
+         '#include "engine/drawn.h"\n'
+         '#include "net/base/address_family.h"\n'),
+        ('  std::unique_ptr<SocketDataPump> socket_data_pump_;\n',
+         '  std::unique_ptr<SocketDataPump> socket_data_pump_;\n'
+         '  engine::Line counted_;\n'),
+    ],
+    'media/mojo/clients/mojo_video_decoder.h': [
+        ('#include "ui/gfx/color_space.h"\n',
+         '#include "engine/drawn.h"\n'
+         '#include "ui/gfx/color_space.h"\n'),
+        (' private:\n'
+         '  void FailInit(InitCB init_cb, DecoderStatus err);\n',
+         ' private:\n'
+         '  void FailInit(InitCB init_cb, DecoderStatus err);\n'
+         '  engine::Drawing counted_;\n'),
+    ],
+    'media/mojo/clients/mojo_audio_decoder.h': [
+        ('#include "mojo/public/cpp/bindings/associated_receiver.h"\n',
+         '#include "engine/drawn.h"\n'
+         '#include "mojo/public/cpp/bindings/associated_receiver.h"\n'),
+        (' private:\n'
+         '  void BindRemoteDecoder();\n',
+         ' private:\n'
+         '  void BindRemoteDecoder();\n'
+         '  engine::Drawing counted_;\n'),
+    ],
+    'media/mojo/clients/mojo_video_encode_accelerator.h': [
+        ('#include "media/video/video_encode_accelerator.h"\n',
+         '#include "engine/drawn.h"\n'
+         '#include "media/video/video_encode_accelerator.h"\n'),
+        ('  ~MojoVideoEncodeAccelerator() override;\n',
+         '  ~MojoVideoEncodeAccelerator() override;\n'
+         '  engine::Drawing counted_;\n'),
+    ],
+    'third_party/blink/renderer/platform/graphics/gpu/drawing_buffer.h': [
+        ('#include "ui/gfx/geometry/size.h"\n',
+         '#include "engine/drawn.h"\n'
+         '#include "ui/gfx/geometry/size.h"\n'),
+        (' private:\n'
+         '  friend class ScopedStateRestorer;\n'
+         '  friend class ColorBuffer;\n',
+         ' private:\n'
+         '  friend class ScopedStateRestorer;\n'
+         '  friend class ColorBuffer;\n'
+         '  engine::Drawing counted_;\n'),
+    ],
+    'third_party/blink/renderer/platform/graphics/gpu/'
+    'dawn_control_client_holder.h': [
+        ('#include "third_party/blink/renderer/platform/wtf/hash_set.h"\n',
+         '#include "engine/drawn.h"\n'
+         '#include "third_party/blink/renderer/platform/wtf/hash_set.h"\n'),
+        ('  friend class RefCounted<DawnControlClientHolder>;\n'
+         '  ~DawnControlClientHolder();\n',
+         '  friend class RefCounted<DawnControlClientHolder>;\n'
+         '  ~DawnControlClientHolder();\n'
+         '  engine::Drawing counted_;\n'),
+    ],
+    'third_party/blink/renderer/platform/graphics/'
+    'accelerated_static_bitmap_image.h': [
+        ('#include "gpu/command_buffer/common/shared_image_usage.h"\n',
+         '#include "engine/drawn.h"\n'
+         '#include "gpu/command_buffer/common/shared_image_usage.h"\n'),
+        (' private:\n'
+         '  AcceleratedStaticBitmapImage(\n',
+         ' private:\n'
+         '  engine::Drawing counted_;\n'
+         '  AcceleratedStaticBitmapImage(\n'),
+    ],
+    'third_party/blink/renderer/platform/graphics/'
+    'canvas_non_2d_resource_provider.cc': [
+        ('#include "base/check.h"\n',
+         '#include "engine/drawn.h"\n'
+         '#include "base/check.h"\n'),
+        ('  bool resource_is_lost_ = false;\n',
+         '  bool resource_is_lost_ = false;\n'
+         '  engine::Drawing counted_;\n'),
+    ],
+    'third_party/blink/renderer/modules/webcodecs/video_frame_handle.h': [
+        ('#include "third_party/blink/renderer/platform/wtf/'
+         'thread_safe_ref_counted.h"\n',
+         '#include "engine/drawn.h"\n'
+         '#include "third_party/blink/renderer/platform/wtf/'
+         'thread_safe_ref_counted.h"\n'),
+        ('  friend class ThreadSafeRefCounted<VideoFrameHandle>;\n',
+         '  friend class ThreadSafeRefCounted<VideoFrameHandle>;\n'
+         '  engine::Drawing counted_;\n'),
+    ],
+    'services/network/public/mojom/network_service.mojom': [
+        ('  SetMaxConnectionsPerProxyChain(\n',
+         '  Busy() => (uint32 loads, uint32 lines);\n'
+         '  SetMaxConnectionsPerProxyChain(\n'),
+    ],
+    'services/network/network_service.h': [
+        ('  void SetMaxConnectionsPerProxyChain(\n',
+         '  void Busy(BusyCallback callback) override;\n'
+         '  void SetMaxConnectionsPerProxyChain(\n'),
+    ],
+    'content/browser/sandbox_parameters_mac.mm': [
+        ('  std::string bundle_path =\n'
+         '      sandbox::policy::GetCanonicalPath(base::apple::MainBundlePath()).value();\n',
+         '  base::FilePath bundle = target_command_line.GetProgram();\n'
+         '  for (int up = 0; up < 10; ++up) {\n'
+         '    bundle = bundle.DirName();\n'
+         '  }\n'
+         '  std::string bundle_path = '
+         'sandbox::policy::GetCanonicalPath(bundle).value();\n'),
+    ],
     'services/network/BUILD.gn': [
         ('    deps += [ "//components/enterprise/platform_auth:'
          'enterprise_platform_auth" ]\n', ''),
@@ -1929,6 +2078,16 @@ void WebRequestEventRouter::ResolvePendingTarget(
     ],
     'device/fido/BUILD.gn': [('      "//components/trusted_vault",\n', '')],
     'services/network/network_service.cc': [
+        ('#include "base/task/thread_pool.h"\n',
+         '#include "base/task/thread_pool.h"\n'
+         '#include "engine/drawn.h"\n'),
+        ('void NetworkService::SetRawHeadersAccess(\n',
+         'void NetworkService::Busy(BusyCallback callback) {\n'
+         '  std::move(callback).Run(engine::Load::All(), '
+         'engine::Line::All());\n'
+         '}\n'
+         '\n'
+         'void NetworkService::SetRawHeadersAccess(\n'),
         ('#include "components/enterprise/platform_auth/'
          'url_session_url_loader_bridge.h"\n', ''),
         ('  if (use_mock_url_session_url_loader_for_testing_) {\n'

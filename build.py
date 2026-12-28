@@ -11,6 +11,8 @@ import threading
 import time
 import urllib.request
 
+import shape
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(os.path.abspath(sys.argv[1]), 'src')
 MINUTES = int(sys.argv[2])
@@ -81,6 +83,7 @@ def main():
     if not os.path.exists(args) or open(args).read() != wanted:
         with open(args, 'w') as f:
             f.write(wanted)
+    shape.main(SRC)
     subprocess.run(['buildtools/mac/gn', 'gen', '-q', OUT], cwd=SRC,
                    check=True)
     ninja = subprocess.Popen(

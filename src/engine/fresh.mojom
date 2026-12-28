@@ -1,0 +1,5 @@
+module engine.mojom;
+
+interface Drawings {
+  Count() => (uint32 all);
+};

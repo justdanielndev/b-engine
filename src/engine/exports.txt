@@ -65,6 +65,7 @@ _EnginePush
 _EngineQuit
 _EngineRenew
 _EngineRenewed
+_EngineMend
 _EngineRead
 _EngineReadAddon
 _EngineReadAddonMenu

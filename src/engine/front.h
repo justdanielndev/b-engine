@@ -72,6 +72,7 @@ base::FilePath BackProgram();
 base::FilePath ProgramIn(const base::FilePath& folder);
 EngineRenewal RenewFront(const base::FilePath& folder, bool now);
 bool Trusted(int pid);
+bool TrustedAt(const base::FilePath& program);
 bool RenewedFront();
 void PrepareFront();
 void BeginFront();

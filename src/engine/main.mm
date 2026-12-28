@@ -51,6 +51,7 @@
 #include "engine/back.h"
 #include "engine/client.h"
 #include "engine/engine.h"
+#include "engine/fresh.h"
 #include "engine/front.h"
 #include "engine/host.h"
 #include "engine/sealed.h"
@@ -564,6 +565,10 @@ extern "C" ENGINE_EXPORT int EngineChild(int argc, const char** argv) {
   for (int i = 1; i < argc; ++i) {
     if (std::string_view(argv[i]) == "--link") {
       printf("%u\n", engine::LinkVersion());
+      return 0;
+    }
+    if (std::string_view(argv[i]) == "--near") {
+      printf("%u\n", engine::NearVersion());
       return 0;
     }
     if (std::string_view(argv[i]) == "--back") {

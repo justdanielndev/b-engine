@@ -45,10 +45,13 @@
 #include "content/public/renderer/render_frame_observer_tracker.h"
 #include "engine/addons_page.h"
 #include "engine/copies.h"
+#include "engine/drawn.h"
+#include "engine/fresh.mojom.h"
 #include "engine/peek.h"
 #include "engine/fields.mojom.h"
 #include "engine/hidden.h"
 #include "engine/hidden.mojom.h"
+#include "mojo/public/cpp/bindings/self_owned_receiver.h"
 #include "gin/converter.h"
 #include "gin/dictionary.h"
 #include "media/base/eme_constants.h"
@@ -132,6 +135,13 @@ class PrintDelegate : public printing::PrintRenderFrameHelper::Delegate {
   bool IsPrintPreviewEnabled() override { return false; }
   bool ShouldGenerateTaggedPDF() override { return false; }
   bool OverridePrint(blink::WebLocalFrame* frame) override { return false; }
+};
+
+class DrawingsHere : public mojom::Drawings {
+ public:
+  void Count(CountCallback callback) override {
+    std::move(callback).Run(Drawing::All());
+  }
 };
 
 class Hidden : public media::KeySystemInfo {
@@ -1001,6 +1011,13 @@ class Renderer : public AddonRenderer,
     binders->Add<visitedlink::mojom::VisitedLinkNotificationSink>(
         visited_.GetBindCallback(),
         base::SingleThreadTaskRunner::GetCurrentDefault());
+    binders->Add<mojom::Drawings>(
+        base::BindRepeating(
+            [](mojo::PendingReceiver<mojom::Drawings> receiver) {
+              mojo::MakeSelfOwnedReceiver(std::make_unique<DrawingsHere>(),
+                                          std::move(receiver));
+            }),
+        base::ThreadPool::CreateSequencedTaskRunner({}));
   }
 
   uint64_t VisitedLinkHash(std::string_view url) override {

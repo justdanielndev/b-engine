@@ -73,6 +73,7 @@
 #include "engine/fields.h"
 #include "engine/files.h"
 #include "engine/fonts.h"
+#include "engine/fresh.h"
 #include "engine/floating.h"
 #include "engine/held.h"
 #include "engine/host.h"
@@ -183,6 +184,9 @@ class SignIn : public content::LoginDelegate {
 
   void Offered(const std::optional<net::AuthCredentials>& credentials,
                bool cancel) {
+    if (credentials) {
+      Client::Get()->Signed();
+    }
     if (credentials || cancel) {
       std::move(callback_).Run(credentials);
     } else {
@@ -196,6 +200,7 @@ class SignIn : public content::LoginDelegate {
     if (yes && end != std::string::npos) {
       answer.emplace(base::UTF8ToUTF16(text.substr(0, end)),
                      base::UTF8ToUTF16(text.substr(end + 1)));
+      Client::Get()->Signed();
     }
     std::move(callback_).Run(answer);
   }
@@ -248,10 +253,12 @@ class Parts : public content::BrowserMainParts {
     Host().ready();
     Client::Get()->Ready();
     Client::Get()->WatchLine();
+    Fresh::Get().Start();
   }
 
   void PostMainMessageLoopRun() override {
     LeaveRoom();
+    Fresh::Get().Stop();
     Tab::CloseAll();
     Client::Get()->Stop();
   }
@@ -1076,6 +1083,37 @@ bool Client::IsSuitableHost(content::RenderProcessHost* host,
     return false;
   }
   return AddonClient::IsSuitableHost(host, site);
+}
+
+bool Client::MayReuseHost(content::RenderProcessHost* host) {
+  return !Fresh::Get().Stale(host) && AddonClient::MayReuseHost(host);
+}
+
+bool Client::ShouldSwapBrowsingInstancesForNavigation(
+    content::SiteInstance* site,
+    const GURL& from,
+    const GURL& to) {
+  return (site->HasProcess() && Fresh::Get().Stale(site->GetProcess()) &&
+          site->GetRelatedActiveContentsCount() < 2) ||
+         AddonClient::ShouldSwapBrowsingInstancesForNavigation(site, from, to);
+}
+
+base::FilePath Client::GetChildProcessPath(int flags,
+                                           content::ChildProcessId process) {
+  return Fresh::Get().Program(flags, process);
+}
+
+bool Client::MayCutRoads() {
+  if (!normal_ || private_ || !ended_.empty() || !keep_session_ || signed_ ||
+      normal_->GetDownloadManager()->InProgressCount()) {
+    return false;
+  }
+  bool kept = true;
+  normal_->ForEachLoadedStoragePartition(
+      [&](content::StoragePartition* partition) {
+        kept &= !partition->GetConfig().in_memory();
+      });
+  return kept;
 }
 
 void Client::AppendExtraCommandLineSwitches(base::CommandLine* line,

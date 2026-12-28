@@ -16,6 +16,7 @@ mojom("mojom") {
   sources = [
     "addons.mojom",
     "fields.mojom",
+    "fresh.mojom",
     "hidden.mojom",
     "link.mojom",
   ]
@@ -195,7 +196,11 @@ source_set("library") {
     "devices.cc",
     "devices.h",
     "edits.cc",
+    "drawn.h",
     "edits.h",
+    "fresh.cc",
+    "fresh.h",
+    "near.inc",
     "fence.cc",
     "fence.h",
     "engine.h",

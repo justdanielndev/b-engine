@@ -435,6 +435,15 @@ typedef enum : uint32_t {
   EngineRenewalDone,
 } EngineRenewal;
 
+typedef enum : uint32_t {
+  EngineMendNone = 0,
+  EngineMendAsking = 1 << 0,
+  EngineMendUnfit = 1 << 1,
+  EngineMendPages = 1 << 2,
+  EngineMendRoads = 1 << 3,
+  EngineMendPictures = 1 << 4,
+} EngineMending;
+
 typedef void (*EngineImageDone)(void* _Nullable context, EngineText png);
 typedef void (*EngineTextDone)(void* _Nullable context, EngineText text);
 
@@ -443,6 +452,7 @@ ENGINE_EXPORT int EngineRun(const EngineHost* _Nonnull host);
 ENGINE_EXPORT void EngineQuit(void);
 ENGINE_EXPORT EngineRenewal EngineRenew(EngineText folder, bool now);
 ENGINE_EXPORT bool EngineRenewed(void);
+ENGINE_EXPORT uint32_t EngineMend(EngineText folder, bool quiet);
 ENGINE_EXPORT EngineTab EngineOpen(bool secret);
 ENGINE_EXPORT EngineTab EngineOpenAlone(void);
 ENGINE_EXPORT EngineTab EngineOpenSpace(EngineText name);

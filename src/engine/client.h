@@ -54,6 +54,9 @@ class Client : public AddonClient,
   void Set(EngineSetting setting, bool on);
   void Ready();
   void WatchLine();
+  void Renew();
+  void Signed() { signed_ = true; }
+  bool MayCutRoads();
   network::NetworkQualityTracker* line() { return line_.get(); }
   void Apply(content::WebContents* contents);
   void Dress(content::BrowserContext* context,
@@ -266,6 +269,12 @@ class Client : public AddonClient,
   void SiteInstanceGotProcessAndSite(content::SiteInstance* site) override;
   bool IsSuitableHost(content::RenderProcessHost* host,
                       const content::SecurityPrincipal& site) override;
+  bool MayReuseHost(content::RenderProcessHost* host) override;
+  bool ShouldSwapBrowsingInstancesForNavigation(content::SiteInstance* site,
+                                                const GURL& from,
+                                                const GURL& to) override;
+  base::FilePath GetChildProcessPath(int flags,
+                                     content::ChildProcessId process) override;
   void AppendExtraCommandLineSwitches(base::CommandLine* line,
                                       int process) override;
   bool ShouldSandboxNetworkService() override;
@@ -297,7 +306,6 @@ class Client : public AddonClient,
  private:
   void SendStorage(content::BrowserContext* context,
                    content::StoragePartition* partition);
-  void Renew();
   void KeepSession(bool on);
 
   std::unique_ptr<device::GeolocationSystemPermissionManager> location_;
@@ -330,6 +338,7 @@ class Client : public AddonClient,
   std::map<std::string, std::string> careful_sites_;
   bool strangers_ = false;
   bool newest_ = false;
+  bool signed_ = false;
   std::set<std::string> known_;
   std::unique_ptr<Proxy> proxy_;
 };
