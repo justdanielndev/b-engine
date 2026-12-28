@@ -2322,6 +2322,38 @@ void WebRequestEventRouter::ResolvePendingTarget(
          '  std::unique_ptr<gpu::SharedImagePool<Resource>> image_pool_;\n'
          '  std::optional<engine::Drawing> counted_;\n'),
     ],
+    'content/browser/child_process_launcher_helper_mac.cc': [
+        ('  const std::string* Query(sandbox::mojom::Sandbox '
+         'sandbox_type) {\n',
+         '  const std::string* Query(sandbox::mojom::Sandbox '
+         'sandbox_type,\n'
+         '                           const base::FilePath& program) {\n'),
+        ('    auto it = cache_.find(sandbox_type);\n',
+         '    auto it = cache_.find({sandbox_type, program});\n'),
+        ('  void Insert(sandbox::mojom::Sandbox sandbox_type, const '
+         'std::string& policy) {\n',
+         '  void Insert(sandbox::mojom::Sandbox sandbox_type,\n'
+         '              const base::FilePath& program,\n'
+         '              const std::string& policy) {\n'),
+        ('    cache_.emplace(sandbox_type, policy);\n',
+         '    cache_.emplace(std::make_pair(sandbox_type, program), '
+         'policy);\n'),
+        ('  base::flat_map<sandbox::mojom::Sandbox, std::string> '
+         'cache_ GUARDED_BY(lock_);\n',
+         '  base::flat_map<std::pair<sandbox::mojom::Sandbox, '
+         'base::FilePath>,\n'
+         '                 std::string>\n'
+         '      cache_ GUARDED_BY(lock_);\n'),
+        ('        SandboxProfileCache::Get().Query(sandbox_type);\n',
+         '        SandboxProfileCache::Get().Query(sandbox_type,\n'
+         '                                         '
+         'command_line_->GetProgram());\n'),
+        ('        SandboxProfileCache::Get().Insert(sandbox_type, '
+         'serialized_policy_);\n',
+         '        SandboxProfileCache::Get().Insert(\n'
+         '            sandbox_type, command_line_->GetProgram(), '
+         'serialized_policy_);\n'),
+    ],
     'services/network/BUILD.gn': [
         ('    deps += [ "//components/enterprise/platform_auth:'
          'enterprise_platform_auth" ]\n', ''),
