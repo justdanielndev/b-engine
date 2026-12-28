@@ -1977,7 +1977,7 @@ void WebRequestEventRouter::ResolvePendingTarget(
     ],
     'services/network/public/mojom/network_service.mojom': [
         ('  SetMaxConnectionsPerProxyChain(\n',
-         '  Busy() => (uint32 loads, uint32 lines);\n'
+         '  Busy() => (uint32 loads, uint32 lines, bool known);\n'
          '  SetMaxConnectionsPerProxyChain(\n'),
     ],
     'services/network/network_service.h': [
@@ -1988,12 +1988,124 @@ void WebRequestEventRouter::ResolvePendingTarget(
     'content/browser/sandbox_parameters_mac.mm': [
         ('  std::string bundle_path =\n'
          '      sandbox::policy::GetCanonicalPath(base::apple::MainBundlePath()).value();\n',
-         '  base::FilePath bundle = target_command_line.GetProgram();\n'
-         '  for (int up = 0; up < 10; ++up) {\n'
-         '    bundle = bundle.DirName();\n'
+         '  const base::FilePath bundle = '
+         'sandbox::policy::GetCanonicalPath(\n'
+         '      base::apple::GetAppBundlePath(target_command_line.GetProgram()));\n'
+         '  CHECK_EQ(bundle.Extension(), ".app");\n'
+         '  std::string bundle_path = bundle.value();\n'),
+    ],
+    'content/renderer/worker/embedded_shared_worker_stub.h': [
+        ('#include "third_party/blink/public/web/'
+         'web_shared_worker_client.h"\n',
+         '#include "engine/drawn.h"\n'
+         '#include "third_party/blink/public/web/'
+         'web_shared_worker_client.h"\n'),
+        ('  void Connect(int connection_request_id,\n',
+         '  engine::Worker counted_;\n'
+         '\n'
+         '  void Connect(int connection_request_id,\n'),
+    ],
+    'content/renderer/service_worker/service_worker_context_client.h': [
+        ('#include "v8/include/v8-forward.h"\n',
+         '#include "engine/drawn.h"\n'
+         '#include "v8/include/v8-forward.h"\n'),
+        ('      network_service_disconnect_handler_holder_;\n',
+         '      network_service_disconnect_handler_holder_;\n'
+         '  engine::Worker counted_;\n'),
+    ],
+    'net/http/http_auth_cache.h': [
+        ('  size_t GetEntriesSizeForTesting();\n',
+         '  bool HasServerEntries() const {\n'
+         '    for (const auto& [key, entry] : entries_) {\n'
+         '      if (key.target == HttpAuth::AUTH_SERVER) {\n'
+         '        return true;\n'
+         '      }\n'
+         '    }\n'
+         '    return false;\n'
          '  }\n'
-         '  std::string bundle_path = '
-         'sandbox::policy::GetCanonicalPath(bundle).value();\n'),
+         '\n'
+         '  size_t GetEntriesSizeForTesting();\n'),
+    ],
+    'third_party/blink/renderer/modules/cookie_store/cookie_store.h': [
+        ('  void StartObserving();\n',
+         '  void Watch();\n'
+         '  void Rejoin();\n'
+         '  void Lost();\n'
+         '  void StartObserving();\n'),
+        ('  HeapMojoRemote<network::mojom::blink::RestrictedCookieManager> backend_;\n',
+         '  HeapMojoRemote<network::mojom::blink::RestrictedCookieManager> backend_;\n'
+         '  int rejoined_ = 0;\n'),
+    ],
+    'third_party/blink/renderer/modules/cookie_store/cookie_store.cc': [
+        ('  DCHECK(backend_);\n'
+         '}\n',
+         '  DCHECK(backend_);\n'
+         '  Watch();\n'
+         '}\n'
+         '\n'
+         'void CookieStore::Watch() {\n'
+         '  backend_.set_disconnect_handler(\n'
+         '      BindOnce(&CookieStore::Lost, WrapWeakPersistent(this)));\n'
+         '}\n'
+         '\n'
+         'void CookieStore::Lost() {\n'
+         '  if (change_listener_receiver_.is_bound() && ++rejoined_ '
+         '< 1000) {\n'
+         '    Rejoin();\n'
+         '  }\n'
+         '}\n'
+         '\n'
+         'void CookieStore::Rejoin() {\n'
+         '  ExecutionContext* context = GetExecutionContext();\n'
+         '  if (!context || !backend_ || backend_.is_connected()) {\n'
+         '    return;\n'
+         '  }\n'
+         '  const bool observing = change_listener_receiver_.is_bound();\n'
+         '  backend_.reset();\n'
+         '  change_listener_receiver_.reset();\n'
+         '  context->GetBrowserInterfaceBroker().GetInterface(\n'
+         '      backend_.BindNewPipeAndPassReceiver(\n'
+         '          context->GetTaskRunner(TaskType::kDOMManipulation)));\n'
+         '  Watch();\n'
+         '  if (observing) {\n'
+         '    StartObserving();\n'
+         '  }\n'
+         '}\n'),
+        ('  network::mojom::blink::CookieManagerGetOptionsPtr '
+         'backend_options =\n',
+         '  Rejoin();\n'
+         '  network::mojom::blink::CookieManagerGetOptionsPtr '
+         'backend_options =\n'),
+        ('  network::mojom::blink::RestrictedCanonicalCookieParamsPtr cookie_params =\n'
+         '      ToCookieParams(default_cookie_url_, options, '
+         'exception_state, context);\n',
+         '  Rejoin();\n'
+         '  network::mojom::blink::RestrictedCanonicalCookieParamsPtr cookie_params =\n'
+         '      ToCookieParams(default_cookie_url_, options, '
+         'exception_state, context);\n'),
+        ('#include "services/network/public/cpp/is_potentially_trustworthy.h"\n',
+         '#include "services/network/public/cpp/is_potentially_trustworthy.h"\n'
+         '#include "third_party/blink/public/platform/'
+         'browser_interface_broker_proxy.h"\n'),
+    ],
+    'third_party/blink/renderer/platform/media/'
+    'video_frame_compositor.h': [
+        ('#include "cc/layers/surface_layer.h"\n',
+         '#include "cc/layers/surface_layer.h"\n'
+         '#include "engine/drawn.h"\n'),
+        ('  scoped_refptr<media::VideoFrame> current_frame_;\n',
+         '  scoped_refptr<media::VideoFrame> current_frame_;\n'
+         '  std::optional<engine::Drawing> counted_;\n'),
+    ],
+    'third_party/blink/renderer/platform/media/'
+    'video_frame_compositor.cc': [
+        ('  current_frame_ = std::move(frame);\n',
+         '  current_frame_ = std::move(frame);\n'
+         '  counted_.reset();\n'
+         '  if (current_frame_->HasSharedImage() ||\n'
+         '      current_frame_->HasMappableSharedImage()) {\n'
+         '    counted_.emplace();\n'
+         '  }\n'),
     ],
     'services/network/BUILD.gn': [
         ('    deps += [ "//components/enterprise/platform_auth:'
@@ -2080,11 +2192,28 @@ void WebRequestEventRouter::ResolvePendingTarget(
     'services/network/network_service.cc': [
         ('#include "base/task/thread_pool.h"\n',
          '#include "base/task/thread_pool.h"\n'
-         '#include "engine/drawn.h"\n'),
+         '#include "engine/drawn.h"\n'
+         '#include "net/http/http_auth_cache.h"\n'
+         '#include "net/http/http_network_session.h"\n'
+         '#include "net/http/http_transaction_factory.h"\n'
+         '#include "net/socket/ssl_client_socket.h"\n'
+         '#include "net/url_request/url_request_context.h"\n'),
         ('void NetworkService::SetRawHeadersAccess(\n',
          'void NetworkService::Busy(BusyCallback callback) {\n'
+         '  bool known = false;\n'
+         '  for (NetworkContext* context : network_contexts_) {\n'
+         '    net::HttpTransactionFactory* factory =\n'
+         '        context->url_request_context()->http_transaction_factory();\n'
+         '    net::HttpNetworkSession* session =\n'
+         '        factory ? factory->GetSession() : nullptr;\n'
+         '    known |= session &&\n'
+         '             (session->http_auth_cache()->HasServerEntries() ||\n'
+         '              !session->ssl_client_context()\n'
+         '                   ->GetClientCertificateCachedServersForTesting()\n'
+         '                   .empty());\n'
+         '  }\n'
          '  std::move(callback).Run(engine::Load::All(), '
-         'engine::Line::All());\n'
+         'engine::Line::All(), known);\n'
          '}\n'
          '\n'
          'void NetworkService::SetRawHeadersAccess(\n'),

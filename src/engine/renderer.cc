@@ -93,7 +93,11 @@
 #include "third_party/blink/public/web/web_view_observer.h"
 #include "v8/include/v8-context.h"
 #include "v8/include/v8-function.h"
+#include "v8/include/v8-exception.h"
 #include "v8/include/v8-isolate.h"
+#include "v8/include/v8-microtask-queue.h"
+#include "v8/include/v8-primitive.h"
+#include "v8/include/v8-script.h"
 
 namespace blink {
 extern void (*g_wanted_keys)(const WebString&);
@@ -137,11 +141,45 @@ class PrintDelegate : public printing::PrintRenderFrameHelper::Delegate {
   bool OverridePrint(blink::WebLocalFrame* frame) override { return false; }
 };
 
+bool Works() {
+  v8::Isolate* isolate = v8::Isolate::TryGetCurrent();
+  if (!isolate) {
+    return false;
+  }
+  const v8::HandleScope scope(isolate);
+  const v8::Local<v8::Context> context = v8::Context::New(isolate);
+  const v8::Context::Scope inside(context);
+  const v8::MicrotasksScope tasks(context,
+                                  v8::MicrotasksScope::kDoNotRunMicrotasks);
+  const v8::TryCatch caught(isolate);
+  v8::Local<v8::String> text;
+  v8::Local<v8::Script> script;
+  v8::Local<v8::Value> answer;
+  return v8::String::NewFromUtf8(
+             isolate,
+             "let s=0;const f=i=>({v:i%7}).v;for(let i=0;i<30000;i++)s+=f(i);"
+             "s===89995&&/(a+)b/.exec('xaab')[1]==='aa'")
+             .ToLocal(&text) &&
+         v8::Script::Compile(context, text).ToLocal(&script) &&
+         script->Run(context).ToLocal(&answer) && answer->IsTrue();
+}
+
 class DrawingsHere : public mojom::Drawings {
  public:
+  explicit DrawingsHere(scoped_refptr<base::SingleThreadTaskRunner> main)
+      : main_(std::move(main)) {}
+
   void Count(CountCallback callback) override {
-    std::move(callback).Run(Drawing::All());
+    std::move(callback).Run(Drawing::All(), Worker::All());
   }
+
+  void Prove(ProveCallback callback) override {
+    main_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&Works),
+                                      std::move(callback));
+  }
+
+ private:
+  const scoped_refptr<base::SingleThreadTaskRunner> main_;
 };
 
 class Hidden : public media::KeySystemInfo {
@@ -1013,10 +1051,13 @@ class Renderer : public AddonRenderer,
         base::SingleThreadTaskRunner::GetCurrentDefault());
     binders->Add<mojom::Drawings>(
         base::BindRepeating(
-            [](mojo::PendingReceiver<mojom::Drawings> receiver) {
-              mojo::MakeSelfOwnedReceiver(std::make_unique<DrawingsHere>(),
-                                          std::move(receiver));
-            }),
+            [](scoped_refptr<base::SingleThreadTaskRunner> main,
+               mojo::PendingReceiver<mojom::Drawings> receiver) {
+              mojo::MakeSelfOwnedReceiver(
+                  std::make_unique<DrawingsHere>(std::move(main)),
+                  std::move(receiver));
+            },
+            base::SingleThreadTaskRunner::GetCurrentDefault()),
         base::ThreadPool::CreateSequencedTaskRunner({}));
   }
 

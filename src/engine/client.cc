@@ -184,9 +184,6 @@ class SignIn : public content::LoginDelegate {
 
   void Offered(const std::optional<net::AuthCredentials>& credentials,
                bool cancel) {
-    if (credentials) {
-      Client::Get()->Signed();
-    }
     if (credentials || cancel) {
       std::move(callback_).Run(credentials);
     } else {
@@ -200,7 +197,6 @@ class SignIn : public content::LoginDelegate {
     if (yes && end != std::string::npos) {
       answer.emplace(base::UTF8ToUTF16(text.substr(0, end)),
                      base::UTF8ToUTF16(text.substr(end + 1)));
-      Client::Get()->Signed();
     }
     std::move(callback_).Run(answer);
   }
@@ -1059,7 +1055,7 @@ bool Client::ShouldUseSpareRenderProcessHost(
     content::BrowserContext* context,
     const GURL& site,
     std::optional<SpareProcessRefusedByEmbedderReason>& refused) {
-  if (IsOwn(site)) {
+  if (IsOwn(site) || Fresh::Get().StaleSpare()) {
     refused = SpareProcessRefusedByEmbedderReason::DefaultDisabled;
     return false;
   }
@@ -1104,7 +1100,7 @@ base::FilePath Client::GetChildProcessPath(int flags,
 }
 
 bool Client::MayCutRoads() {
-  if (!normal_ || private_ || !ended_.empty() || !keep_session_ || signed_ ||
+  if (!normal_ || private_ || !ended_.empty() || !keep_session_ ||
       normal_->GetDownloadManager()->InProgressCount()) {
     return false;
   }

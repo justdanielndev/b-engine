@@ -7,7 +7,8 @@ import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WHOLE = re.compile(
-    r'(?!.*(?:/test/|_test|test_|/tests/|ns_view|remote_cocoa)).*\.mojom$'
+    r'(?!.*(?:/tests?/|/test_\w+\.|_test(?:_api)?\.|ns_view|remote_cocoa))'
+    r'.*\.mojom$'
     r'|third_party/dawn/src/dawn/dawn(?:_wire)?\.json$')
 BOX = re.compile(r'sandbox/policy/mac/\w+\.sb$')
 SHAPED = re.compile(
@@ -41,6 +42,7 @@ WRITER = re.compile(
 STRUCT = re.compile(r'\bstruct\b[^;{}()]*(?:\([^()]*\)[^;{}()]*)?\{')
 ENUM = re.compile(r'\benum\b[^;{}()]*\{[^{}]*\}')
 CONSTANT = re.compile(r'\bconstexpr\b[^;{}()]*(?:=[^;]*|\{[^;]*\});')
+SWITCH = re.compile(r'Switch\w*\(\s*"([\w-]+)"')
 COMMENT = re.compile(r'("(?:\\.|[^"\\\n])*")|//[^\n]*|/\*.*?\*/', re.S)
 SPACE = re.compile(r'\s+')
 
@@ -105,7 +107,12 @@ def near(src):
     names = gzip.open(os.path.join(HERE, 'files.txt.gz'), 'rt').read().split()
     names += [f'engine/{name}' for name in os.listdir(f'{src}/engine')
               if name.endswith('.mojom')]
-    total = 0
+    names_of = lambda name: SWITCH.findall(open(name).read())
+    own = [name for one in sorted(os.listdir(f'{src}/engine'))
+           if one.endswith('.cc') for name in names_of(f'{src}/engine/{one}')]
+    total = zlib.crc32(' '.join(own).encode())
+    total = zlib.crc32(open(os.path.join(HERE, 'args.gn')).read().encode(),
+                       total)
     for line in open(f'{src}/chrome/VERSION'):
         if not line.startswith('PATCH'):
             total = zlib.crc32(line.encode(), total)

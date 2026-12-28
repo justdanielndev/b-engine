@@ -2,12 +2,13 @@
 #define ENGINE_FRESH_H_
 
 #include <stdint.h>
-#include <sys/stat.h>
 
-#include <optional>
+#include <array>
+#include <utility>
 #include <vector>
 
 #include "base/files/file_path.h"
+#include "base/functional/callback.h"
 #include "base/memory/weak_ptr.h"
 #include "base/power_monitor/power_observer.h"
 #include "base/scoped_multi_source_observation.h"
@@ -30,6 +31,8 @@ class Fresh : public content::RenderProcessHostObserver,
               public content::BrowserChildProcessObserver,
               public base::PowerSuspendObserver {
  public:
+  using Mark = std::vector<std::array<int64_t, 5>>;
+
   static Fresh& Get();
 
   void Start();
@@ -37,6 +40,7 @@ class Fresh : public content::RenderProcessHostObserver,
   uint32_t Mend(const base::FilePath& program, bool quiet);
   base::FilePath Program(int flags, content::ChildProcessId process);
   bool Stale(content::RenderProcessHost* host) const;
+  bool StaleSpare() const;
 
   void RenderProcessReady(content::RenderProcessHost* host) override;
   void RenderProcessExited(
@@ -55,36 +59,60 @@ class Fresh : public content::RenderProcessHostObserver,
   void OnResume() override;
 
  private:
+  using Held = std::pair<uint32_t, uint32_t>;
+  using CountedCallback =
+      base::OnceCallback<void(uint32_t drawings, uint32_t workers)>;
+
+  struct Change {
+    base::TimeTicks at;
+    int failures = 0;
+  };
+
   uint32_t State() const;
+  void LookAtPages();
   void Heard(bool near);
+  void Prove();
+  void Proved(content::ChildProcessId process, bool good);
   void Refuse();
+  void Later(base::TimeDelta pause);
+  void Forget();
+  void Renew();
   void Take();
-  bool Same() const;
   void Leave();
   void Drop();
   void Rest();
+  void Count(CountedCallback done);
+  void CountedAll(const std::vector<Held>& all);
   void CutRoads();
-  void RoadsCounted(bool flushed, uint32_t loads, uint32_t lines);
+  void WorkersCounted(bool flushed, uint32_t drawings, uint32_t workers);
+  void RoadsCounted(bool flushed, uint32_t loads, uint32_t lines, bool known);
   void Flush();
   void CutPictures();
-  void PicturesCounted(const std::vector<uint32_t>& all);
+  void PicturesCounted(uint32_t drawings, uint32_t workers);
   void Failed(const content::ChildProcessData& data);
 
   base::FilePath program_;
   base::FilePath asked_;
   base::FilePath trying_;
-  base::FilePath unfit_;
-  std::optional<struct stat> mark_;
-  std::optional<struct stat> taken_;
+  Mark taken_;
+  Mark asking_;
+  Mark fitted_;
+  Mark unfit_;
+  base::TimeTicks unfit_until_;
+  base::TimeTicks not_before_;
   content::ChildProcessId proof_;
+  mojo::Remote<mojom::Drawings> prover_;
   int round_ = 0;
   int roads_ = 0;
   int pictures_ = 0;
   int early_ = 0;
+  bool good_ = false;
   bool started_ = false;
   bool busy_ = false;
-  base::TimeTicks cut_;
+  Change network_;
+  Change graphics_;
   base::OneShotTimer slow_;
+  CountedCallback count_;
   std::vector<mojo::Remote<mojom::Drawings>> counters_;
   base::ScopedMultiSourceObservation<content::RenderProcessHost,
                                      content::RenderProcessHostObserver>

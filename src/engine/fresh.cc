@@ -3,6 +3,8 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -10,6 +12,7 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "base/barrier_callback.h"
 #include "base/barrier_closure.h"
@@ -51,17 +54,22 @@
 namespace engine {
 namespace {
 
-constexpr base::TimeDelta kLongestAnswer = base::Seconds(8);
-constexpr base::TimeDelta kLongestStart = base::Seconds(20);
+constexpr base::TimeDelta kLongestAnswer = base::Seconds(30);
+constexpr base::TimeDelta kLongestStart = base::Seconds(40);
 constexpr base::TimeDelta kLongestCount = base::Seconds(3);
 constexpr base::TimeDelta kTrial = base::Seconds(10);
-constexpr int kMostEarly = 2;
+constexpr base::TimeDelta kLongestTrust = base::Hours(12);
+constexpr base::TimeDelta kPause = base::Seconds(2);
+constexpr base::TimeDelta kLongPause = base::Minutes(1);
+constexpr int kMostEarly = 3;
+constexpr int kMostFailures = 2;
 
 class Round : public base::SupportsUserData::Data {
  public:
   explicit Round(int number) : number(number) {}
 
   const int number;
+  const base::TimeTicks since = base::TimeTicks::Now();
 };
 
 const void* const kRound = &kRound;
@@ -72,6 +80,9 @@ int RoundOf(const content::RenderProcessHost* host) {
 }
 
 bool Fits(const base::FilePath& program) {
+  if (!TrustedAt(program)) {
+    return false;
+  }
   int ends[2];
   if (pipe(ends) != 0) {
     return false;
@@ -107,8 +118,7 @@ bool Fits(const base::FilePath& program) {
   }
   kill(teller.Pid(), SIGKILL);
   base::EnsureProcessTerminated(std::move(teller));
-  return heard == base::NumberToString(NearVersion()) + "\n" &&
-         TrustedAt(program);
+  return heard == base::NumberToString(NearVersion()) + "\n";
 }
 
 base::FilePath Variant(const base::FilePath& program, int flags) {
@@ -131,11 +141,34 @@ base::FilePath Variant(const base::FilePath& program, int flags) {
 #endif
 }
 
-std::optional<struct stat> MarkOf(const base::FilePath& program) {
-  struct stat mark;
-  if (access(program.value().c_str(), X_OK) != 0 ||
-      stat(program.value().c_str(), &mark) != 0) {
-    return std::nullopt;
+std::vector<base::FilePath> PartsOf(const base::FilePath& program) {
+#if BUILDFLAG(IS_MAC)
+  return {program, Variant(program, content::ChildProcessHost::CHILD_RENDERER),
+          Variant(program, content::ChildProcessHost::CHILD_GPU),
+          program.DirName().DirName().DirName().DirName().DirName().Append(
+              "Engine")};
+#else
+  return {program};
+#endif
+}
+
+Fresh::Mark MarkOf(const base::FilePath& program) {
+  Fresh::Mark mark;
+  for (const base::FilePath& part : PartsOf(program)) {
+    struct stat about;
+    if (stat(part.value().c_str(), &about) != 0) {
+      return {};
+    }
+#if BUILDFLAG(IS_MAC)
+    const timespec& changed = about.st_mtimespec;
+#else
+    const timespec& changed = about.st_mtim;
+#endif
+    mark.push_back({static_cast<int64_t>(about.st_dev),
+                    static_cast<int64_t>(about.st_ino),
+                    static_cast<int64_t>(about.st_size),
+                    static_cast<int64_t>(changed.tv_sec),
+                    static_cast<int64_t>(changed.tv_nsec)});
   }
   return mark;
 }
@@ -170,6 +203,8 @@ void Fresh::Stop() {
   weak_.InvalidateWeakPtrs();
   counting_.InvalidateWeakPtrs();
   slow_.Stop();
+  prover_.reset();
+  count_.Reset();
   counters_.clear();
   watched_.RemoveAllObservations();
   if (std::exchange(started_, false)) {
@@ -195,17 +230,15 @@ uint32_t Fresh::Mend(const base::FilePath& program, bool quiet) {
   if (program == own) {
     return EngineMendPages | EngineMendRoads | EngineMendPictures;
   }
+  LookAtPages();
   if (!asked_.empty()) {
     return State() | EngineMendAsking;
   }
   if (program.empty()) {
     return State();
   }
-  if (program == unfit_) {
-    unfit_.clear();
-    return State() | EngineMendUnfit;
-  }
-  if (program == program_ && Same()) {
+  const Mark mark = MarkOf(program);
+  if (program == program_ && mark == taken_) {
     if (quiet) {
       Rest();
     }
@@ -214,11 +247,22 @@ uint32_t Fresh::Mend(const base::FilePath& program, bool quiet) {
   if (program == program_) {
     Leave();
   }
-  mark_ = MarkOf(program);
-  if (!mark_) {
+  if (mark.empty()) {
+    return State();
+  }
+  const base::TimeTicks now = base::TimeTicks::Now();
+  if (mark == unfit_ && now < unfit_until_) {
+    return State() | EngineMendUnfit;
+  }
+  if (now < not_before_) {
     return State();
   }
   asked_ = program;
+  asking_ = mark;
+  if (mark == fitted_) {
+    Prove();
+    return State() | (asked_.empty() ? 0 : EngineMendAsking);
+  }
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE,
       {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
@@ -230,7 +274,18 @@ uint32_t Fresh::Mend(const base::FilePath& program, bool quiet) {
 
 void Fresh::Heard(bool near) {
   if (!near) {
-    Refuse();
+    unfit_ = std::move(asking_);
+    unfit_until_ = base::TimeTicks::Max();
+    Forget();
+    return;
+  }
+  fitted_ = asking_;
+  Prove();
+}
+
+void Fresh::Prove() {
+  if (MarkOf(asked_) != asking_) {
+    Later(kPause);
     return;
   }
   auto& spares = content::SpareRenderProcessHostManager::Get();
@@ -240,7 +295,7 @@ void Fresh::Heard(bool near) {
       spares.WarmupSpare(Client::Get()->profile(false));
   trying_.clear();
   if (!host || !host->IsInitializedAndNotDead()) {
-    Refuse();
+    Later(kLongPause);
     return;
   }
   proof_ = host->GetID();
@@ -248,33 +303,68 @@ void Fresh::Heard(bool near) {
               base::BindOnce(&Fresh::Refuse, base::Unretained(this)));
 }
 
+void Fresh::Proved(content::ChildProcessId process, bool good) {
+  if (process != proof_) {
+    return;
+  }
+  if (good) {
+    Take();
+  } else {
+    Refuse();
+  }
+}
+
 void Fresh::Refuse() {
+  unfit_ = std::move(asking_);
+  unfit_until_ = base::TimeTicks::Now() + kLongestTrust;
+  Forget();
+}
+
+void Fresh::Later(base::TimeDelta pause) {
+  not_before_ = base::TimeTicks::Now() + pause;
+  Forget();
+}
+
+void Fresh::Forget() {
   slow_.Stop();
+  prover_.reset();
   proof_ = content::ChildProcessId();
-  unfit_ = std::exchange(asked_, base::FilePath());
-  Client::Get()->Renew();
+  asked_.clear();
+  asking_.clear();
+  Renew();
+}
+
+void Fresh::Renew() {
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(
+                     [](base::WeakPtr<Fresh> fresh) {
+                       if (fresh && fresh->StaleSpare()) {
+                         Client::Get()->Renew();
+                       }
+                     },
+                     weak_.GetWeakPtr()));
 }
 
 void Fresh::Take() {
   slow_.Stop();
+  prover_.reset();
   proof_ = content::ChildProcessId();
   program_ = std::exchange(asked_, base::FilePath());
-  taken_ = mark_;
+  taken_ = std::exchange(asking_, Mark());
+  good_ = false;
   early_ = 0;
+  network_ = Change();
+  graphics_ = Change();
   ++round_;
-}
-
-bool Fresh::Same() const {
-  const auto now = MarkOf(program_);
-  return now && taken_ && now->st_dev == taken_->st_dev &&
-         now->st_ino == taken_->st_ino && now->st_size == taken_->st_size;
+  Renew();
 }
 
 void Fresh::Drop() {
   if (program_.empty()) {
     return;
   }
-  unfit_ = program_;
+  unfit_ = taken_;
+  unfit_until_ = base::TimeTicks::Now() + kLongestTrust;
   Leave();
 }
 
@@ -283,21 +373,32 @@ void Fresh::Leave() {
     return;
   }
   program_.clear();
-  early_ = 0;
+  taken_.clear();
   ++round_;
-  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE, base::BindOnce(
-                     [](base::WeakPtr<Fresh> fresh) {
-                       if (fresh) {
-                         Client::Get()->Renew();
-                       }
-                     },
-                     weak_.GetWeakPtr()));
+  Renew();
+}
+
+void Fresh::LookAtPages() {
+  if (good_ || program_.empty()) {
+    return;
+  }
+  for (auto host = content::RenderProcessHost::AllHostsIterator();
+       !host.IsAtEnd(); host.Advance()) {
+    const auto* round =
+        static_cast<const Round*>(host.GetCurrentValue()->GetUserData(kRound));
+    if (round && round->number == round_ &&
+        base::TimeTicks::Now() - round->since > kTrial &&
+        host.GetCurrentValue()->IsInitializedAndNotDead() &&
+        !host.GetCurrentValue()->IsUnused()) {
+      good_ = true;
+      return;
+    }
+  }
 }
 
 base::FilePath Fresh::Program(int flags, content::ChildProcessId process) {
   const bool proof = !trying_.empty();
-  if (!proof && !program_.empty() && !Same()) {
+  if (!proof && !program_.empty() && MarkOf(program_) != taken_) {
     Leave();
   }
   if (content::RenderProcessHost* host =
@@ -316,24 +417,41 @@ bool Fresh::Stale(content::RenderProcessHost* host) const {
   return host && host->IsInitializedAndNotDead() && RoundOf(host) < round_;
 }
 
+bool Fresh::StaleSpare() const {
+  return std::ranges::any_of(
+      content::SpareRenderProcessHostManager::Get().GetSpares(),
+      [&](content::RenderProcessHost* host) {
+        return RoundOf(host) != round_;
+      });
+}
+
 void Fresh::RenderProcessReady(content::RenderProcessHost* host) {
-  watched_.RemoveObservation(host);
-  early_ = 0;
-  if (host->GetID() == proof_) {
-    Take();
+  if (host->GetID() != proof_) {
+    return;
   }
+  prover_.reset();
+  host->BindReceiver(prover_.BindNewPipeAndPassReceiver());
+  prover_->Prove(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+      base::BindOnce(&Fresh::Proved, weak_.GetWeakPtr(), proof_), false));
 }
 
 void Fresh::RenderProcessExited(
     content::RenderProcessHost* host,
     const content::ChildProcessTerminationInfo& info) {
+  const bool failed =
+      info.status == base::TERMINATION_STATUS_LAUNCH_FAILED ||
+      info.status == base::TERMINATION_STATUS_PROCESS_CRASHED ||
+      info.status == base::TERMINATION_STATUS_ABNORMAL_TERMINATION;
   if (host->GetID() == proof_) {
-    Refuse();
-  } else if (RoundOf(host) == round_ &&
-             (info.status == base::TERMINATION_STATUS_LAUNCH_FAILED ||
-              info.status == base::TERMINATION_STATUS_PROCESS_CRASHED ||
-              info.status == base::TERMINATION_STATUS_ABNORMAL_TERMINATION) &&
-             ++early_ == kMostEarly) {
+    if (failed) {
+      Refuse();
+    } else {
+      Later(kPause);
+    }
+    return;
+  }
+  LookAtPages();
+  if (failed && !good_ && RoundOf(host) == round_ && ++early_ == kMostEarly) {
     Drop();
   }
 }
@@ -341,7 +459,7 @@ void Fresh::RenderProcessExited(
 void Fresh::RenderProcessHostDestroyed(content::RenderProcessHost* host) {
   watched_.RemoveObservation(host);
   if (host->GetID() == proof_) {
-    Refuse();
+    Later(kPause);
   }
 }
 
@@ -368,8 +486,15 @@ void Fresh::BrowserChildProcessLaunchFailed(
 }
 
 void Fresh::Failed(const content::ChildProcessData& data) {
-  if (!cut_.is_null() && base::TimeTicks::Now() - cut_ < kTrial &&
-      (IsNetwork(data) || data.process_type == content::PROCESS_TYPE_GPU)) {
+  const bool network = IsNetwork(data);
+  if (!network && data.process_type != content::PROCESS_TYPE_GPU) {
+    return;
+  }
+  Change& change = network ? network_ : graphics_;
+  if (!change.at.is_null() &&
+      base::TimeTicks::Now() - change.at < kTrial &&
+      (network ? roads_ : pictures_) == round_ &&
+      ++change.failures == kMostFailures) {
     Drop();
   }
 }
@@ -381,15 +506,65 @@ void Fresh::OnResume() {
 }
 
 void Fresh::Rest() {
-  if (!cut_.is_null() && base::TimeTicks::Now() - cut_ < kTrial) {
+  const base::TimeTicks last = std::max(network_.at, graphics_.at);
+  if (!last.is_null() && base::TimeTicks::Now() - last < kTrial) {
     return;
   }
   if (roads_ != round_) {
     CutRoads();
-  }
-  if (pictures_ != round_) {
+  } else if (pictures_ != round_) {
     CutPictures();
   }
+}
+
+void Fresh::Count(CountedCallback done) {
+  if (count_) {
+    std::move(done).Run(1, 1);
+    return;
+  }
+  std::vector<content::RenderProcessHost*> hosts;
+  for (auto host = content::RenderProcessHost::AllHostsIterator();
+       !host.IsAtEnd(); host.Advance()) {
+    if (host.GetCurrentValue()->IsInitializedAndNotDead()) {
+      hosts.push_back(host.GetCurrentValue());
+    }
+  }
+  if (hosts.empty()) {
+    std::move(done).Run(0, 0);
+    return;
+  }
+  count_ = std::move(done);
+  const auto each = base::BarrierCallback<Held>(
+      hosts.size(),
+      base::BindOnce(&Fresh::CountedAll, counting_.GetWeakPtr()));
+  for (content::RenderProcessHost* host : hosts) {
+    host->BindReceiver(counters_.emplace_back().BindNewPipeAndPassReceiver());
+    counters_.back()->Count(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+        base::BindOnce(
+            [](base::RepeatingCallback<void(Held)> each, uint32_t drawings,
+               uint32_t workers) { each.Run({drawings, workers}); },
+            each),
+        1u, 1u));
+  }
+  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE,
+      base::BindOnce(&Fresh::CountedAll, counting_.GetWeakPtr(),
+                     std::vector<Held>{{1u, 1u}}),
+      kLongestCount);
+}
+
+void Fresh::CountedAll(const std::vector<Held>& all) {
+  counting_.InvalidateWeakPtrs();
+  base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(
+      FROM_HERE, std::make_unique<std::vector<mojo::Remote<mojom::Drawings>>>(
+                     std::exchange(counters_, {})));
+  uint32_t drawings = 0;
+  uint32_t workers = 0;
+  for (const auto& [some, others] : all) {
+    drawings += some;
+    workers += others;
+  }
+  std::move(count_).Run(drawings, workers);
 }
 
 void Fresh::CutRoads() {
@@ -397,12 +572,25 @@ void Fresh::CutRoads() {
     return;
   }
   busy_ = true;
-  content::GetNetworkService()->Busy(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
-      base::BindOnce(&Fresh::RoadsCounted, weak_.GetWeakPtr(), false), 1u, 1u));
+  Count(base::BindOnce(&Fresh::WorkersCounted, weak_.GetWeakPtr(), false));
 }
 
-void Fresh::RoadsCounted(bool flushed, uint32_t loads, uint32_t lines) {
-  if (loads || lines || !Client::Get()->MayCutRoads() || program_.empty()) {
+void Fresh::WorkersCounted(bool flushed, uint32_t drawings, uint32_t workers) {
+  if (workers) {
+    busy_ = false;
+    return;
+  }
+  content::GetNetworkService()->Busy(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+      base::BindOnce(&Fresh::RoadsCounted, weak_.GetWeakPtr(), flushed), 1u, 1u,
+      true));
+}
+
+void Fresh::RoadsCounted(bool flushed,
+                         uint32_t loads,
+                         uint32_t lines,
+                         bool known) {
+  if (loads || lines || known || program_.empty() ||
+      !Client::Get()->MayCutRoads()) {
     busy_ = false;
     return;
   }
@@ -415,7 +603,7 @@ void Fresh::RoadsCounted(bool flushed, uint32_t loads, uint32_t lines) {
            content::PROCESS_TYPE_UTILITY);
        !one.Done(); ++one) {
     if (IsNetwork(one.GetData()) && one.GetProcess().IsValid()) {
-      cut_ = base::TimeTicks::Now();
+      network_.at = base::TimeTicks::Now();
       one.GetProcess().Terminate(0, false);
       return;
     }
@@ -433,10 +621,8 @@ void Fresh::Flush() {
       base::BindOnce(
           [](base::WeakPtr<Fresh> fresh) {
             if (fresh) {
-              content::GetNetworkService()->Busy(
-                  mojo::WrapCallbackWithDefaultInvokeIfNotRun(
-                      base::BindOnce(&Fresh::RoadsCounted, fresh, true), 1u,
-                      1u));
+              fresh->Count(
+                  base::BindOnce(&Fresh::WorkersCounted, fresh, true));
             }
           },
           weak_.GetWeakPtr()));
@@ -447,45 +633,16 @@ void Fresh::Flush() {
 }
 
 void Fresh::CutPictures() {
-  if (!counters_.empty()) {
-    return;
+  if (!count_) {
+    Count(base::BindOnce(&Fresh::PicturesCounted, weak_.GetWeakPtr()));
   }
-  std::vector<content::RenderProcessHost*> hosts;
-  for (auto host = content::RenderProcessHost::AllHostsIterator();
-       !host.IsAtEnd(); host.Advance()) {
-    if (host.GetCurrentValue()->IsInitializedAndNotDead()) {
-      hosts.push_back(host.GetCurrentValue());
-    }
-  }
-  if (hosts.empty()) {
-    PicturesCounted({});
-    return;
-  }
-  const auto count = base::BarrierCallback<uint32_t>(
-      hosts.size(),
-      base::BindOnce(&Fresh::PicturesCounted, counting_.GetWeakPtr()));
-  for (content::RenderProcessHost* host : hosts) {
-    host->BindReceiver(counters_.emplace_back().BindNewPipeAndPassReceiver());
-    counters_.back()->Count(
-        mojo::WrapCallbackWithDefaultInvokeIfNotRun(base::BindOnce(count), 1u));
-  }
-  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
-      FROM_HERE,
-      base::BindOnce(&Fresh::PicturesCounted, counting_.GetWeakPtr(),
-                     std::vector<uint32_t>{1u}),
-      kLongestCount);
 }
 
-void Fresh::PicturesCounted(const std::vector<uint32_t>& all) {
-  counting_.InvalidateWeakPtrs();
-  base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(
-      FROM_HERE, std::make_unique<std::vector<mojo::Remote<mojom::Drawings>>>(
-                     std::exchange(counters_, {})));
-  if (std::ranges::any_of(all, [](uint32_t one) { return one != 0; }) ||
-      program_.empty()) {
+void Fresh::PicturesCounted(uint32_t drawings, uint32_t workers) {
+  if (drawings || program_.empty()) {
     return;
   }
-  cut_ = base::TimeTicks::Now();
+  graphics_.at = base::TimeTicks::Now();
   content::KillGpuProcess();
 }
 

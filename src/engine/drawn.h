@@ -7,7 +7,7 @@
 
 namespace engine {
 
-enum class Kind { kDrawing, kLoad, kLine };
+enum class Kind { kDrawing, kWorker, kLoad, kLine };
 
 template <Kind kind>
 class Counted {
@@ -24,6 +24,7 @@ class Counted {
 };
 
 using Drawing = Counted<Kind::kDrawing>;
+using Worker = Counted<Kind::kWorker>;
 using Load = Counted<Kind::kLoad>;
 using Line = Counted<Kind::kLine>;
 

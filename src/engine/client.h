@@ -55,7 +55,6 @@ class Client : public AddonClient,
   void Ready();
   void WatchLine();
   void Renew();
-  void Signed() { signed_ = true; }
   bool MayCutRoads();
   network::NetworkQualityTracker* line() { return line_.get(); }
   void Apply(content::WebContents* contents);
@@ -338,7 +337,6 @@ class Client : public AddonClient,
   std::map<std::string, std::string> careful_sites_;
   bool strangers_ = false;
   bool newest_ = false;
-  bool signed_ = false;
   std::set<std::string> known_;
   std::unique_ptr<Proxy> proxy_;
 };
