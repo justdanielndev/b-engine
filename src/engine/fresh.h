@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include <array>
+#include <map>
 #include <utility>
 #include <vector>
 
@@ -50,6 +51,8 @@ class Fresh : public content::RenderProcessHostObserver,
   void BrowserChildProcessLaunchedAndConnected(
       const content::ChildProcessData& data,
       const base::Process& process) override;
+  void BrowserChildProcessHostDisconnected(
+      const content::ChildProcessData& data) override;
   void BrowserChildProcessCrashed(
       const content::ChildProcessData& data,
       const content::ChildProcessTerminationInfo& info) override;
@@ -63,9 +66,9 @@ class Fresh : public content::RenderProcessHostObserver,
   using CountedCallback =
       base::OnceCallback<void(uint32_t drawings, uint32_t workers)>;
 
-  struct Change {
-    base::TimeTicks at;
-    int failures = 0;
+  struct Life {
+    int round = 0;
+    base::TimeTicks since;
   };
 
   uint32_t State() const;
@@ -90,6 +93,7 @@ class Fresh : public content::RenderProcessHostObserver,
   void CutPictures();
   void PicturesCounted(uint32_t drawings, uint32_t workers);
   void Failed(const content::ChildProcessData& data);
+  bool Again() const;
 
   base::FilePath program_;
   base::FilePath asked_;
@@ -109,8 +113,9 @@ class Fresh : public content::RenderProcessHostObserver,
   bool good_ = false;
   bool started_ = false;
   bool busy_ = false;
-  Change network_;
-  Change graphics_;
+  bool pictures_first_ = false;
+  base::TimeTicks cut_;
+  std::map<content::ChildProcessId, Life> lives_;
   base::OneShotTimer slow_;
   CountedCallback count_;
   std::vector<mojo::Remote<mojom::Drawings>> counters_;

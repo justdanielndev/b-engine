@@ -2107,6 +2107,43 @@ void WebRequestEventRouter::ResolvePendingTarget(
          '    counted_.emplace();\n'
          '  }\n'),
     ],
+    'content/browser/cookie_store/cookie_store_manager.h': [
+        ('  void ListenToCookieChanges(network::mojom::NetworkContext* network_context,\n',
+         '  void ListenAgain();\n'
+         '  void ListenToCookieChanges(network::mojom::NetworkContext* network_context,\n'),
+    ],
+    'content/browser/cookie_store/cookie_store_manager.cc': [
+        ('#include "base/sequence_checker.h"\n',
+         '#include "base/sequence_checker.h"\n'
+         '#include "base/task/sequenced_task_runner.h"\n'),
+        ('void CookieStoreManager::ListenToCookieChanges(\n',
+         'void CookieStoreManager::ListenAgain() {\n'
+         '  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);\n'
+         '  StoragePartitionImpl* partition =\n'
+         '      service_worker_context_->storage_partition();\n'
+         '  if (partition && !cookie_manager_) {\n'
+         '    ListenToCookieChanges(partition->GetNetworkContext(), '
+         'base::DoNothing());\n'
+         '  }\n'
+         '}\n'
+         '\n'
+         'void CookieStoreManager::ListenToCookieChanges(\n'),
+        ('      cookie_change_listener_receiver_.BindNewPipeAndPassRemote());\n',
+         '      cookie_change_listener_receiver_.BindNewPipeAndPassRemote());\n'
+         '  cookie_manager_.set_disconnect_handler(base::BindOnce(\n'
+         '      [](base::WeakPtr<CookieStoreManager> manager) {\n'
+         '        if (!manager) {\n'
+         '          return;\n'
+         '        }\n'
+         '        manager->cookie_manager_.reset();\n'
+         '        manager->cookie_change_listener_receiver_.reset();\n'
+         '        base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(\n'
+         '            FROM_HERE, '
+         'base::BindOnce(&CookieStoreManager::ListenAgain, manager),\n'
+         '            base::Seconds(1));\n'
+         '      },\n'
+         '      weak_factory_.GetWeakPtr()));\n'),
+    ],
     'services/network/BUILD.gn': [
         ('    deps += [ "//components/enterprise/platform_auth:'
          'enterprise_platform_auth" ]\n', ''),
