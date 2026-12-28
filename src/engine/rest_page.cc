@@ -1,0 +1,3122 @@
+#include "engine/rest_inside.h"
+
+#include <array>
+#include <atomic>
+#include <fstream>
+#include <map>
+#include <set>
+#include <vector>
+
+#include "base/auto_reset.h"
+#include "base/command_line.h"
+#include "base/files/file_util.h"
+#include "base/memory/read_only_shared_memory_region.h"
+#include "base/memory/shared_memory_switch.h"
+#include "base/pickle.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/string_view_util.h"
+#include "base/synchronization/waitable_event.h"
+#include "engine/rest_ear.h"
+#include "engine/rest_memory.h"
+#include "services/network/public/mojom/content_security_policy.mojom-blink.h"
+#include "third_party/blink/public/common/messaging/message_port_channel.h"
+#include "third_party/blink/public/common/messaging/message_port_descriptor.h"
+#include "third_party/blink/public/web/web_local_frame.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_event_target.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_html_document.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_node.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_window_properties.h"
+#include "third_party/blink/renderer/bindings/modules/v8/v8_document.h"
+#include "third_party/blink/renderer/bindings/modules/v8/v8_window.h"
+#include "third_party/blink/renderer/core/execution_context/execution_context.h"
+#include "third_party/blink/renderer/platform/bindings/dom_wrapper_world.h"
+#include "third_party/blink/renderer/platform/bindings/v8_dom_wrapper.h"
+#include "third_party/blink/renderer/platform/bindings/v8_per_context_data.h"
+#include "third_party/blink/renderer/platform/bindings/v8_per_isolate_data.h"
+#include "third_party/blink/renderer/platform/bindings/v8_private_property.h"
+#include "third_party/blink/renderer/bindings/core/v8/frozen_array.h"
+#include "third_party/blink/renderer/bindings/core/v8/js_event_handler.h"
+#include "third_party/blink/renderer/bindings/core/v8/js_event_handler_for_content_attribute.h"
+#include "third_party/blink/renderer/bindings/core/v8/js_event_listener.h"
+#include "third_party/blink/renderer/bindings/core/v8/script_custom_element_definition.h"
+#include "third_party/blink/renderer/bindings/core/v8/script_custom_element_definition_data.h"
+#include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
+#include "third_party/blink/renderer/bindings/core/v8/script_state_impl.h"
+#include "third_party/blink/renderer/bindings/core/v8/serialization/serialized_script_value.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_abort_controller.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_abort_signal.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_core.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_blob.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_context_snapshot.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_create_html_callback.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_create_script_callback.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_create_url_callback.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_css_style_sheet_init.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_custom_element_adopted_callback.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_custom_element_attribute_changed_callback.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_custom_element_constructor.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_custom_element_form_associated_callback.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_custom_element_form_disabled_callback.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_custom_element_form_state_restore_callback.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_custom_element_tool_fill_callback.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_custom_event.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_error_event.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_event.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_event_listener.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_frame_request_callback.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_initializer.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_intersection_observer.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_intersection_observer_callback.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_intersection_observer_delegate.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_message_event.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_mutation_callback.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_mutation_observer.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_observable_array_css_style_sheet.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_performance_mark.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_performance_measure.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_performance_observer.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_performance_observer_callback.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_pop_state_event.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_reporting_observer.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_reporting_observer_callback.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_reporting_observer_options.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_resize_observer.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_resize_observer_callback.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_resize_observer_options.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_response.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_response_init.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_throw_dom_exception.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_trusted_type_policy.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_trusted_type_policy_options.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_union_arraybuffer_string.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_void_function.h"
+#include "third_party/blink/renderer/bindings/core/v8/window_proxy_manager.h"
+#include "third_party/blink/renderer/bindings/core/v8/worker_or_worklet_script_controller.h"
+#include "third_party/blink/renderer/bindings/modules/v8/v8_media_session_action.h"
+#include "third_party/blink/renderer/bindings/modules/v8/v8_media_session_action_handler.h"
+#include "third_party/blink/renderer/core/animation/animation.h"
+#include "third_party/blink/renderer/core/animation/document_animations.h"
+#include "third_party/blink/renderer/core/css/css_computed_style_declaration.h"
+#include "third_party/blink/renderer/core/css/css_rule.h"
+#include "third_party/blink/renderer/core/css/css_style_declaration.h"
+#include "third_party/blink/renderer/core/css/css_style_sheet.h"
+#include "third_party/blink/renderer/core/css/cssom/computed_style_property_map.h"
+#include "third_party/blink/renderer/core/css/cssom/element_computed_style_map.h"
+#include "third_party/blink/renderer/core/css/font_face.h"
+#include "third_party/blink/renderer/core/css/font_face_set_document.h"
+#include "third_party/blink/renderer/core/css/inline_css_style_declaration.h"
+#include "third_party/blink/renderer/core/css/style_sheet_contents.h"
+#include "third_party/blink/renderer/core/dom/abort_controller.h"
+#include "third_party/blink/renderer/core/dom/abort_signal.h"
+#include "third_party/blink/renderer/core/dom/abort_signal_composition_manager.h"
+#include "third_party/blink/renderer/core/dom/attr.h"
+#include "third_party/blink/renderer/core/dom/cdata_section.h"
+#include "third_party/blink/renderer/core/dom/class_collection.h"
+#include "third_party/blink/renderer/core/dom/comment.h"
+#include "third_party/blink/renderer/core/dom/document_fragment.h"
+#include "third_party/blink/renderer/core/dom/document_type.h"
+#include "third_party/blink/renderer/core/dom/dom_implementation.h"
+#include "third_party/blink/renderer/core/dom/dom_string_map.h"
+#include "third_party/blink/renderer/core/dom/dom_token_list.h"
+#include "third_party/blink/renderer/core/dom/element_traversal.h"
+#include "third_party/blink/renderer/core/dom/events/add_event_listener_options_resolved.h"
+#include "third_party/blink/renderer/core/dom/events/custom_event.h"
+#include "third_party/blink/renderer/core/dom/events/event_target.h"
+#include "third_party/blink/renderer/core/dom/events/registered_event_listener.h"
+#include "third_party/blink/renderer/core/dom/live_node_list.h"
+#include "third_party/blink/renderer/core/dom/mutation_observer.h"
+#include "third_party/blink/renderer/core/dom/mutation_observer_registration.h"
+#include "third_party/blink/renderer/core/dom/mutation_record.h"
+#include "third_party/blink/renderer/core/dom/name_node_list.h"
+#include "third_party/blink/renderer/core/dom/named_node_map.h"
+#include "third_party/blink/renderer/core/dom/node_list.h"
+#include "third_party/blink/renderer/core/dom/node_lists_node_data.h"
+#include "third_party/blink/renderer/core/dom/range.h"
+#include "third_party/blink/renderer/core/dom/scripted_animation_controller.h"
+#include "third_party/blink/renderer/core/dom/shadow_root.h"
+#include "third_party/blink/renderer/core/dom/space_split_string_wrapper.h"
+#include "third_party/blink/renderer/core/dom/static_node_list.h"
+#include "third_party/blink/renderer/core/dom/tag_collection.h"
+#include "third_party/blink/renderer/core/dom/template_content_document_fragment.h"
+#include "third_party/blink/renderer/core/dom/text.h"
+#include "third_party/blink/renderer/core/dom/xml_document.h"
+#include "third_party/blink/renderer/core/editing/dom_selection.h"
+#include "third_party/blink/renderer/core/events/error_event.h"
+#include "third_party/blink/renderer/core/events/message_event.h"
+#include "third_party/blink/renderer/core/events/pop_state_event.h"
+#include "third_party/blink/renderer/core/events/progress_event.h"
+#include "third_party/blink/renderer/core/fetch/fetch_header_list.h"
+#include "third_party/blink/renderer/core/fetch/fetch_later_result.h"
+#include "third_party/blink/renderer/core/fetch/fetch_response_data.h"
+#include "third_party/blink/renderer/core/fetch/response.h"
+#include "third_party/blink/renderer/core/fileapi/file_reader.h"
+#include "third_party/blink/renderer/core/frame/csp/content_security_policy.h"
+#include "third_party/blink/renderer/core/frame/dom_visual_viewport.h"
+#include "third_party/blink/renderer/core/frame/history.h"
+#include "third_party/blink/renderer/core/frame/local_dom_window.h"
+#include "third_party/blink/renderer/core/frame/local_frame.h"
+#include "third_party/blink/renderer/core/frame/local_frame_view.h"
+#include "third_party/blink/renderer/core/frame/location.h"
+#include "third_party/blink/renderer/core/frame/navigator.h"
+#include "third_party/blink/renderer/core/frame/reporting_context.h"
+#include "third_party/blink/renderer/core/frame/reporting_observer.h"
+#include "third_party/blink/renderer/core/frame/screen.h"
+#include "third_party/blink/renderer/core/frame/web_local_frame_impl.h"
+#include "third_party/blink/renderer/core/geometry/dom_rect_read_only.h"
+#include "third_party/blink/renderer/core/html/canvas/canvas_rendering_context.h"
+#include "third_party/blink/renderer/core/html/canvas/html_canvas_element.h"
+#include "third_party/blink/renderer/core/html/custom/custom_element_registry.h"
+#include "third_party/blink/renderer/core/html/custom/element_internals.h"
+#include "third_party/blink/renderer/core/html/forms/form_controller.h"
+#include "third_party/blink/renderer/core/html/forms/html_input_element.h"
+#include "third_party/blink/renderer/core/html/forms/html_text_area_element.h"
+#include "third_party/blink/renderer/core/html/forms/labels_node_list.h"
+#include "third_party/blink/renderer/core/html/forms/listed_element.h"
+#include "third_party/blink/renderer/core/html/forms/radio_node_list.h"
+#include "third_party/blink/renderer/core/html/forms/text_control_element.h"
+#include "third_party/blink/renderer/core/html/html_collection.h"
+#include "third_party/blink/renderer/core/html/html_dialog_element.h"
+#include "third_party/blink/renderer/core/html/html_document.h"
+#include "third_party/blink/renderer/core/html/html_frame_element_base.h"
+#include "third_party/blink/renderer/core/html/html_frame_owner_element.h"
+#include "third_party/blink/renderer/core/html/html_iframe_element.h"
+#include "third_party/blink/renderer/core/html/html_link_element.h"
+#include "third_party/blink/renderer/core/html/html_style_element.h"
+#include "third_party/blink/renderer/core/html/html_tag_collection.h"
+#include "third_party/blink/renderer/core/html/html_template_element.h"
+#include "third_party/blink/renderer/core/html/media/html_media_element.h"
+#include "third_party/blink/renderer/core/html/track/html_track_element.h"
+#include "third_party/blink/renderer/core/html/track/loadable_text_track.h"
+#include "third_party/blink/renderer/core/html/track/text_track.h"
+#include "third_party/blink/renderer/core/html/track/text_track_list.h"
+#include "third_party/blink/renderer/core/intersection_observer/intersection_observation.h"
+#include "third_party/blink/renderer/core/intersection_observer/intersection_observer.h"
+#include "third_party/blink/renderer/core/intersection_observer/intersection_observer_controller.h"
+#include "third_party/blink/renderer/core/intersection_observer/intersection_observer_entry.h"
+#include "third_party/blink/renderer/core/layout/layout_box.h"
+#include "third_party/blink/renderer/core/loader/document_load_timing.h"
+#include "third_party/blink/renderer/core/loader/document_loader.h"
+#include "third_party/blink/renderer/core/loader/history_item.h"
+#include "third_party/blink/renderer/core/loader/modulescript/module_script_creation_params.h"
+#include "third_party/blink/renderer/core/messaging/message_channel.h"
+#include "third_party/blink/renderer/core/messaging/message_port.h"
+#include "third_party/blink/renderer/core/page/frame_tree.h"
+#include "third_party/blink/renderer/core/page/page.h"
+#include "third_party/blink/renderer/core/paint/paint_layer_scrollable_area.h"
+#include "third_party/blink/renderer/core/paint/timing/paint_timing.h"
+#include "third_party/blink/renderer/core/resize_observer/resize_observation.h"
+#include "third_party/blink/renderer/core/resize_observer/resize_observer.h"
+#include "third_party/blink/renderer/core/resize_observer/resize_observer_controller.h"
+#include "third_party/blink/renderer/core/resize_observer/resize_observer_entry.h"
+#include "third_party/blink/renderer/core/resize_observer/resize_observer_size.h"
+#include "third_party/blink/renderer/core/script/js_module_script.h"
+#include "third_party/blink/renderer/core/script/modulator.h"
+#include "third_party/blink/renderer/core/script/module_import_meta.h"
+#include "third_party/blink/renderer/core/script/module_record_resolver_impl.h"
+#include "third_party/blink/renderer/core/script/script_element_base.h"
+#include "third_party/blink/renderer/core/script/script_loader.h"
+#include "third_party/blink/renderer/core/svg/svg_animated_length.h"
+#include "third_party/blink/renderer/core/svg/svg_animated_string.h"
+#include "third_party/blink/renderer/core/svg/svg_element.h"
+#include "third_party/blink/renderer/core/timing/animation_frame_timing_info.h"
+#include "third_party/blink/renderer/core/timing/dom_window_performance.h"
+#include "third_party/blink/renderer/core/timing/largest_contentful_paint.h"
+#include "third_party/blink/renderer/core/timing/layout_shift.h"
+#include "third_party/blink/renderer/core/timing/layout_shift_attribution.h"
+#include "third_party/blink/renderer/core/timing/performance_event_timing.h"
+#include "third_party/blink/renderer/core/timing/performance_long_animation_frame_timing.h"
+#include "third_party/blink/renderer/core/timing/performance_long_task_timing.h"
+#include "third_party/blink/renderer/core/timing/performance_mark.h"
+#include "third_party/blink/renderer/core/timing/performance_measure.h"
+#include "third_party/blink/renderer/core/timing/performance_navigation_timing.h"
+#include "third_party/blink/renderer/core/timing/performance_observer.h"
+#include "third_party/blink/renderer/core/timing/performance_paint_timing.h"
+#include "third_party/blink/renderer/core/timing/performance_resource_timing.h"
+#include "third_party/blink/renderer/core/timing/performance_script_timing.h"
+#include "third_party/blink/renderer/core/timing/performance_server_timing.h"
+#include "third_party/blink/renderer/core/timing/performance_user_timing.h"
+#include "third_party/blink/renderer/core/timing/task_attribution_timing.h"
+#include "third_party/blink/renderer/core/timing/visibility_state_entry.h"
+#include "third_party/blink/renderer/core/timing/window_performance.h"
+#include "third_party/blink/renderer/core/timing/worker_global_scope_performance.h"
+#include "third_party/blink/renderer/core/trustedtypes/global_trusted_types.h"
+#include "third_party/blink/renderer/core/trustedtypes/trusted_html.h"
+#include "third_party/blink/renderer/core/trustedtypes/trusted_script.h"
+#include "third_party/blink/renderer/core/trustedtypes/trusted_script_url.h"
+#include "third_party/blink/renderer/core/trustedtypes/trusted_type_policy.h"
+#include "third_party/blink/renderer/core/trustedtypes/trusted_type_policy_factory.h"
+#include "third_party/blink/renderer/core/workers/dedicated_worker.h"
+#include "third_party/blink/renderer/core/workers/dedicated_worker_messaging_proxy.h"
+#include "third_party/blink/renderer/core/workers/worker_global_scope.h"
+#include "third_party/blink/renderer/core/workers/worker_location.h"
+#include "third_party/blink/renderer/core/workers/worker_navigator.h"
+#include "third_party/blink/renderer/core/workers/worker_thread.h"
+#include "third_party/blink/renderer/core/xmlhttprequest/xml_http_request.h"
+#include "third_party/blink/renderer/modules/canvas/canvas2d/canvas_rendering_context_2d.h"
+#include "third_party/blink/renderer/modules/crypto/crypto.h"
+#include "third_party/blink/renderer/modules/crypto/global_crypto.h"
+#include "third_party/blink/renderer/modules/mediasession/media_metadata.h"
+#include "third_party/blink/renderer/modules/mediasession/media_session.h"
+#include "third_party/blink/renderer/modules/notifications/notification.h"
+#include "third_party/blink/renderer/modules/service_worker/service_worker_container.h"
+#include "third_party/blink/renderer/modules/wake_lock/wake_lock_sentinel.h"
+#include "third_party/blink/renderer/core/scheduler/idle_deadline.h"
+#include "third_party/blink/renderer/core/streams/miscellaneous_operations.h"
+#include "third_party/blink/renderer/core/streams/queue_with_sizes.h"
+#include "third_party/blink/renderer/core/streams/read_request.h"
+#include "third_party/blink/renderer/core/streams/readable_stream.h"
+#include "third_party/blink/renderer/core/streams/readable_stream_default_controller.h"
+#include "third_party/blink/renderer/core/streams/readable_stream_default_reader.h"
+#include "third_party/blink/renderer/core/streams/stream_algorithms.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_readable_stream.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_readable_stream_default_controller.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_readable_stream_default_reader.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_readable_stream_read_result.h"
+#include "third_party/blink/renderer/modules/websockets/close_event.h"
+#include "third_party/blink/renderer/modules/websockets/dom_websocket.h"
+#include "third_party/blink/renderer/platform/bindings/active_script_wrappable_base.h"
+#include "third_party/blink/renderer/platform/bindings/active_script_wrappable_manager.h"
+#include "third_party/blink/renderer/platform/bindings/dom_data_store.h"
+#include "third_party/blink/renderer/platform/bindings/script_forbidden_scope.h"
+#include "third_party/blink/renderer/platform/bindings/script_state.h"
+#include "third_party/blink/renderer/platform/bindings/v8_object_constructor.h"
+#include "third_party/blink/renderer/platform/heap/thread_state.h"
+#include "third_party/blink/renderer/platform/scheduler/public/post_cross_thread_task.h"
+#include "third_party/blink/renderer/platform/wtf/cross_thread_functional.h"
+#include "third_party/blink/renderer/platform/wtf/shared_buffer.h"
+
+namespace blink {
+
+namespace {
+
+constexpr char kRest[] = "rest";
+
+std::atomic<bool> g_broken{false};
+
+struct Odds {
+  int count = 0;
+
+  void Add() { ++count; }
+  void Take(const Odds& more) { count += more.count; }
+  bool empty() const { return !count; }
+};
+
+struct WakingHere {
+  WakingHere() { v8::Waking(true); }
+  ~WakingHere() { v8::Waking(false); }
+};
+
+void Even(std::string& all) {
+  all.append((16 - all.size() % 16) % 16, 0);
+}
+void Number(std::string& all, uint64_t n) {
+  UNSAFE_BUFFERS(all.append(reinterpret_cast<const char*>(&n), 8));
+}
+
+std::string Part(const base::Pickle& head, const v8::StartupData& memory) {
+  std::string all;
+  all.reserve(48 + head.size() + memory.raw_size);
+  Number(all, head.size());
+  Number(all, 0);
+  all.append(head.AsStringView());
+  Even(all);
+  UNSAFE_BUFFERS(all.append(memory.data, memory.raw_size));
+  delete[] memory.data;
+  return all;
+}
+
+std::string Pack(const std::vector<std::string>& parts) {
+  std::string all;
+  size_t size = 64;
+  for (const auto& one : parts)
+    size += one.size() + 24;
+  all.reserve(size);
+  Number(all, v8::Kind());
+  Number(all, parts.size());
+  for (const auto& one : parts)
+    Number(all, one.size());
+  Even(all);
+  for (const auto& one : parts) {
+    all.append(one);
+    Even(all);
+  }
+  return all;
+}
+
+const std::vector<std::string_view>& Given() {
+  static const base::NoDestructor<std::vector<std::string_view>> all([] {
+    std::vector<std::string_view> parts;
+    const base::CommandLine& line = *base::CommandLine::ForCurrentProcess();
+    if (!line.HasSwitch(kRest))
+      return parts;
+    auto region = base::shared_memory::ReadOnlySharedMemoryRegionFrom(
+        line.GetSwitchValueASCII(kRest));
+    if (!region.has_value())
+      return parts;
+    static const base::NoDestructor<base::ReadOnlySharedMemoryMapping> place(
+        region->Map());
+    if (!place->IsValid())
+      return parts;
+    const std::string_view bytes =
+        base::as_string_view(base::span<const uint8_t>(*place));
+    const auto number = [&](size_t n) {
+      uint64_t one = 0;
+      if ((n + 1) * 8 <= bytes.size())
+        UNSAFE_BUFFERS(memcpy(&one, bytes.data() + n * 8, 8));
+      return one;
+    };
+    const uint64_t count = number(1);
+    if (number(0) != v8::Kind() || !count || count > 256) {
+      return parts;
+    }
+    size_t at = (16 + count * 8 + 15) & ~size_t{15};
+    for (uint64_t n = 0; n < count; ++n) {
+      const uint64_t size = number(2 + n);
+      if (size > bytes.size() || at > bytes.size() - size) {
+        parts.clear();
+        break;
+      }
+      parts.push_back(bytes.substr(at, size));
+      at = (at + size + 15) & ~size_t{15};
+    }
+    return parts;
+  }());
+  return *all;
+}
+
+bool g_spent = false;
+base::OnceCallback<void(std::string, bool)>& Wanting() {
+  static base::NoDestructor<base::OnceCallback<void(std::string, bool)>> done;
+  return *done;
+}
+void Finish(std::string all) {
+  if (Wanting())
+    std::move(Wanting()).Run(std::move(all), g_spent);
+}
+
+base::OnceCallback<void(bool)>& Awaiting() {
+  static base::NoDestructor<base::OnceCallback<void(bool)>> done;
+  return *done;
+}
+std::optional<bool> g_woken;
+void Woken(bool good) {
+  if (g_woken)
+    return;
+  g_woken = good;
+  if (Awaiting())
+    std::move(Awaiting()).Run(good);
+}
+
+class Ends final : public MessagePortDescriptor::InstrumentationDelegate {
+ public:
+  static Ends& Get() {
+    static base::NoDestructor<Ends> all;
+    return *all;
+  }
+  base::UnguessableToken Other(const base::UnguessableToken& one) {
+    base::AutoLock lock(lock_);
+    const auto at = other_.find(one);
+    return at == other_.end() ? base::UnguessableToken() : at->second;
+  }
+  void NotifyMessagePortPairCreated(const base::UnguessableToken& a,
+                                    const base::UnguessableToken& b) override {
+    base::AutoLock lock(lock_);
+    other_[a] = b;
+    other_[b] = a;
+  }
+  void NotifyMessagePortAttached(const base::UnguessableToken&,
+                                 uint64_t,
+                                 ExecutionContext*) override {}
+  void NotifyMessagePortAttachedToEmbedder(const base::UnguessableToken&,
+                                           uint64_t) override {}
+  void NotifyMessagePortDetached(const base::UnguessableToken&,
+                                 uint64_t) override {}
+  void NotifyMessagePortDestroyed(const base::UnguessableToken& one,
+                                  uint64_t) override {
+    base::AutoLock lock(lock_);
+    const auto at = other_.find(one);
+    if (at == other_.end())
+      return;
+    other_.erase(at->second);
+    other_.erase(one);
+  }
+
+ private:
+  base::Lock lock_;
+  std::map<base::UnguessableToken, base::UnguessableToken> other_;
+};
+
+std::map<const void*, std::string>& LoadThis() {
+  static base::NoDestructor<std::map<const void*, std::string>> all;
+  return *all;
+}
+
+base::UnguessableToken OtherEnd(const base::UnguessableToken& one) {
+  return Ends::Get().Other(one);
+}
+
+}
+
+int FlowAsks(v8::Isolate*,
+             StreamAlgorithm*,
+             std::array<v8::Local<v8::Value>, 3>&);
+int FlowMeasures(v8::Isolate*, StrategySizeAlgorithm*, v8::Local<v8::Value>&);
+bool FlowOwes(ReadableStreamDefaultReader*,
+              std::vector<ScriptPromiseResolverBase*>&);
+void FlowOwe(ReadableStreamDefaultReader*,
+             ScriptPromiseResolver<ReadableStreamReadResult>*);
+
+namespace {
+
+template <typename Tag, auto M>
+struct Rob {
+  friend auto Get(Tag) { return M; }
+};
+#define ROB(Tag, Class, member) \
+  struct Tag {                  \
+    friend auto Get(Tag);       \
+  };                            \
+  template struct Rob<Tag, &Class::member>;
+struct Constructors {
+  friend auto Get(Constructors);
+};
+template struct Rob<Constructors, &V8PerContextData::constructor_map_>;
+struct Plates {
+  friend auto Get(Plates);
+};
+template struct Rob<Plates, &V8PerContextData::wrapper_boilerplates_>;
+struct Compiled {
+  friend auto Get(Compiled);
+};
+template struct Rob<Compiled, &JSEventHandler::event_handler_>;
+struct ActiveAll {
+  friend auto Get(ActiveAll);
+};
+template struct Rob<ActiveAll,
+                    &ActiveScriptWrappableManager::active_script_wrappables_>;
+struct ActiveOnes {
+  friend auto Get(ActiveOnes);
+};
+template struct Rob<ActiveOnes, &ThreadState::active_script_wrappable_manager_>;
+struct ProxyState {
+  friend auto Get(ProxyState);
+};
+template struct Rob<ProxyState, &WindowProxy::lifecycle_>;
+struct LidsOf {
+  friend auto Get(LidsOf);
+};
+template struct Rob<LidsOf, &Document::template_document_>;
+struct EarsOf {
+  friend auto Get(EarsOf);
+};
+template struct Rob<EarsOf, &EventTarget::data_>;
+struct StateFor {
+  friend auto Get(StateFor);
+};
+template struct Rob<StateFor, &ScriptStateImpl::execution_context_>;
+struct OtherPlans {
+  friend auto Get(OtherPlans);
+};
+struct MainPlans {
+  friend auto Get(MainPlans);
+};
+template struct Rob<MainPlans,
+                    &V8PerIsolateData::v8_template_map_for_main_world_>;
+template struct Rob<OtherPlans,
+                    &V8PerIsolateData::v8_template_map_for_non_main_worlds_>;
+struct WorkerPlace {
+  friend auto Get(WorkerPlace);
+};
+template struct Rob<WorkerPlace, &WorkerLocation::url_>;
+struct Painted {
+  friend auto Get(Painted);
+};
+template struct Rob<Painted, &PaintTiming::paint_details_>;
+struct Proxy {
+  friend auto Get(Proxy);
+};
+template struct Rob<Proxy, &WindowProxy::global_proxy_>;
+struct GivenOf {
+  friend auto Get(GivenOf);
+};
+template struct Rob<GivenOf, &TreeScope::adopted_style_sheets_>;
+struct Wrapper {
+  friend auto Get(Wrapper);
+};
+template struct Rob<Wrapper, &ScriptWrappable::wrapper_>;
+struct Names {
+  friend auto Get(Names);
+};
+template struct Rob<Names, &V8PerIsolateData::private_property_>;
+struct NameMap {
+  friend auto Get(NameMap);
+};
+template struct Rob<NameMap, &V8PrivateProperty::symbol_map_>;
+
+int64_t Away(const void* at) {
+  return reinterpret_cast<intptr_t>(at) - static_cast<intptr_t>(v8::Start());
+}
+template <typename T>
+T* Here(int64_t away) {
+  return reinterpret_cast<T*>(away + static_cast<intptr_t>(v8::Start()));
+}
+void KeepDirect(v8::Isolate* isolate, base::Pickle& out) {
+  const auto all = v8::Direct(isolate);
+  out.WriteInt(all.size());
+  for (const void* at : all) {
+    auto* const* table = static_cast<const void* const*>(at);
+    out.WriteInt64(Away(at));
+    UNSAFE_BUFFERS(out.WriteInt64(Away(table[0])));
+    UNSAFE_BUFFERS(out.WriteInt64(Away(table[1])));
+  }
+}
+
+std::u16string U(const String& s) {
+  std::u16string out(s.length(), 0);
+  for (unsigned n = 0; n < s.length(); ++n)
+    out[n] = s[n];
+  return out;
+}
+void Put(base::Pickle& out, const String& s) {
+  out.WriteBool(s.IsNull());
+  out.WriteString16(U(s));
+}
+bool Take(base::PickleIterator& in, String& s) {
+  bool null;
+  std::u16string t;
+  if (!in.ReadBool(&null) || !in.ReadString16(&t))
+    return false;
+  s = null ? String()
+           : String(base::span<const UChar>(
+                 reinterpret_cast<const UChar*>(t.data()), t.size()));
+  return true;
+}
+int TakeInt(base::PickleIterator& in) {
+  int n = 0;
+  CHECK(in.ReadInt(&n));
+  return n;
+}
+
+constexpr int kSingle = 1 << 24, kOwned = 1 << 25, kMade = 1 << 26,
+              kWindow = 1 << 28, kAway = kWindow + 4096,
+              kAwayPlace = kAway + 2048, kMeta = kAway + 4096,
+              kLost = kAway + 8192, kLostPlace = kLost + 4096,
+              kTask = kWindow + 4095;
+
+std::vector<ScriptWrappable*> Singles(LocalDOMWindow* window) {
+  Document* document = window->document();
+  return {window->location(),
+          window->navigator(),
+          window->history(),
+          window->screen(),
+          DOMWindowPerformance::performance(*window),
+          window->visualViewport(),
+          &document->implementation(),
+          window->customElements(ToScriptStateForMainWorld(window->GetFrame())),
+          GlobalTrustedTypes::trustedTypes(
+              ToScriptStateForMainWorld(window->GetFrame()), *window),
+          GlobalCrypto::crypto(*window)};
+}
+
+bool Opening();
+enum Owned {
+  kClassList,
+  kStyle,
+  kDataset,
+  kChildren,
+  kChildNodes,
+  kAttributes,
+  kImplementation,
+  kGiven,
+  kLidPaper,
+  kLidImplementation,
+  kOwnedKinds
+};
+ScriptWrappable* OwnedOf(Node* node, int kind) {
+  auto* element = DynamicTo<Element>(node);
+  switch (kind) {
+    case kClassList:
+      return element ? &element->classList() : nullptr;
+    case kStyle:
+      return element ? element->style() : nullptr;
+    case kDataset:
+      return element ? &element->dataset() : nullptr;
+    case kChildren:
+      return node->IsContainerNode() ? To<ContainerNode>(node)->children()
+                                     : nullptr;
+    case kChildNodes:
+      return node->childNodes();
+    case kAttributes:
+      return element ? element->attributesForBindings() : nullptr;
+    case kGiven: {
+      TreeScope* scope =
+          node->IsDocumentNode() ? static_cast<TreeScope*>(To<Document>(node))
+          : node->IsShadowRoot() ? static_cast<TreeScope*>(To<ShadowRoot>(node))
+                                 : nullptr;
+      return scope && (Opening() || scope->*Get(GivenOf()))
+                 ? &scope->EnsureAdoptedStyleSheets()
+                 : nullptr;
+    }
+    case kLidPaper: {
+      auto* document = DynamicTo<Document>(node);
+      return document && !document->IsTemplateDocument()
+                 ? static_cast<Node*>(&document->EnsureTemplateDocument())
+                 : nullptr;
+    }
+    case kLidImplementation: {
+      auto* document = DynamicTo<Document>(node);
+      return document && !document->IsTemplateDocument()
+                 ? &document->EnsureTemplateDocument().implementation()
+                 : nullptr;
+    }
+    case kImplementation: {
+      auto* document = DynamicTo<Document>(node);
+      return document ? &document->implementation() : nullptr;
+    }
+  }
+  return nullptr;
+}
+int KindOf(const char* name) {
+  const std::string_view n(name);
+  return n == "DOMTokenList"                                       ? kClassList
+         : n == "CSSStyleDeclaration" || n == "CSSStyleProperties" ? kStyle
+         : n == "DOMStringMap"                                     ? kDataset
+         : n == "HTMLCollection"                                   ? kChildren
+         : n == "NodeList"                                         ? kChildNodes
+         : n == "NamedNodeMap"                                     ? kAttributes
+         : n == "DOMImplementation"              ? kImplementation
+         : n == "V8ObservableArrayCSSStyleSheet" ? kGiven
+                                                 : -1;
+}
+
+bool IsNode(const WrapperTypeInfo* kind) {
+  for (; kind; kind = kind->parent_class)
+    if (kind == V8Node::GetWrapperTypeInfo())
+      return true;
+  return false;
+}
+
+struct Keeping {
+  std::map<const void*, int> ids;
+  Odds strange;
+  int fields = 0;
+};
+
+thread_local Keeping* g_keeping = nullptr;
+extern int g_credentials;
+ScriptWrappable* NativeOf(int id);
+
+ScriptState* Ours(LocalFrame* frame) {
+  return ToScriptState(frame, *DOMWrapperWorld::EnsureIsolatedWorld(
+                                  frame->DomWindow()->GetIsolate(), 900));
+}
+
+ScriptWrappable* Behind(v8::Isolate* isolate, v8::Local<v8::Value> value) {
+  return !value.IsEmpty() && value->IsObject() &&
+                 value.As<v8::Object>()->IsApiWrapper() &&
+                 (V8DOMWrapper::IsWrapper(isolate, value.As<v8::Object>()) ||
+                  ToWrapperTypeInfo(value.As<v8::Object>()) ==
+                      V8Window::GetWrapperTypeInfo())
+             ? ToAnyScriptWrappable(isolate, value.As<v8::Object>())
+             : nullptr;
+}
+
+void RefCall(const v8::FunctionCallbackInfo<v8::Value>& info) {
+  int id = -1;
+  if (ScriptWrappable* native = Behind(info.GetIsolate(), info[0]);
+      native && g_keeping)
+    if (auto at = g_keeping->ids.find(native); at != g_keeping->ids.end())
+      id = at->second;
+  info.GetReturnValue().Set(id);
+}
+void GetCall(const v8::FunctionCallbackInfo<v8::Value>& info) {
+  ScriptState* state = ScriptState::ForCurrentRealm(info.GetIsolate());
+  ScriptWrappable* native = NativeOf(info[0].As<v8::Int32>()->Value());
+  if (native)
+    info.GetReturnValue().Set(native->ToV8(state));
+}
+
+#include "engine/rest_make.inc"
+
+#include "engine/rest_kinds.inc"
+
+v8::Local<v8::Object> Table(ScriptState* state, int realm) {
+  v8::Isolate* isolate = state->GetIsolate();
+  v8::Local<v8::Context> context = state->GetContext();
+  v8::TryCatch caught(isolate);
+  v8::Local<v8::Value> made;
+  v8::Local<v8::Script> script;
+  v8::Local<v8::Value> with[] = {
+      v8::Function::New(context, RefCall).ToLocalChecked(),
+      v8::Function::New(context, GetCall).ToLocalChecked(),
+      v8::Function::New(context, DoCall).ToLocalChecked(),
+      v8::Int32::New(isolate, kMade + (realm << 16))};
+  if (!v8::Script::Compile(context,
+                           v8::String::NewFromUtf8Literal(isolate, kTable))
+           .ToLocal(&script) ||
+      !script->Run(context).ToLocal(&made) ||
+      !made.As<v8::Function>()
+           ->Call(context, context->Global(), 4, with)
+           .ToLocal(&made)) {
+    return v8::Local<v8::Object>();
+  }
+  return made.As<v8::Object>();
+}
+
+struct Realm {
+  LocalDOMWindow* window;
+  ScriptState* state;
+  std::vector<ScriptWrappable*> singles, made;
+  bool gone = false;
+};
+
+v8::StartupData KeepField(v8::Local<v8::Object> holder, int index, void* data) {
+  ++static_cast<Keeping*>(data)->fields;
+  return {nullptr, 0};
+}
+v8::StartupData KeepData(v8::Local<v8::Context> holder, int index, void* data) {
+  return {nullptr, 0};
+}
+v8::StartupData KeepWrapper(v8::Local<v8::Object> holder,
+                            void* cpp,
+                            void* data) {
+  if (!cpp)
+    return {nullptr, 0};
+  auto* keeping = static_cast<Keeping*>(data);
+  auto at = keeping->ids.find(cpp);
+  if (at == keeping->ids.end() &&
+      (holder->IsArrayBuffer() || holder->IsArrayBufferView()))
+    return {nullptr, 0};
+  if (at == keeping->ids.end() && IsMainThread() &&
+      !ToWrapperTypeInfo(holder) &&
+      v8::IsTask(v8::Isolate::GetCurrent(), holder)) {
+    char* id = new char[4];
+    const int one = kTask;
+    UNSAFE_BUFFERS(memcpy(id, &one, 4));
+    return {id, 4};
+  }
+
+  if (at == keeping->ids.end()) {
+    const WrapperTypeInfo* kind = ToWrapperTypeInfo(holder);
+    keeping->strange.Add();
+    return {nullptr, 0};
+  }
+  char* out = new char[4];
+  UNSAFE_BUFFERS(memcpy(out, &at->second, 4));
+  return {out, 4};
+}
+
+struct LateOut;
+void KeepLate(const Realm&, const std::vector<Node*>&, LateOut&);
+void KeepParts(const std::vector<Node*>&, Keeping&, base::Pickle&);
+
+struct Tree {
+  std::vector<Node*> nodes;
+  base::Pickle out;
+  Odds strange;
+  void Write(Node* node) {
+    nodes.push_back(node);
+    const int type = node->getNodeType();
+    out.WriteInt(type);
+    if (type == Node::kElementNode) {
+      auto* element = To<Element>(node);
+      Put(out, element->namespaceURI());
+      Put(out, element->prefix());
+      Put(out, element->localName());
+      auto* script = ScriptLoaderFromElement(element);
+      out.WriteBool(script && script->AlreadyStarted());
+      const auto attributes = element->Attributes();
+      out.WriteInt(attributes.size());
+      for (const auto& one : attributes) {
+        Put(out, one.NamespaceURI());
+        Put(out, one.Prefix());
+        Put(out, one.LocalName());
+        Put(out, one.Value());
+      }
+      Put(out, element->nonce());
+      auto* input = DynamicTo<HTMLInputElement>(element);
+      auto* area = DynamicTo<HTMLTextAreaElement>(element);
+      out.WriteInt(input ? 1 : area ? 2 : 0);
+      if (input &&
+          input->FormControlType() ==
+              mojom::blink::FormControlType::kInputPassword &&
+          !input->Value().empty())
+        strange.Add();
+      if (input) {
+        Put(out, input->Value());
+        out.WriteBool(input->Checked());
+        out.WriteBool(input->indeterminate());
+      }
+      if (area)
+        Put(out, area->Value());
+      const ScrollOffset at =
+          element->GetLayoutBox() &&
+                  element->GetLayoutBox()->GetScrollableArea()
+              ? element->GetLayoutBox()->GetScrollableArea()->GetScrollOffset()
+              : ScrollOffset();
+      out.WriteDouble(at.y());
+      out.WriteDouble(at.x());
+      auto* control = ListedElement::From(*element);
+      FormControlState form =
+          control && control->ClassSupportsStateRestore() &&
+                  !(input && input->FormControlType() ==
+                                 mojom::blink::FormControlType::kInputPassword)
+              ? control->SaveFormControlState()
+              : FormControlState();
+      out.WriteInt(form.ValueSize());
+      for (wtf_size_t n = 0; n < form.ValueSize(); ++n)
+        Put(out, form[n]);
+      ShadowRoot* shadow = element->GetShadowRoot();
+      const bool open = shadow && !shadow->IsUserAgent();
+      out.WriteBool(open);
+      if (open) {
+        out.WriteBool(shadow->GetMode() == ShadowRootMode::kOpen);
+        Write(shadow);
+      }
+      auto* lid = DynamicTo<HTMLTemplateElement>(element);
+      out.WriteBool(lid);
+      if (lid)
+        Write(lid->content());
+    } else if (type == Node::kTextNode || type == Node::kCommentNode ||
+               type == Node::kCdataSectionNode) {
+      Put(out, To<CharacterData>(node)->data());
+      return;
+    } else if (type == Node::kDocumentTypeNode) {
+      auto* kind = To<DocumentType>(node);
+      Put(out, kind->name());
+      Put(out, kind->publicId());
+      Put(out, kind->systemId());
+      return;
+    } else if (type == Node::kAttributeNode) {
+      auto* attr = To<Attr>(node);
+      const int on =
+          attr->ownerElement()
+              ? static_cast<int>(
+                    std::ranges::find(
+                        nodes, static_cast<Node*>(attr->ownerElement())) -
+                    nodes.begin())
+              : -1;
+      out.WriteInt(on);
+      if (on == static_cast<int>(nodes.size()))
+        strange.Add();
+      Put(out, attr->namespaceURI());
+      Put(out, attr->prefix());
+      Put(out, attr->localName());
+      Put(out, attr->value());
+      return;
+    } else if (type == Node::kDocumentNode) {
+      auto* document = To<Document>(node);
+      out.WriteInt(document->GetCompatibilityMode());
+      Put(out, document->Url().GetString());
+      Put(out, document->contentType());
+    } else if (type != Node::kDocumentFragmentNode) {
+      strange.Add();
+      return;
+    }
+    int count = 0;
+    for (Node* child = node->firstChild(); child; child = child->nextSibling())
+      ++count;
+    out.WriteInt(count);
+    for (Node* child = node->firstChild(); child; child = child->nextSibling())
+      Write(child);
+  }
+};
+
+struct Opened {
+  std::string head;
+  const char* blob = nullptr;
+  int size = 0;
+  std::string url;
+  std::set<std::string> frames;
+  base::PickleIterator in;
+  std::unique_ptr<base::Pickle> pickle;
+  int opening = -1;
+  bool done = false, finished = false;
+  int realms = 0, documents = 0, next = 0, tries = 0;
+  Persistent<GCedHeapVector<Member<LocalDOMWindow>>> windows;
+  Persistent<GCedHeapVector<Member<Document>>> papers;
+  Persistent<GCedHeapVector<Member<LocalDOMWindow>>> lost;
+  Persistent<GCedHeapVector<Member<Node>>> nodes;
+  std::vector<Persistent<GCedHeapVector<Member<ScriptWrappable>>>> built;
+  Persistent<ScriptWrappable> scope;
+  Persistent<GCedHeapVector<Member<ScriptWrappable>>> hold;
+  std::vector<std::pair<int, std::vector<int64_t>>> makers;
+  String formats;
+  int formats_at = 0, formats_count = 0, loaded_at = 0, loaded_count = 0;
+  std::vector<int> away;
+  base::PickleIterator scopes;
+  std::vector<int> contexts, owners;
+  std::map<int, Persistent<HTMLIFrameElement>> stand_ins;
+  std::vector<v8::Global<v8::Object>> tasks;
+  std::vector<std::vector<std::string>> allowed;
+  std::vector<std::string> addresses;
+  std::vector<bool> firsts;
+  std::vector<v8::Global<v8::Data>> values;
+  std::vector<String> texts;
+  int left = 0;
+  std::map<int, std::pair<int, int>> owned;
+  struct Scrolled {
+    int id;
+    double top, left;
+  };
+  std::vector<Scrolled> scrolled;
+  std::map<int, v8::Global<v8::Object>> waiting;
+  std::map<int, std::vector<v8::Global<v8::Object>>> twins;
+  base::TimeTicks begun, made_nodes, made_others;
+};
+Opened ReadSaved(std::string_view all) {
+  Opened o;
+  uint64_t head = 0;
+  UNSAFE_BUFFERS(memcpy(&head, all.data(), 8));
+  o.head = std::string(all.substr(16, head));
+  const size_t from = 16 + ((head + 15) & ~size_t{15});
+  o.blob = all.substr(from).data();
+  o.size = all.size() - from;
+  o.pickle = std::make_unique<base::Pickle>(
+      base::Pickle::WithData(base::as_byte_span(o.head)));
+  o.in = base::PickleIterator(*o.pickle);
+  CHECK(o.in.ReadString(&o.url));
+  for (int n = TakeInt(o.in); n > 0; --n) {
+    std::string one;
+    CHECK(o.in.ReadString(&one));
+    o.addresses.push_back(one);
+    if (!one.starts_with("about:"))
+      o.frames.insert(one);
+  }
+  return o;
+}
+thread_local Opened* t_saved = nullptr;
+Opened& Saved() {
+  if (t_saved)
+    return *t_saved;
+  if (!IsMainThread()) {
+    thread_local Opened* const none = new Opened();
+    return *none;
+  }
+  static base::NoDestructor<Opened> page(
+      Given().empty() ? Opened() : ReadSaved(Given()[0]));
+  return *page;
+}
+
+Frame* AwayFrame(int n) {
+  auto& page = Saved();
+  const int on = page.away.at(n);
+  auto* owner =
+      on < 0 ? nullptr
+             : DynamicTo<HTMLFrameOwnerElement>(page.nodes->at(on).Get());
+  return owner ? owner->ContentFrame() : nullptr;
+}
+bool Opening() {
+  return Saved().blob;
+}
+ScriptWrappable* NativeOf(int id) {
+  auto& page = Saved();
+  if (id < 0)
+    return nullptr;
+  if (id >= kLostPlace) {
+    auto* window =
+        page.lost && id - kLostPlace < static_cast<int>(page.lost->size())
+            ? page.lost->at(id - kLostPlace).Get()
+            : nullptr;
+    return window ? window->location() : nullptr;
+  }
+  if (id >= kLost)
+    return page.lost && id - kLost < static_cast<int>(page.lost->size())
+               ? page.lost->at(id - kLost).Get()
+               : nullptr;
+  if (id >= kMeta)
+    return nullptr;
+  if (id >= kAwayPlace) {
+    Frame* frame = AwayFrame(id - kAwayPlace);
+    return frame ? frame->DomWindow()->location() : nullptr;
+  }
+  if (id >= kAway) {
+    Frame* frame = AwayFrame(id - kAway);
+    return frame ? frame->DomWindow() : nullptr;
+  }
+  if (page.scope && id >= kSingle && id < kOwned)
+    return nullptr;
+  if (id >= kWindow)
+    return page.scope ? page.scope.Get() : page.windows->at(id - kWindow);
+  if (id >= kMade) {
+    const int realm = (id - kMade) >> 16, n = (id - kMade) & 65535;
+    return realm < static_cast<int>(page.built.size()) && page.built[realm] &&
+                   n < static_cast<int>(page.built[realm]->size())
+               ? page.built[realm]->at(n).Get()
+               : nullptr;
+  }
+  if (id >= kOwned) {
+    auto [node, kind] = page.owned.at(id);
+    return OwnedOf(page.nodes->at(node), kind);
+  }
+  if (id >= kSingle) {
+    LocalDOMWindow* window = page.windows->at((id - kSingle) >> 5);
+    Document* document = window->document();
+    switch ((id - kSingle) & 31) {
+      case 0:
+        return window->location();
+      case 1:
+        return window->navigator();
+      case 2:
+        return window->history();
+      case 3:
+        return window->screen();
+      case 4:
+        return DOMWindowPerformance::performance(*window);
+      case 5:
+        return window->visualViewport();
+      case 6:
+        return &document->implementation();
+      case 7:
+        return window->customElements();
+      case 9:
+        return GlobalCrypto::crypto(*window);
+      default:
+        return nullptr;
+    }
+  }
+  return page.nodes->at(id);
+}
+EventTarget* TargetOf(int id) {
+  ScriptWrappable* one = NativeOf(id);
+  return !one ? nullptr
+         : id >= kWindow
+             ? static_cast<EventTarget*>(static_cast<DOMWindow*>(one))
+         : id < kSingle ? static_cast<EventTarget*>(static_cast<Node*>(one))
+                        : static_cast<EventTarget*>(one);
+}
+
+void Fasten(v8::Isolate*, ScriptWrappable*, v8::Local<v8::Object>);
+
+void OpenWrapper(v8::Local<v8::Object> holder,
+                 v8::StartupData payload,
+                 void* data) {
+  if (payload.raw_size != 4)
+    return;
+  int id;
+  UNSAFE_BUFFERS(memcpy(&id, payload.data, 4));
+  v8::Isolate* isolate = v8::Isolate::GetCurrent();
+  if (id == kTask) {
+    Saved().tasks.emplace_back(isolate, holder);
+    return;
+  }
+  ScriptWrappable* native =
+      id >= kAway && id < kAwayPlace ? nullptr : NativeOf(id);
+  if (!native) {
+    auto& first = Saved().waiting[id];
+    if (id >= kMeta && id < kLost && !first.IsEmpty()) {
+      Saved().twins[id].emplace_back(isolate, holder);
+      return;
+    }
+    first.Reset(isolate, holder);
+    return;
+  }
+  V8DOMWrapper::SetNativeInfo(isolate, holder, native);
+  if (id < kWindow || (id >= kAwayPlace && id < kLost) || id >= kLostPlace)
+    Fasten(isolate, native, holder);
+}
+
+void Fasten(v8::Isolate* isolate,
+            ScriptWrappable* native,
+            v8::Local<v8::Object> holder) {
+  auto& place = native->*Get(Wrapper());
+  if (ToWrapperTypeInfo(native)->SupportsDroppingWrapper())
+    place.Reset(isolate, holder,
+                TraceWrapperV8Reference<v8::Object>::IsDroppable{});
+  else
+    place.Reset(isolate, holder);
+}
+
+#include "engine/rest_late.inc"
+
+Node* ReadNode(Document& document, base::PickleIterator& in, Node* given) {
+  auto& nodes = *Saved().nodes;
+  const wtf_size_t at = nodes.size();
+  nodes.push_back(given);
+  const int type = TakeInt(in);
+  Node* node = given;
+  if (type == Node::kElementNode) {
+    String space, prefix, name, value;
+    bool started;
+    CHECK(Take(in, space) && Take(in, prefix) && Take(in, name) &&
+          in.ReadBool(&started));
+    Element* element = document.CreateElement(
+        QualifiedName(AtomicString(prefix), AtomicString(name),
+                      AtomicString(space)),
+        CreateElementFlags().SetAlreadyStarted(started), g_null_atom, nullptr);
+    node = element;
+    nodes[at] = node;
+    if (auto* frame = DynamicTo<HTMLFrameElementBase>(element))
+      for (size_t n = 1; n < Saved().owners.size(); ++n)
+        if (Saved().owners[n] == static_cast<int>(at)) {
+          const std::string& its = Saved().addresses[n];
+          if (Saved().firsts[n] || its == "about:blank")
+            LoadThis()[frame] = "about:blank";
+          else if (its.starts_with("http"))
+            LoadThis()[frame] = its;
+        }
+    const int count = TakeInt(in);
+    Vector<Attribute, kAttributePrealloc> attributes;
+    for (int n = 0; n < count; ++n) {
+      CHECK(Take(in, space) && Take(in, prefix) && Take(in, name) &&
+            Take(in, value));
+      attributes.push_back(
+          Attribute(QualifiedName(AtomicString(prefix), AtomicString(name),
+                                  AtomicString(space)),
+                    AtomicString(value)));
+    }
+    if (auto* frame = DynamicTo<HTMLFrameElementBase>(element))
+      for (const auto& one : attributes)
+        if (one.GetName() == html_names::kSrcAttr &&
+            ProtocolIsJavaScript(one.Value().GetString().StripWhiteSpace()))
+          LoadThis()[frame] = "about:blank";
+    if (count)
+      element->ParserSetAttributes(attributes);
+    CHECK(Take(in, value));
+    if (!value.empty())
+      element->setNonce(AtomicString(value));
+    const int form = TakeInt(in);
+    bool checked = false;
+    if (form)
+      CHECK(Take(in, value));
+    bool half = false;
+    if (form == 1)
+      CHECK(in.ReadBool(&checked) && in.ReadBool(&half));
+    double top, left;
+    bool shadow, lid;
+    CHECK(in.ReadDouble(&top) && in.ReadDouble(&left));
+    if (top || left)
+      Saved().scrolled.push_back({static_cast<int>(at), top, left});
+    FormControlState state;
+    for (int n = TakeInt(in); n > 0; --n) {
+      String one;
+      CHECK(Take(in, one));
+      state.Append(one);
+    }
+    CHECK(in.ReadBool(&shadow));
+    if (shadow) {
+      bool open;
+      CHECK(in.ReadBool(&open));
+      ReadNode(document, in,
+               &element->AttachShadowRootForTesting(
+                   open ? ShadowRootMode::kOpen : ShadowRootMode::kClosed));
+    }
+    CHECK(in.ReadBool(&lid));
+    if (lid)
+      ReadNode(document, in, To<HTMLTemplateElement>(element)->content());
+    const int children = TakeInt(in);
+    for (int n = 0; n < children; ++n)
+      element->AppendChild(ReadNode(document, in, nullptr));
+    if (state.ValueSize())
+      if (auto* control = ListedElement::From(*element))
+        control->RestoreFormControlState(state);
+    if (auto* input = DynamicTo<HTMLInputElement>(element)) {
+      if (input->Value() != value)
+        input->SetValue(value);
+      if (input->Checked() != checked)
+        input->SetChecked(checked);
+      if (half)
+        input->setIndeterminate(true);
+    }
+    if (auto* area = DynamicTo<HTMLTextAreaElement>(element);
+        area && area->Value() != value)
+      area->SetValue(value);
+    return node;
+  }
+  if (type == Node::kTextNode || type == Node::kCommentNode ||
+      type == Node::kCdataSectionNode) {
+    String text;
+    CHECK(Take(in, text));
+    node = type == Node::kTextNode
+               ? static_cast<Node*>(Text::Create(document, text))
+           : type == Node::kCommentNode
+               ? static_cast<Node*>(Comment::Create(document, text))
+               : CDATASection::Create(document, text);
+    nodes[at] = node;
+    return node;
+  }
+  if (type == Node::kDocumentTypeNode) {
+    String name, open, system;
+    CHECK(Take(in, name) && Take(in, open) && Take(in, system));
+    node = MakeGarbageCollected<DocumentType>(&document, name, open, system);
+    nodes[at] = node;
+    return node;
+  }
+  if (type == Node::kAttributeNode) {
+    const int on = TakeInt(in);
+    String space, prefix, name, value;
+    CHECK(Take(in, space) && Take(in, prefix) && Take(in, name) &&
+          Take(in, value));
+    if (on >= 0) {
+      node = To<Element>(nodes[on].Get())
+                 ->getAttributeNodeNS(AtomicString(space), AtomicString(name));
+      nodes[at] = node;
+      return node;
+    }
+    node = MakeGarbageCollected<Attr>(
+        document,
+        QualifiedName(AtomicString(prefix), AtomicString(name),
+                      AtomicString(space)),
+        AtomicString(value));
+    nodes[at] = node;
+    return node;
+  }
+  if (type == Node::kDocumentNode) {
+    document.SetCompatibilityMode(
+        static_cast<Document::CompatibilityMode>(TakeInt(in)));
+    String url;
+    CHECK(Take(in, url));
+    if (document.Url().GetString() != url)
+      document.SetURL(KURL(url));
+    String kind;
+    CHECK(Take(in, kind));
+    if (document.contentType() != kind)
+      document.SetMimeType(AtomicString(kind));
+  }
+  if (!node) {
+    node = DocumentFragment::Create(document);
+    nodes[at] = node;
+  }
+  const int children = TakeInt(in);
+  for (int n = 0; n < children; ++n)
+    To<ContainerNode>(node)->AppendChild(ReadNode(document, in, nullptr));
+  return node;
+}
+
+std::vector<Node*> NodesOf(ScriptWrappable* native,
+                           const WrapperTypeInfo* kind) {
+  const std::string_view name(kind->interface_name);
+  if (name == "CSSStyleDeclaration" || name == "CSSStyleProperties") {
+    static const void* const inside =
+        *reinterpret_cast<const void* const*>(static_cast<ScriptWrappable*>(
+            MakeGarbageCollected<InlineCSSStyleDeclaration>(nullptr)));
+    if (*reinterpret_cast<const void* const*>(native) == inside)
+      return {(static_cast<InlineCSSStyleDeclaration*>(
+                   static_cast<CSSStyleDeclaration*>(native))
+                   ->*Get(InlineOf()))
+                  .Get()};
+    static const void* const computed =
+        *reinterpret_cast<const void* const*>(static_cast<ScriptWrappable*>(
+            MakeGarbageCollected<CSSComputedStyleDeclaration>(
+                static_cast<Element*>(nullptr))));
+    if (*reinterpret_cast<const void* const*>(native) == computed)
+      return {(static_cast<CSSComputedStyleDeclaration*>(
+                   static_cast<CSSStyleDeclaration*>(native))
+                   ->*Get(CssOf()))
+                  .Get()};
+  }
+  if (name == "CanvasRenderingContext2D") {
+    return {static_cast<CanvasRenderingContext2D*>(native)->canvas()};
+  }
+  if (name == "DOMTokenList")
+    return {(static_cast<DOMTokenList*>(native)->*Get(TokensOf())).Get()};
+  if (name == "NamedNodeMap")
+    return {(static_cast<NamedNodeMap*>(native)->*Get(MapOf())).Get()};
+  if (name == "HTMLCollection" || name == "HTMLFormControlsCollection" ||
+      name == "HTMLOptionsCollection")
+    return {&static_cast<HTMLCollection*>(native)->ownerNode()};
+  if (name == "StylePropertyMapReadOnly")
+    return {
+        static_cast<Node*>((static_cast<ComputedStylePropertyMap*>(
+                                static_cast<StylePropertyMapReadOnly*>(native))
+                                ->*Get(StyleMapOf()))
+                               .Get())};
+  if (name == "TextTrack") {
+    auto* one = static_cast<TextTrack*>(static_cast<EventTarget*>(native));
+    if (one->TrackType() == TextTrack::kTrackElement)
+      return {static_cast<Node*>(
+          static_cast<LoadableTextTrack*>(one)->TrackElement())};
+    return {};
+  }
+  if (name == "NodeList" || name == "RadioNodeList") {
+    std::vector<Node*> all;
+    auto* one = static_cast<NodeList*>(native);
+    if (one->IsChildNodeList() || one->IsEmptyNodeList())
+      all.push_back(one->VirtualOwnerNode());
+    else {
+      if (auto* live = LiveList(one))
+        all.push_back(&live->ownerNode());
+      else
+        for (unsigned n = 0; n < one->length(); ++n)
+          all.push_back(one->item(n));
+    }
+    return all;
+  }
+  if (name == "SVGAnimatedString")
+    return {static_cast<SVGAnimatedString*>(native)->ContextElement()};
+  if (name == "SVGAnimatedLength")
+    return {static_cast<SVGAnimatedLength*>(native)->ContextElement()};
+  if (name == "ResizeObserverEntry")
+    return {static_cast<ResizeObserverEntry*>(native)->target()};
+  if (name == "IntersectionObserverEntry")
+    return {static_cast<IntersectionObserverEntry*>(native)->target()};
+  if (name == "MutationRecord") {
+    auto* one = static_cast<MutationRecord*>(native);
+    std::vector<Node*> all{one->target(), one->previousSibling(),
+                           one->nextSibling()};
+    if (one->type() == "childList")
+      for (auto* list : {one->addedNodes(), one->removedNodes()})
+        for (unsigned n = 0; n < list->length(); ++n)
+          all.push_back(list->item(n));
+    return all;
+  }
+  if (name == "TextTrackList")
+    return {static_cast<Node*>(
+        static_cast<TextTrackList*>(static_cast<EventTarget*>(native))
+            ->Owner())};
+  if (name == "Range")
+    return {static_cast<Range*>(native)->startContainer(),
+            static_cast<Range*>(native)->endContainer()};
+  if (IsKind(native, V8Event::GetWrapperTypeInfo()))
+    if (EventTarget* target = static_cast<Event*>(native)->target())
+      return {target->ToNode()};
+  return {};
+}
+
+std::map<const void*, String>& Read() {
+  static base::NoDestructor<std::map<const void*, String>> all;
+  return *all;
+}
+
+struct Asked {
+  const ScriptPromiseResolverBase* by;
+  std::string name;
+  v8::Local<v8::Data> promise;
+};
+int g_credentials = 0;
+
+int Ending(const std::string& name) {
+  return name == "Window.fetch" ? 1
+         : name == "CredentialsContainer.get" ||
+                 name == "PresentationRequest.reconnect" ||
+                 name == "PushManager.subscribe"
+             ? 0
+         : name == "Notification.requestPermission" ? 2
+                                                    : -1;
+}
+
+std::vector<Asked> Awaited(v8::Isolate* isolate, ScriptState* state) {
+  auto* sample =
+      MakeGarbageCollected<ScriptPromiseResolver<IDLUndefined>>(state);
+  ScriptPromiseResolverBase* base = sample;
+  const size_t offset =
+      reinterpret_cast<const char*>(&(base->*Get(SolverOf()))) -
+      reinterpret_cast<const char*>(base);
+  std::vector<v8::Local<v8::Data>> waiting;
+  for (auto one : v8::HeldBesides(isolate, {}))
+    if (one->IsValue() && one.As<v8::Value>()->IsPromise() &&
+        one.As<v8::Promise>()->State() == v8::Promise::kPending)
+      waiting.push_back(one);
+  std::vector<std::pair<const void*, size_t>> solvers;
+  v8::HoldingAt(isolate, waiting, offset, &solvers);
+  std::vector<Asked> all;
+  for (auto [at, which] : solvers) {
+    auto* one = const_cast<ScriptPromiseResolverBase*>(
+        static_cast<const ScriptPromiseResolverBase*>(at));
+    const auto& by = one->*Get(SolverName());
+    all.push_back(
+        {one,
+         one == base
+             ? ""
+             : std::string(by.GetClassName() ? by.GetClassName() : "?") + "." +
+                   (by.GetPropertyName() ? by.GetPropertyName() : "?"),
+         waiting[which]});
+  }
+  return all;
+}
+
+struct WorkerKept {
+  std::string bytes;
+  Odds strange;
+  base::WaitableEvent done;
+};
+void KeepInside(WorkerThread*, WorkerKept*);
+
+void LetGo() {
+  auto& page = Saved();
+  if (!page.done)
+    return;
+  for (auto* all : {&page.windows, &page.lost})
+    all->Clear();
+  page.papers.Clear();
+  page.nodes.Clear();
+  page.built.clear();
+  page.hold.Clear();
+  page.stand_ins.clear();
+  page.tasks.clear();
+  page.values.clear();
+  page.waiting.clear();
+  page.twins.clear();
+}
+
+void KeepNow(LocalDOMWindow* window) {
+  LocalFrame* frame = window->GetFrame();
+  if (!frame)
+    return Finish({});
+  v8::Isolate* isolate = window->GetIsolate();
+  auto* mine = V8PerIsolateData::From(isolate);
+  const base::TimeTicks begun = base::TimeTicks::Now();
+  LetGo();
+  isolate->LowMemoryNotification();
+  const base::TimeTicks swept = base::TimeTicks::Now();
+  Keeping keeping;
+  base::Pickle out;
+  v8::StartupData blob;
+  base::TimeTicks listed;
+  std::vector<std::string> parts_out;
+
+  {
+    v8::HandleScope scope(isolate);
+    std::vector<Realm> realms;
+    std::set<const void*> shown_windows;
+    std::vector<DOMWindow*> gone_windows;
+    int lost = 0;
+    std::vector<Frame*> away;
+    for (Frame* one = frame->GetPage()->MainFrame(); one;
+         one = one->Tree().TraverseNext())
+      if (auto* local = DynamicTo<LocalFrame>(one))
+        realms.push_back(
+            {local->DomWindow(), ToScriptStateForMainWorld(local), {}, {}});
+      else
+        away.push_back(one);
+    std::vector<v8::Local<v8::Object>> alive;
+    std::vector<std::pair<std::string, v8::Local<v8::Object>>> formats;
+    v8::Alive(isolate, &alive, &keeping.strange.count, &formats);
+    const auto held = v8::HeldBesides(isolate, {});
+    for (auto one : alive) {
+      v8::Local<v8::Context> its;
+      if (!one->GetCreationContext(isolate).ToLocal(&its) ||
+          std::ranges::any_of(realms, [&](auto& realm) {
+            return realm.state && realm.state->GetContext() == its;
+          }))
+        continue;
+      ScriptState* state = ScriptState::MaybeFrom(isolate, its);
+      if (!state || !state->World().IsMainWorld())
+        continue;
+      auto* old = DynamicTo<LocalDOMWindow>(
+          (static_cast<ScriptStateImpl*>(state)->*Get(StateFor())).Get());
+      if (!old || old->GetFrame() || !old->document())
+        continue;
+
+      realms.push_back({old, state, {}, {}, true});
+    }
+    for (auto one : alive)
+      if (ToWrapperTypeInfo(one) == V8Window::GetWrapperTypeInfo())
+        if (ScriptWrappable* native = ToAnyScriptWrappable(isolate, one)) {
+          auto* old =
+              DynamicTo<LocalDOMWindow>(static_cast<DOMWindow*>(native));
+          if (old && !old->GetFrame() && old->document() &&
+              std::ranges::find(realms, old, &Realm::window) == realms.end())
+            realms.push_back({old, nullptr, {}, {}, true});
+        }
+    v8::Local<v8::Context> context = realms[0].state->GetContext();
+    v8::Context::Scope entered(context);
+    std::vector<v8::Local<v8::Data>> kept, values;
+    out.WriteString(window->Url().GetString().Utf8());
+    out.WriteInt(realms.size());
+    for (auto& realm : realms)
+      out.WriteString(realm.gone ? "about:blank"
+                                 : realm.window->Url().GetString().Utf8());
+
+    KeepDirect(isolate, out);
+    out.WriteInt((mine->*Get(MainPlans())).size());
+    for (const auto& one : (mine->*Get(MainPlans()))) {
+      out.WriteInt64(Away(one.key));
+      kept.push_back(one.value.Get(isolate));
+      out.WriteBool(kept.back()->IsFunctionTemplate());
+    }
+    auto& names = (*(mine->*Get(Names()))).*Get(NameMap());
+    out.WriteInt(names.size());
+    for (const auto& one : names) {
+      out.WriteInt64(Away(one.key));
+      kept.push_back(one.value.Get(isolate));
+    }
+
+    std::vector<v8::Local<v8::Data>> plates;
+    out.WriteInt(realms.size());
+    for (auto& realm : realms) {
+      if (!realm.state) {
+        out.WriteInt(-1);
+        out.WriteInt(0);
+        continue;
+      }
+      out.WriteInt(values.size());
+      values.push_back(realm.state->GetContext());
+      if (realm.gone) {
+        out.WriteInt(0);
+        continue;
+      }
+      auto& makers = realm.state->PerContextData()->*Get(Constructors());
+      out.WriteInt(makers.size());
+      for (const auto& one : makers) {
+        out.WriteInt64(Away(one.key));
+        values.push_back(one.value.Get(isolate));
+      }
+      for (const auto& one : realm.state->PerContextData()->*Get(Plates()))
+        plates.push_back(one.value.Get(isolate));
+    }
+    auto realm_of = [&](v8::Local<v8::Context> world) {
+      for (size_t n = 0; n < realms.size(); ++n)
+        if (realms[n].state && realms[n].state->GetContext() == world)
+          return static_cast<int>(n);
+      return -1;
+    };
+
+    std::vector<Document*> papers;
+    std::vector<Node*> roots, wrapped;
+    std::vector<HTMLCanvasElement*> canvases;
+    std::vector<std::pair<ScriptWrappable*, int>> others;
+    std::vector<v8::Local<v8::Data>> wrappers;
+    auto paper_of = [&](Document* one) {
+      while (one->IsTemplateDocument())
+        one = one->TemplateDocumentHost();
+      return one;
+    };
+    for (auto& realm : realms)
+      papers.push_back(realm.window->document());
+    std::map<const void*, bool> seen;
+    auto place = [&](Node* node) {
+      if (Document* paper = paper_of(&node->GetDocument());
+          std::ranges::find(papers, paper) == papers.end()) {
+        if (paper->domWindow())
+          keeping.strange.Add();
+        papers.push_back(paper);
+      }
+      if (node->isConnected())
+        return;
+      for (int n = 0; n < 100; ++n) {
+        auto* lid = DynamicTo<DocumentFragment>(node->TreeRoot());
+        if (!lid || !lid->IsTemplateContent() ||
+            !static_cast<TemplateContentDocumentFragment*>(lid)->Host())
+          break;
+        node = static_cast<TemplateContentDocumentFragment*>(lid)->Host();
+        if (node->isConnected())
+          return;
+      }
+      if (auto* attr = DynamicTo<Attr>(node); attr && attr->ownerElement())
+        node = attr->ownerElement();
+      Node* root = &node->TreeRoot();
+      while (auto* shadow = DynamicTo<ShadowRoot>(root))
+        root = &shadow->host().TreeRoot();
+      if (!root->IsDocumentNode() &&
+          std::ranges::find(roots, root) == roots.end())
+        roots.push_back(root);
+    };
+    for (auto one : alive) {
+      if (v8::Local<v8::Context> its;
+          one->GetCreationContext(isolate).ToLocal(&its))
+        if (ScriptState* world = ScriptState::MaybeFrom(isolate, its);
+            world && !world->World().IsMainWorld())
+          continue;
+      const WrapperTypeInfo* its_kind = ToWrapperTypeInfo(one);
+
+      if (!V8DOMWrapper::IsWrapper(isolate, one) &&
+          its_kind != V8Window::GetWrapperTypeInfo())
+        continue;
+      if (one->IsArrayBuffer() || one->IsArrayBufferView())
+        continue;
+      ScriptWrappable* native = ToAnyScriptWrappable(isolate, one);
+      if (!native ||
+          std::string_view(its_kind->interface_name) == "ScriptFunctionHolder")
+        continue;
+      wrappers.push_back(one);
+      if (its_kind != V8Window::GetWrapperTypeInfo())
+        if (v8::Local<v8::Context> its;
+            one->GetCreationContext(isolate).ToLocal(&its) &&
+            realm_of(its) >= 0)
+          values.push_back(one);
+      const WrapperTypeInfo* kind = ToWrapperTypeInfo(native);
+      v8::Local<v8::Context> world;
+      const int realm = one->GetCreationContext(isolate).ToLocal(&world)
+                            ? realm_of(world)
+                            : 0;
+      if (IsNode(kind)) {
+        auto* node = static_cast<Node*>(native);
+        wrapped.push_back(node);
+        if (seen[native])
+          continue;
+        seen[native] = true;
+        if (auto* paper = DynamicTo<Document>(node);
+            paper && paper->IsTemplateDocument()) {
+          place(paper->TemplateDocumentHost());
+          continue;
+        }
+        place(node);
+      } else if (kind == V8Window::GetWrapperTypeInfo()) {
+        shown_windows.insert(native);
+        if (std::ranges::none_of(
+                realms,
+                [&](auto& its) {
+                  return static_cast<ScriptWrappable*>(
+                             static_cast<DOMWindow*>(its.window)) == native;
+                }) &&
+            std::ranges::none_of(away, [&](Frame* its) {
+              return static_cast<ScriptWrappable*>(its->DomWindow()) == native;
+            })) {
+          if (static_cast<DOMWindow*>(native)->GetFrame())
+            keeping.strange.Add();
+          else if (!keeping.ids.contains(native)) {
+            gone_windows.push_back(static_cast<DOMWindow*>(native));
+            keeping.ids[native] = kLost + lost;
+            ++lost;
+          }
+        }
+      } else if (realm < 0) {
+        keeping.strange.Add();
+      } else if (!seen[native]) {
+        seen[native] = true;
+        others.emplace_back(native, realm);
+        for (Node* node : NodesOf(native, kind)) {
+          if (!node || seen[static_cast<ScriptWrappable*>(node)])
+            continue;
+          seen[static_cast<ScriptWrappable*>(node)] = true;
+          place(node);
+        }
+      }
+    }
+
+    auto hears = [](ScriptWrappable* one) {
+      for (const WrapperTypeInfo* kind = ToWrapperTypeInfo(one); kind;
+           kind = kind->parent_class)
+        if (kind == V8EventTarget::GetWrapperTypeInfo())
+          return true;
+      return false;
+    };
+
+    for (size_t r = 0; r < realms.size(); ++r) {
+      if (realms[r].gone)
+        continue;
+      Performance* performance =
+          DOMWindowPerformance::performance(*realms[r].window);
+      auto timed = [&](PerformanceEntry* one) {
+        if (one && !seen[static_cast<ScriptWrappable*>(one)]) {
+          seen[static_cast<ScriptWrappable*>(one)] = true;
+          others.emplace_back(one, r);
+        }
+      };
+      for (auto* all : Timed(performance))
+        for (auto& one : *all)
+          timed(one);
+      if (performance->*Get(TimedOwn())) {
+        for (auto& one : (performance->*Get(TimedOwn()))->GetMarks())
+          timed(one);
+        for (auto& one : (performance->*Get(TimedOwn()))->GetMeasures())
+          timed(one);
+      } else
+        performance->*Get(TimedOwn()) =
+            MakeGarbageCollected<UserTiming>(*performance);
+      timed((performance->*Get(TimedPaint())).Get());
+      timed((performance->*Get(TimedWords())).Get());
+    }
+    if (v8::Cleaning(isolate))
+      keeping.strange.Add();
+    std::vector<const void*> stores, every;
+    v8::Alike(isolate, MakeGarbageCollected<EventTargetData>(), &stores);
+    v8::HavingAt(
+        isolate, stores,
+        reinterpret_cast<const char*>(&(window->*Get(EarsOf()))) -
+            static_cast<const char*>(v8::Whole(static_cast<ScriptWrappable*>(
+                static_cast<DOMWindow*>(window)))),
+        &every);
+    for (const void* at : every) {
+      auto* native =
+          const_cast<ScriptWrappable*>(static_cast<const ScriptWrappable*>(at));
+      if (seen.contains(native) || !hears(native) ||
+          ToWrapperTypeInfo(native) == V8Window::GetWrapperTypeInfo())
+        continue;
+      auto* target = static_cast<EventTarget*>(native);
+      EventTargetData* data = target->GetEventTargetData();
+      if (!data)
+        continue;
+      bool page = false;
+      for (const AtomicString& type : data->event_listener_map.EventTypes())
+        for (const auto& ear : *data->event_listener_map.Find(type))
+          if (auto* call = DynamicTo<JSBasedEventListener>(ear->Callback());
+              call && (call->IsJSEventListener() ||
+                       !static_cast<JSEventHandler*>(call)
+                            ->IsEventHandlerForContentAttribute()))
+            page = true;
+      auto* its = DynamicTo<LocalDOMWindow>(target->GetExecutionContext());
+      const int realm =
+          std::ranges::find(realms, its, &Realm::window) - realms.begin();
+      if (!page || !its || realm == static_cast<int>(realms.size()))
+        continue;
+      if (IsNode(ToWrapperTypeInfo(native))) {
+        if (auto* node = static_cast<Node*>(native); !node->isConnected()) {
+          seen[native] = true;
+          place(node);
+        }
+        continue;
+      }
+      seen[native] = true;
+      others.emplace_back(native, realm);
+    }
+
+    for (Node* node : wrapped)
+      if (auto* canvas = DynamicTo<HTMLCanvasElement>(node))
+        canvases.push_back(canvas);
+    for (Document* paper : papers)
+      for (HTMLCanvasElement& canvas :
+           Traversal<HTMLCanvasElement>::DescendantsOf(*paper))
+        canvases.push_back(&canvas);
+    for (auto* canvas : canvases)
+      if (auto* context = canvas->RenderingContext()
+                              ? const_cast<ScriptWrappable*>(
+                                    static_cast<const ScriptWrappable*>(
+                                        v8::Whole(canvas->RenderingContext())))
+                              : nullptr;
+          context && !seen[context]) {
+        seen[context] = true;
+        others.emplace_back(
+            context,
+            std::max(0, static_cast<int>(
+                            std::ranges::find(papers, &canvas->GetDocument()) -
+                            papers.begin()) %
+                            static_cast<int>(realms.size())));
+      }
+    std::erase_if(roots, [&](Node* root) {
+      return root->IsDocumentFragment() &&
+             To<DocumentFragment>(root)->IsTemplateContent();
+    });
+    Tree tree;
+    tree.out.WriteInt(papers.size());
+    for (Document* one : papers) {
+      tree.out.WriteBool(IsA<HTMLDocument>(one));
+      tree.Write(one);
+    }
+    for (Node* one : wrapped)
+      if (auto* attr = DynamicTo<Attr>(one); attr && attr->ownerElement())
+        roots.push_back(attr);
+    tree.out.WriteInt(roots.size());
+    for (Node* one : roots) {
+      tree.out.WriteInt(
+          std::ranges::find(papers, paper_of(&one->GetDocument())) -
+          papers.begin());
+      tree.Write(one);
+    }
+    keeping.strange.Take(tree.strange);
+    for (size_t n = 0; n < tree.nodes.size(); ++n)
+      if (!keeping.ids
+               .emplace(static_cast<ScriptWrappable*>(tree.nodes[n]),
+                        static_cast<int>(n))
+               .second)
+        keeping.strange.Add();
+
+    std::vector<std::pair<int, int>> owned;
+    for (size_t n = 0; n < papers.size(); ++n) {
+      Document* lids = (papers[n]->*Get(LidsOf())).Get();
+      if (!lids || papers[n]->IsTemplateDocument())
+        continue;
+      const int at = keeping.ids[static_cast<ScriptWrappable*>(papers[n])];
+      if (seen.contains(static_cast<ScriptWrappable*>(lids))) {
+        keeping.ids[static_cast<ScriptWrappable*>(lids)] =
+            kOwned + owned.size();
+        owned.emplace_back(at, kLidPaper);
+      }
+      keeping.ids[&lids->implementation()] = kOwned + owned.size();
+      owned.emplace_back(at, kLidImplementation);
+    }
+    for (Node* one : wrapped)
+      if (!keeping.ids.contains(static_cast<ScriptWrappable*>(one)))
+        keeping.strange.Add();
+    for (auto& realm : realms) {
+      if (realm.gone) {
+        out.WriteInt(-2);
+        out.WriteBool(false);
+        continue;
+      }
+      Element* on =
+          DynamicTo<HTMLFrameOwnerElement>(realm.window->GetFrame()->Owner());
+      out.WriteInt(
+          on ? keeping
+                   .ids[static_cast<ScriptWrappable*>(static_cast<Node*>(on))]
+             : -1);
+      out.WriteBool(realm.window->document()->IsInitialEmptyDocument());
+    }
+    for (auto& realm : realms) {
+      if (realm.gone) {
+        out.WriteInt(0);
+        continue;
+      }
+      const auto& rules =
+          realm.window->GetContentSecurityPolicy()->GetParsedPolicies();
+      out.WriteInt(rules.size());
+      for (const auto& one : rules) {
+        auto copy = one.Clone();
+        auto bytes =
+            network::mojom::blink::ContentSecurityPolicy::Serialize(&copy);
+        out.WriteData(base::span<const uint8_t>(bytes));
+      }
+    }
+    out.WriteInt(away.size());
+    for (size_t n = 0; n < away.size(); ++n) {
+      Element* on = DynamicTo<HTMLFrameOwnerElement>(away[n]->Owner());
+      auto at = on ? keeping.ids.find(
+                         static_cast<ScriptWrappable*>(static_cast<Node*>(on)))
+                   : keeping.ids.end();
+      out.WriteInt(at == keeping.ids.end() ? -1 : at->second);
+      if (at == keeping.ids.end()) {
+        gone_windows.push_back(away[n]->DomWindow());
+        keeping.ids[static_cast<ScriptWrappable*>(away[n]->DomWindow())] =
+            kLost + lost++;
+        continue;
+      }
+      keeping.ids[static_cast<ScriptWrappable*>(away[n]->DomWindow())] =
+          kAway + n;
+      keeping.ids[away[n]->DomWindow()->location()] = kAwayPlace + n;
+    }
+    for (size_t n = 0; n < gone_windows.size(); ++n)
+      keeping.ids[gone_windows[n]->location()] = kLostPlace + n;
+    out.WriteBytes(tree.out.payload_bytes());
+    for (size_t r = 0; r < realms.size(); ++r) {
+      keeping.ids[static_cast<ScriptWrappable*>(
+          static_cast<DOMWindow*>(realms[r].window))] = kWindow + r;
+      if (realms[r].gone)
+        realms[r].singles = {realms[r].window->location(),
+                             realms[r].window->navigator(),
+                             realms[r].window->history(),
+                             nullptr,
+                             nullptr,
+                             nullptr,
+                             &realms[r].window->document()->implementation(),
+                             nullptr,
+                             nullptr,
+                             GlobalCrypto::crypto(*realms[r].window)};
+      else
+        realms[r].singles = Singles(realms[r].window);
+      for (size_t n = 0; n < realms[r].singles.size(); ++n)
+        if (realms[r].singles[n])
+          keeping.ids[realms[r].singles[n]] = kSingle + (r << 5) + n;
+    }
+    for (auto [one, of] : others) {
+      const int realm = realms[of].gone ? 0 : of;
+      if (keeping.ids.contains(one))
+        continue;
+      const int kind = KindOf(ToWrapperTypeInfo(one)->interface_name);
+      int at = -1;
+      if (kind >= 0)
+        for (size_t n = 0; n < tree.nodes.size() && at < 0; ++n)
+          if (OwnedOf(tree.nodes[n], kind) == one)
+            at = n;
+      if (at < 0) {
+        keeping.ids[one] = kMade + (realm << 16) + realms[realm].made.size();
+        realms[realm].made.push_back(one);
+        continue;
+      }
+      keeping.ids[one] = kOwned + owned.size();
+      owned.emplace_back(at, kind);
+    }
+    out.WriteInt(lost);
+    KeepParts(tree.nodes, keeping, out);
+    out.WriteInt(owned.size());
+    for (auto [node, kind] : owned) {
+      out.WriteInt(node);
+      out.WriteInt(kind);
+    }
+    std::vector<DedicatedWorker*> workers;
+    for (auto [one, of] : others)
+      if (std::string_view(ToWrapperTypeInfo(one)->interface_name) == "Worker")
+        workers.push_back(
+            static_cast<DedicatedWorker*>(static_cast<EventTarget*>(one)));
+    WorkersOf() = workers;
+    const auto awaited = Awaited(isolate, realms[0].state);
+    g_credentials =
+        std::ranges::count(awaited, "CredentialsContainer.get", &Asked::name);
+
+    {
+      String said("[]");
+      if (!formats.empty()) {
+        ScriptForbiddenScope::AllowUserAgentScript allowed;
+        ScriptState* ours = Ours(frame);
+        ScriptState::Scope inside(ours);
+        v8::Local<v8::Context> there = ours->GetContext();
+        v8::MicrotasksScope quiet(there,
+                                  v8::MicrotasksScope::kDoNotRunMicrotasks);
+        v8::LocalVector<v8::Value> list(isolate);
+        for (auto& [name, one] : formats) {
+          v8::Local<v8::Value> pair[] = {
+              V8String(isolate, String::FromUtf8(name)), one};
+          list.push_back(v8::Array::New(isolate, pair, 2));
+        }
+        v8::Local<v8::Object> table = Table(ours, 0);
+        v8::Local<v8::Value> with[] = {v8::Array::New(isolate, list.data(),
+                                                      list.size())},
+                             told;
+        v8::TryCatch caught(isolate);
+        if (table->Get(there, V8AtomicString(isolate, "formats"))
+                .ToLocalChecked()
+                .As<v8::Function>()
+                ->Call(there, table, 1, with)
+                .ToLocal(&told))
+          said = ToCoreString(isolate, told.As<v8::String>());
+        else
+          keeping.strange.Add();
+      }
+      Put(out, said);
+      out.WriteInt(values.size());
+      out.WriteInt(formats.size());
+      for (auto& [name, one] : formats)
+        values.push_back(one);
+    }
+
+    for (size_t r = 0; r < realms.size(); ++r) {
+      auto& made = realms[r].made;
+      if (made.empty()) {
+        Put(out, String("[]"));
+        continue;
+      }
+      ScriptForbiddenScope::AllowUserAgentScript allowed;
+      ScriptState* ours = Ours(realms[r].window->GetFrame());
+      ScriptState::Scope inside(ours);
+      v8::Local<v8::Context> there = ours->GetContext();
+      v8::MicrotasksScope quiet(there,
+                                v8::MicrotasksScope::kDoNotRunMicrotasks);
+      g_keeping = &keeping;
+      v8::Local<v8::Object> table = Table(ours, r);
+      v8::LocalVector<v8::Value> list(isolate);
+      for (auto* one : made) {
+        v8::Local<v8::Value> pair[] = {
+            V8AtomicString(isolate, ToWrapperTypeInfo(one)->interface_name),
+            one->ToV8(ours)};
+        list.push_back(v8::Array::New(isolate, pair, 2));
+      }
+      v8::Local<v8::Value> with[] = {v8::Array::New(isolate, list.data(),
+                                                    list.size())},
+                           said;
+      v8::TryCatch caught(isolate);
+      CHECK(table->Get(there, V8AtomicString(isolate, "keep"))
+                .ToLocalChecked()
+                .As<v8::Function>()
+                ->Call(there, table, 1, with)
+                .ToLocal(&said))
+          << *v8::String::Utf8Value(isolate, caught.Exception());
+      g_keeping = nullptr;
+      v8::Local<v8::Array> parsed =
+          v8::JSON::Parse(there, said.As<v8::String>())
+              .ToLocalChecked()
+              .As<v8::Array>();
+      for (uint32_t n = 0; n < made.size(); ++n)
+        if (parsed->Get(there, n).ToLocalChecked()->IsNull())
+          keeping.strange.Add();
+      Put(out, ToCoreString(isolate, said.As<v8::String>()));
+    }
+
+    base::Pickle ears;
+    int heard = 0;
+    auto listen = [&](EventTarget* target, int id) {
+      EventTargetData* data = target->GetEventTargetData();
+      if (!data)
+        return;
+      for (const AtomicString& type : data->event_listener_map.EventTypes()) {
+        for (const auto& one : *data->event_listener_map.Find(type)) {
+          EventListener* call = one->Callback();
+          auto* listener = DynamicTo<JSEventListener>(call);
+          auto* handler = DynamicTo<JSEventHandler>(call);
+          if (!listener && !handler)
+            continue;
+          int kind = listener ? 0 : 1;
+          v8::Local<v8::Value> value;
+          if (handler && handler->IsEventHandlerForContentAttribute()) {
+            kind = 2;
+            if (auto* made = (handler->*Get(Compiled())).Get())
+              plates.push_back(made->CallbackObject());
+          } else
+            value = listener ? listener->GetListenerObject(*target)
+                             : handler->GetListenerObject(*target);
+          ears.WriteInt(id);
+          Put(ears, type);
+          ears.WriteInt(kind);
+          ears.WriteInt((one->Capture() ? 1 : 0) | (one->Passive() ? 2 : 0) |
+                        (one->Once() ? 4 : 0) |
+                        (one->PassiveSpecified() ? 8 : 0));
+          ears.WriteInt(static_cast<int>(values.size()));
+          int stop = -1;
+          for (auto& ear : AllSignalEars())
+            if (ear->target == target && ear->listener == call &&
+                ear->type == type && ear->capture == one->Capture() &&
+                ear->signal && !ear->signal->aborted()) {
+              auto at = keeping.ids.find(static_cast<ScriptWrappable*>(
+                  static_cast<EventTarget*>(ear->signal.Get())));
+              stop = at == keeping.ids.end() ? -1 : at->second;
+              if (stop < 0)
+                for (size_t r = 0; r < realms.size() && stop < 0; ++r)
+                  for (size_t n = 0; n < realms[r].made.size(); ++n)
+                    if (IsKind(realms[r].made[n],
+                               V8AbortController::GetWrapperTypeInfo()) &&
+                        static_cast<AbortController*>(realms[r].made[n])
+                                ->signal() == ear->signal)
+                      stop = kMade + (r << 16) + n;
+            }
+          ears.WriteInt(stop);
+          values.push_back(kind == 2 ? v8::Undefined(isolate).As<v8::Data>()
+                                     : value.As<v8::Data>());
+          ++heard;
+        }
+      }
+    };
+    for (size_t n = 0; n < tree.nodes.size(); ++n)
+      listen(tree.nodes[n], n);
+    for (size_t r = 0; r < realms.size(); ++r) {
+      if (realms[r].gone)
+        continue;
+      listen(realms[r].window, kWindow + r);
+      for (size_t n = 0; n < realms[r].singles.size(); ++n)
+        if (realms[r].singles[n] && hears(realms[r].singles[n]))
+          listen(static_cast<EventTarget*>(realms[r].singles[n]),
+                 kSingle + (r << 5) + n);
+      for (size_t n = 0; n < realms[r].made.size(); ++n)
+        if (hears(realms[r].made[n]))
+          listen(static_cast<EventTarget*>(realms[r].made[n]),
+                 kMade + (r << 16) + n);
+    }
+    LateOut late{keeping, {}, values, {}};
+    for (auto& realm : realms) {
+      if (realm.gone)
+        continue;
+      KeepLate(realm, tree.nodes, late);
+      KeepTimers(realm.window, late.out, values);
+      const ScrollOffset at =
+          realm.window->GetFrame()->View()->LayoutViewport()->GetScrollOffset();
+      late.out.WriteDouble(at.x());
+      late.out.WriteDouble(at.y());
+    }
+    std::vector<std::tuple<int, int, int>> follow;
+    std::vector<std::pair<int, int>> dropped;
+    std::vector<v8::Local<v8::Data>> answered;
+    std::vector<v8::Local<v8::Data>> asked_all;
+    for (auto& one : awaited)
+      asked_all.push_back(one.promise);
+    const auto known_to_page = asked_all.empty()
+                                   ? std::vector<bool>()
+                                   : v8::Reach(isolate, values, asked_all);
+    for (size_t which = 0; which < awaited.size(); ++which) {
+      auto& one = awaited[which];
+      answered.push_back(one.promise);
+      if (!known_to_page[which] &&
+          v8::Unheard(isolate, one.promise.As<v8::Promise>()))
+        continue;
+      const size_t r =
+          std::ranges::find(realms, (one.by->*Get(SolverWorld())).Get(),
+                            &Realm::state) -
+          realms.begin();
+      if (one.name.empty() || late.solvers.contains(one.by) ||
+          r == realms.size() || realms[r].gone)
+        continue;
+      const auto kept = std::ranges::find(values, one.promise);
+      const int at = kept - values.begin();
+      if (kept == values.end())
+        values.push_back(one.promise);
+      ScriptState::Scope inside(realms[r].state);
+      const v8::Local<v8::Promise> asked = one.promise.As<v8::Promise>(),
+                                   letters = FontFaceSetDocument::From(
+                                                 *realms[r].window->document())
+                                                 ->ready(realms[r].state)
+                                                 .V8Promise();
+      const v8::Local<v8::Promise> worker =
+          realms[r].window->IsSecureContext()
+              ? ServiceWorkerContainer::From(*realms[r].window)
+                    ->ready(realms[r].state, IGNORE_EXCEPTION)
+                    .V8Promise()
+              : v8::Local<v8::Promise>();
+      if (one.name != "?.?") {
+        answered.push_back(one.promise);
+        if (const int end = Ending(one.name); end >= 0)
+          dropped.emplace_back(at, end);
+        else
+          keeping.strange.Add();
+        continue;
+      }
+
+      answered.push_back(letters);
+      if (!worker.IsEmpty())
+        answered.push_back(worker);
+      if (letters == asked)
+        follow.emplace_back(r, 1, at);
+      else if (!worker.IsEmpty() && worker == asked)
+        follow.emplace_back(r, 0, at);
+      else if (const int end = Ending(one.name); end >= 0)
+        dropped.emplace_back(at, end);
+      else
+        keeping.strange.Add();
+    }
+
+    std::vector<std::pair<v8::Local<v8::Function>, v8::Local<v8::Value>>>
+        loaded, all_loaded;
+    v8::Loaded(isolate, &all_loaded);
+    for (auto& one : all_loaded)
+      if (ScriptWrappable* native =
+              std::string_view(
+                  ToWrapperTypeInfo(one.second.As<v8::Object>())
+                      ? ToWrapperTypeInfo(one.second.As<v8::Object>())
+                            ->interface_name
+                      : "") == "ScriptFunctionHolder"
+                  ? ToAnyScriptWrappable(isolate, one.second.As<v8::Object>())
+                  : nullptr;
+          native && keeping.ids.contains(native))
+        loaded.push_back(one);
+
+    std::vector<v8::Local<v8::Function>> usual;
+    std::vector<std::pair<int, int>> usual_at;
+    for (size_t r = 0; r < realms.size(); ++r)
+      for (int n = 0; n < 2; ++n) {
+        v8::Local<v8::Value> chrome, call;
+        if (!realms[r].state)
+          continue;
+        v8::TryCatch quiet(isolate);
+        auto its = realms[r].state->GetContext();
+        v8::Context::Scope inside(its);
+        if (!v8::InnerGlobal(its)
+                 ->GetRealNamedProperty(its, V8AtomicString(isolate, "chrome"))
+                 .ToLocal(&chrome) ||
+            !chrome->IsObject() ||
+            !chrome.As<v8::Object>()
+                 ->GetRealNamedProperty(
+                     its, V8AtomicString(isolate, n ? "loadTimes" : "csi"))
+                 .ToLocal(&call) ||
+            !call->IsFunction() ||
+            v8::DataOf(call.As<v8::Function>()).IsEmpty())
+          continue;
+        usual.push_back(call.As<v8::Function>());
+        usual_at.emplace_back(r * 2 + n, values.size());
+        values.push_back(call);
+      }
+
+    const int loaded_at = values.size();
+    for (auto& [call, data] : loaded) {
+      values.push_back(call);
+      values.push_back(data);
+    }
+    {
+      std::vector<v8::Local<v8::Data>> calls;
+      for (auto& one : all_loaded)
+        if (std::ranges::find(loaded, one) == loaded.end() &&
+            std::ranges::find(usual, one.first) == usual.end())
+          calls.push_back(one.first);
+      const auto met = v8::Reach(isolate, values, calls);
+      for (size_t n = 0; n < met.size(); ++n)
+        if (met[n]) {
+          keeping.strange.Add();
+        }
+    }
+    out.WriteInt(values.size());
+    out.WriteInt(loaded_at);
+    out.WriteInt(loaded.size());
+    out.WriteInt(follow.size());
+    for (auto& [realm, which, at] : follow) {
+      out.WriteInt(realm);
+      out.WriteInt(which);
+      out.WriteInt(at);
+    }
+    out.WriteInt(dropped.size());
+    for (auto [at, fetch] : dropped) {
+      out.WriteInt(at);
+      out.WriteInt(fetch);
+    }
+    out.WriteInt(usual_at.size());
+    for (auto [which, at] : usual_at) {
+      out.WriteInt(which);
+      out.WriteInt(at);
+    }
+    out.WriteInt(heard);
+    out.WriteBytes(ears.payload_bytes());
+    out.WriteBytes(late.out.payload_bytes());
+
+    std::vector<v8::Local<v8::Data>> known = values;
+    known.insert(known.end(), plates.begin(), plates.end());
+    known.insert(known.end(), wrappers.begin(), wrappers.end());
+    known.insert(known.end(), answered.begin(), answered.end());
+    int own = 0;
+    for (auto one : v8::Without(held, known)) {
+      if (v8::OfScript(one)) {
+        ++own;
+        continue;
+      }
+      if (one->IsValue() && one.As<v8::Value>()->IsObject()) {
+        auto o = one.As<v8::Object>();
+        v8::Local<v8::Context> world;
+        if (o->GetCreationContext(isolate).ToLocal(&world) &&
+            realm_of(world) < 0) {
+          ScriptState* its = ScriptState::MaybeFrom(isolate, world);
+          if (!its || !its->World().IsMainWorld())
+            continue;
+        }
+        if (o->IsApiWrapper()) {
+          const WrapperTypeInfo* kind = ToWrapperTypeInfo(o);
+          if (!kind || std::string_view(kind->interface_name) ==
+                           "ScriptFunctionHolder") {
+            ++own;
+            continue;
+          }
+          if (kind == V8Window::GetWrapperTypeInfo() &&
+              keeping.ids.contains(ToAnyScriptWrappable(isolate, o)))
+            continue;
+        }
+        if (o->IsArrayBuffer() || o->IsArrayBufferView()) {
+          ++own;
+          continue;
+        }
+        if (o->IsArray() &&
+            v8::WhoHolds(isolate, one).starts_with("FrozenArray")) {
+          ++own;
+          continue;
+        }
+        if (o->IsPromise() &&
+            o.As<v8::Promise>()->State() != v8::Promise::kPending) {
+          ++own;
+          continue;
+        }
+        if (g_credentials && !o->IsFunction() &&
+            o->HasOwnProperty(context, V8AtomicString(isolate, "response_type"))
+                .FromMaybe(false)) {
+          ++own;
+          continue;
+        }
+        if (o->IsNativeError() && std::ranges::any_of(dropped, [](auto& one) {
+              return one.second == 1;
+            })) {
+          ++own;
+          continue;
+        }
+
+        if (o->IsFunction())
+          if (auto data = v8::DataOf(o.As<v8::Function>());
+              ScriptWrappable* native = Behind(isolate, data))
+            if (keeping.ids.contains(native)) {
+              ++own;
+              continue;
+            }
+        if (o->IsFunction())
+          if (auto data = v8::DataOf(o.As<v8::Function>());
+              !data.IsEmpty() && data->IsValue() &&
+              data.As<v8::Value>()->IsObject() &&
+              data.As<v8::Object>()->IsApiWrapper())
+            if (const WrapperTypeInfo* kind =
+                    ToWrapperTypeInfo(data.As<v8::Object>());
+                kind && std::string_view(kind->interface_name) ==
+                            "ScriptFunctionHolder") {
+              ++own;
+              continue;
+            }
+
+      } else {
+        if (one->IsValue() && !one.As<v8::Value>()->IsSymbol()) {
+          ++own;
+          continue;
+        }
+      }
+
+      keeping.strange.Add();
+    }
+    listed = base::TimeTicks::Now();
+    if (!keeping.strange.empty()) {
+      return Finish({});
+    }
+    parts_out.resize(1);
+    g_spent = true;
+    for (auto* one : workers) {
+      auto* proxy = (one->*Get(ProxyOf())).Get();
+      WorkerThread* thread =
+          proxy ? (static_cast<ThreadedMessagingProxyBase*>(proxy)
+                       ->*Get(ThreadOf()))()
+                : nullptr;
+      auto* kept = new WorkerKept;
+      if (!thread)
+        keeping.strange.Add();
+      else {
+        PostCrossThreadTask(
+            *thread->GetTaskRunner(TaskType::kInternalDefault), FROM_HERE,
+            CrossThreadBindOnce(&KeepInside, CrossThreadUnretained(thread),
+                                CrossThreadUnretained(kept)));
+        if (!kept->done.TimedWait(base::Seconds(4)))
+          keeping.strange.Add();
+        else
+          keeping.strange.Take(kept->strange);
+      }
+      parts_out.push_back(std::move(kept->bytes));
+    }
+    if (!keeping.strange.empty()) {
+      return Finish({});
+    }
+
+    for (auto& [name, one] : formats)
+      v8::Hollow(one);
+    for (auto& [call, data] : all_loaded)
+      v8::Load(call, v8::Local<v8::Value>());
+    std::vector<v8::Global<v8::Context>> worlds;
+    worlds.emplace_back(isolate, context);
+    blob = v8::WriteMemory(
+        isolate, worlds, kept, {values}, {{}, {KeepField, &keeping}},
+        {{}, {KeepData, &keeping}},
+        {v8::SerializeAPIWrapperCallback(),
+         v8::SerializeAPIWrapperCallback(KeepWrapper, &keeping)},
+        7);
+  }
+  if (v8::LeftBehind())
+    keeping.strange.Add();
+  if (!keeping.strange.empty()) {
+    delete[] blob.data;
+    return Finish({});
+  }
+
+  parts_out[0] = Part(out, blob);
+  Finish(Pack(parts_out));
+}
+
+#include "engine/rest_worker.inc"
+
+void KeepPage(LocalDOMWindow* window) {
+  if (!window->GetFrame())
+    return Finish({});
+  v8::Isolate* isolate = window->GetIsolate();
+  v8::HandleScope scope(isolate);
+  ScriptForbiddenScope::AllowUserAgentScript allowed;
+  ScriptState* ours = Ours(window->GetFrame());
+  ScriptState::Scope inside(ours);
+  v8::Local<v8::Context> there = ours->GetContext();
+  LetGo();
+  isolate->LowMemoryNotification();
+  static int waited = 0;
+  if (v8::Cleaning(isolate) && ++waited < 40) {
+    window->GetTaskRunner(TaskType::kInternalDefault)
+        ->PostDelayedTask(FROM_HERE,
+                          BindOnce(&KeepPage, WrapPersistent(window)),
+                          base::Milliseconds(15));
+    return;
+  }
+  std::vector<v8::Local<v8::Object>> alive;
+  int strange = 0;
+  std::vector<std::pair<std::string, v8::Local<v8::Object>>> formats;
+  v8::Alive(isolate, &alive, &strange, &formats);
+  v8::LocalVector<v8::Value> list(isolate);
+  std::vector<const void*> blobs;
+  for (auto one : alive)
+    if (ScriptWrappable* native = Behind(isolate, one);
+        native &&
+        (IsKind(native, V8Blob::GetWrapperTypeInfo()) ||
+         IsKind(native, V8Response::GetWrapperTypeInfo())) &&
+        std::ranges::find(blobs, native) == blobs.end()) {
+      blobs.push_back(native);
+      list.push_back(native->ToV8(ours));
+    }
+  if (blobs.empty())
+    return KeepNow(window);
+  static base::NoDestructor<std::vector<const void*>> order;
+  *order = blobs;
+  v8::MicrotasksScope soon(there, v8::MicrotasksScope::kRunMicrotasks);
+  v8::Local<v8::Object> table = Table(ours, 0);
+  v8::Local<v8::Value> with[] = {v8::Array::New(isolate, list.data(),
+                                                list.size())},
+                       said;
+  if (!table->Get(there, V8AtomicString(isolate, "read"))
+           .ToLocalChecked()
+           .As<v8::Function>()
+           ->Call(there, table, 1, with)
+           .ToLocal(&said))
+    return KeepNow(window);
+  std::ignore = said.As<v8::Promise>()->Then(
+      there,
+      v8::Function::New(there, [](const v8::FunctionCallbackInfo<v8::Value>&
+                                      info) {
+        v8::Isolate* isolate = info.GetIsolate();
+        v8::Local<v8::Context> there = isolate->GetCurrentContext();
+        auto all = info[0].As<v8::Array>();
+        for (uint32_t n = 0; n < all->Length(); ++n)
+          if (auto one = all->Get(there, n).ToLocalChecked(); one->IsString())
+            Read()[order->at(n)] = ToCoreString(isolate, one.As<v8::String>());
+        LocalDOMWindow* window = ToLocalDOMWindow(there);
+        window->GetTaskRunner(TaskType::kInternalDefault)
+            ->PostTask(FROM_HERE, BindOnce(&KeepNow, WrapPersistent(window)));
+      }).ToLocalChecked());
+}
+
+bool IsWaking(LocalDOMWindow* window) {
+  if (!Saved().blob || !window || Saved().finished)
+    return false;
+  const std::string url = window->Url().GetString().Utf8();
+  if (Saved().done && window->Url().GetString() == "about:srcdoc")
+    return true;
+  return url == Saved().url ||
+         (window->GetFrame() && !window->GetFrame()->IsMainFrame() &&
+          Saved().frames.contains(url));
+}
+bool WakingNow() {
+  return IsMainThread() && Saved().blob && Saved().opening >= 0;
+}
+v8::StartupData* WakeMemory() {
+  thread_local v8::StartupData data;
+  if (!Saved().blob)
+    return nullptr;
+  data = {Saved().blob, Saved().size};
+  return &data;
+}
+
+void OpenTemplates(v8::Isolate* isolate) {
+  v8::HandleScope scope(isolate);
+  auto* mine = V8PerIsolateData::From(isolate);
+  auto& page = Saved();
+  auto& in = page.in;
+  int at = 0;
+  int64_t key;
+  for (int n = TakeInt(in); n > 0; --n) {
+    int64_t place, call, shape;
+    CHECK(in.ReadInt64(&place) && in.ReadInt64(&call) && in.ReadInt64(&shape));
+    auto** table = const_cast<const void**>(Here<const void*>(place));
+    if (UNSAFE_BUFFERS(!table[0] && !table[1])) {
+      UNSAFE_BUFFERS(table[0] = Here<const void>(call));
+      UNSAFE_BUFFERS(table[1] = Here<const void>(shape));
+    }
+  }
+  for (int n = TakeInt(in); n > 0; --n) {
+    bool maker;
+    CHECK(in.ReadInt64(&key) && in.ReadBool(&maker));
+    v8::Local<v8::Template> one;
+    if (maker)
+      one = isolate->GetDataFromSnapshotOnce<v8::FunctionTemplate>(at++)
+                .ToLocalChecked();
+    else
+      one = isolate->GetDataFromSnapshotOnce<v8::ObjectTemplate>(at++)
+                .ToLocalChecked();
+    if (IsMainThread())
+      mine->AddV8Template(DOMWrapperWorld::MainWorld(isolate),
+                          Here<const void>(key), one);
+    else
+      (mine->*Get(OtherPlans()))
+          .insert(Here<const void>(key),
+                  v8::Eternal<v8::Template>(isolate, one));
+  }
+  auto& names = (*(mine->*Get(Names()))).*Get(NameMap());
+  for (int n = TakeInt(in); n > 0; --n) {
+    CHECK(in.ReadInt64(&key));
+    names.insert(
+        Here<const void>(key),
+        v8::Eternal<v8::Private>(
+            isolate, isolate->GetDataFromSnapshotOnce<v8::Private>(at++)
+                         .ToLocalChecked()));
+  }
+  page.realms = TakeInt(in);
+  for (int r = 0; r < page.realms; ++r) {
+    page.contexts.push_back(TakeInt(in));
+    page.makers.emplace_back(page.contexts.back() + 1, std::vector<int64_t>());
+    for (int n = TakeInt(in); n > 0; --n) {
+      CHECK(in.ReadInt64(&key));
+      page.makers.back().second.push_back(key);
+    }
+  }
+}
+
+v8::Local<v8::Context> OpenContext(v8::Isolate* isolate,
+                                   v8::Local<v8::Object> proxy,
+                                   Document* document) {
+  auto& page = Saved();
+  if (page.opening > 0) {
+    v8::Local<v8::Context> its =
+        page.values[page.contexts[page.opening]].Get(isolate).As<v8::Context>();
+    v8::MicrotaskQueue* queue =
+        document->GetExecutionContext()->GetMicrotaskQueue();
+    v8::AdoptWorld(isolate, its, queue);
+    return its;
+  }
+  const WakingHere here;
+  return v8::Context::FromSnapshot(
+             isolate, 0, v8::DeserializeInternalFieldsCallback(), nullptr,
+             proxy, document->GetExecutionContext()->GetMicrotaskQueue(),
+             v8::DeserializeContextDataCallback(),
+             v8::DeserializeAPIWrapperCallback(OpenWrapper, nullptr))
+      .ToLocalChecked();
+}
+
+void OpenMakers(ScriptState* state) {
+  auto& page = Saved();
+  v8::Isolate* isolate = state->GetIsolate();
+  if (page.values.empty()) {
+    for (int n = 0, count = IsMainThread() ? TakeInt(page.in)
+                                           : v8::DataCount(state->GetContext());
+         n < count; ++n) {
+      v8::Local<v8::Data> one;
+      if (!state->GetContext()->GetDataFromSnapshotOnce<v8::Data>(n).ToLocal(
+              &one))
+        one = v8::Undefined(isolate);
+      page.values.emplace_back(isolate, one);
+    }
+  }
+  auto& makers = state->PerContextData()->*Get(Constructors());
+  auto& [at, keys] = page.makers[page.opening];
+  for (size_t n = 0; n < keys.size(); ++n)
+    makers.insert(
+        Here<const WrapperTypeInfo>(keys[n]),
+        TraceWrapperV8Reference<v8::Function>(
+            isolate, page.values[at + n].Get(isolate).As<v8::Function>()));
+}
+
+void OpenRest();
+
+void OpenOthers() {
+  auto& page = Saved();
+  page.made_nodes = base::TimeTicks::Now();
+  auto& in = page.in;
+  Document& document = *page.papers->at(0);
+  {
+    ScriptForbiddenScope no_script;
+    for (int n = TakeInt(in); n > 0; --n)
+      ReadNode(*page.papers->at(TakeInt(in)), in, nullptr);
+  }
+  page.lost = MakeGarbageCollected<GCedHeapVector<Member<LocalDOMWindow>>>();
+  for (int n = TakeInt(in); n > 0; --n) {
+    auto* element = MakeGarbageCollected<HTMLIFrameElement>(document);
+    document.documentElement()->AppendChild(element);
+    auto* inside = DynamicTo<LocalFrame>(element->ContentFrame());
+    page.lost->push_back(inside ? inside->DomWindow() : nullptr);
+    auto* window_of = inside ? inside->DomWindow() : nullptr;
+    auto* proxy =
+        inside
+            ? inside->GetWindowProxyManager()->GetWindowProxyMaybeUninitialized(
+                  DOMWrapperWorld::MainWorld(window_of->GetIsolate()))
+            : nullptr;
+    element->remove(IGNORE_EXCEPTION);
+    if (proxy) {
+      (proxy->*Get(Proxy())).Reset();
+      (static_cast<ScriptWrappable*>(static_cast<DOMWindow*>(window_of))
+           ->*Get(Wrapper()))
+          .Reset();
+      (static_cast<ScriptWrappable*>(window_of->document())->*Get(Wrapper()))
+          .Reset();
+    }
+  }
+  OpenParts(in);
+  for (int n = TakeInt(in), at = kOwned; n > 0; --n) {
+    const int node = TakeInt(in);
+    page.owned[at++] = {node, TakeInt(in)};
+  }
+  CHECK(Take(in, page.formats));
+  page.formats_at = TakeInt(in);
+  page.formats_count = TakeInt(in);
+  page.left = 1;
+  for (int r = 0; r < page.realms; ++r) {
+    String text;
+    CHECK(Take(in, text));
+    page.texts.push_back(text);
+    page.built.push_back(
+        MakeGarbageCollected<GCedHeapVector<Member<ScriptWrappable>>>());
+  }
+  v8::Isolate* isolate = document.GetExecutionContext()->GetIsolate();
+  v8::HandleScope scope(isolate);
+  for (int r = 0; r < page.realms; ++r) {
+    if (page.texts[r] == "[]")
+      continue;
+    ScriptForbiddenScope::AllowUserAgentScript allowed;
+    ScriptState* ours = Ours(page.windows->at(r)->GetFrame());
+    ScriptState::Scope inside(ours);
+    v8::Local<v8::Context> there = ours->GetContext();
+    v8::MicrotasksScope soon(there, v8::MicrotasksScope::kRunMicrotasks);
+    v8::TryCatch caught(isolate);
+    v8::Local<v8::Object> table = Table(ours, r);
+    v8::Local<v8::Value> with[] = {V8String(isolate, page.texts[r])}, said;
+    CHECK(table->Get(there, V8AtomicString(isolate, "open"))
+              .ToLocalChecked()
+              .As<v8::Function>()
+              ->Call(there, table, 1, with)
+              .ToLocal(&said))
+        << *v8::String::Utf8Value(isolate, caught.Exception());
+    ++page.left;
+    std::ignore = said.As<v8::Promise>()->Then(
+        there,
+        v8::Function::New(there, [](const v8::FunctionCallbackInfo<v8::Value>&
+                                        info) {
+          v8::Isolate* isolate = info.GetIsolate();
+          v8::Local<v8::Context> there = isolate->GetCurrentContext();
+          LocalDOMWindow* window = ToLocalDOMWindow(there);
+          auto& page = Saved();
+          const int realm =
+              std::ranges::find(*page.windows, window) - page.windows->begin();
+          v8::Local<v8::Array> all = info[0].As<v8::Array>();
+          for (uint32_t n = 0; n < all->Length(); ++n)
+            page.built[realm]->push_back(
+                Behind(isolate, all->Get(there, n).ToLocalChecked()));
+          if (!--page.left)
+            page.windows->at(0)
+                ->GetTaskRunner(TaskType::kInternalDefault)
+                ->PostTask(FROM_HERE, BindOnce(&OpenRest));
+        }).ToLocalChecked());
+  }
+  if (!--page.left)
+    OpenRest();
+}
+
+void OpenPapers() {
+  auto& page = Saved();
+  auto& in = page.in;
+  LocalDOMWindow* window = page.windows->at(0);
+  while (page.next < page.documents) {
+    const int n = page.next;
+    Document* document = nullptr;
+    if (n && n < page.realms) {
+      if (page.owners[n] == -2 && !page.stand_ins.contains(n)) {
+        auto* element =
+            MakeGarbageCollected<HTMLIFrameElement>(*window->document());
+        page.stand_ins[n] = element;
+        window->document()->documentElement()->AppendChild(element);
+      }
+      auto* owner =
+          page.owners[n] == -2
+              ? static_cast<HTMLFrameOwnerElement*>(page.stand_ins[n].Get())
+              : DynamicTo<HTMLFrameOwnerElement>(
+                    page.nodes->at(page.owners[n]).Get());
+      auto* frame =
+          owner ? DynamicTo<LocalFrame>(owner->ContentFrame()) : nullptr;
+      if ((!frame || !frame->GetDocument()->LoadEventFinished() ||
+           (frame->GetDocument()->IsInitialEmptyDocument() &&
+            !page.firsts[n])) &&
+          ++page.tries < 400) {
+        window->GetTaskRunner(TaskType::kInternalDefault)
+            ->PostDelayedTask(FROM_HERE, BindOnce(&OpenPapers),
+                              base::Milliseconds(5));
+        return;
+      }
+      if (!frame) {
+        return Woken(false);
+      }
+      page.windows->push_back(frame->DomWindow());
+      document = frame->GetDocument();
+    } else {
+      document = n ? nullptr : window->document();
+    }
+    bool html;
+    CHECK(in.ReadBool(&html));
+    if (!document)
+      document = html ? window->document()->implementation().createHTMLDocument(
+                            String())
+                      : static_cast<Document*>(
+                            window->document()->implementation().createDocument(
+                                g_null_atom, g_null_atom, nullptr,
+                                ASSERT_NO_EXCEPTION));
+    page.papers->push_back(document);
+    if (n < page.realms) {
+      Vector<network::mojom::blink::ContentSecurityPolicyPtr> rules;
+      for (const std::string& bytes : page.allowed[n]) {
+        network::mojom::blink::ContentSecurityPolicyPtr one;
+        CHECK(network::mojom::blink::ContentSecurityPolicy::Deserialize(
+            base::as_byte_span(bytes), &one));
+        rules.push_back(std::move(one));
+      }
+      LocalDOMWindow* its = document->domWindow();
+      auto* csp = MakeGarbageCollected<ContentSecurityPolicy>();
+      csp->AddPolicies(std::move(rules));
+      its->SetContentSecurityPolicy(csp);
+      csp->BindToDelegate(its->GetContentSecurityPolicyDelegate());
+    }
+    document->RemoveChildren();
+    ScriptForbiddenScope no_script;
+    ReadNode(*document, in, document);
+    ++page.next;
+  }
+  OpenOthers();
+}
+
+void OpenPage(LocalDOMWindow* window) {
+  auto& page = Saved();
+  LocalFrame* frame = window->GetFrame();
+  if (page.done || !frame || !frame->IsMainFrame())
+    return;
+  page.done = true;
+  page.begun = base::TimeTicks::Now();
+  auto& in = page.in;
+  page.nodes = MakeGarbageCollected<GCedHeapVector<Member<Node>>>();
+  page.papers = MakeGarbageCollected<GCedHeapVector<Member<Document>>>();
+  page.windows = MakeGarbageCollected<GCedHeapVector<Member<LocalDOMWindow>>>();
+  page.hold = MakeGarbageCollected<GCedHeapVector<Member<ScriptWrappable>>>();
+  page.windows->push_back(window);
+  auto& paint = PaintTiming::From(*window->document()).*Get(Painted());
+  paint.first_paint_ = paint.first_paint_presentation_ =
+      paint.first_image_paint_ = paint.first_image_paint_presentation_ =
+          paint.first_contentful_paint_ =
+              paint.first_contentful_paint_presentation_ =
+                  base::TimeTicks::Now();
+  for (int n = 0; n < page.realms; ++n) {
+    bool first;
+    page.owners.push_back(TakeInt(in));
+    CHECK(in.ReadBool(&first));
+    page.firsts.push_back(first);
+  }
+  for (int n = 0; n < page.realms; ++n) {
+    page.allowed.emplace_back();
+    for (int k = TakeInt(in); k > 0; --k) {
+      auto bytes = in.ReadData();
+      CHECK(bytes);
+      page.allowed.back().emplace_back(base::as_string_view(*bytes));
+    }
+  }
+  for (int n = TakeInt(in); n > 0; --n)
+    page.away.push_back(TakeInt(in));
+  page.documents = TakeInt(in);
+  OpenPapers();
+}
+
+void OpenRest() {
+  auto& page = Saved();
+  auto& in = page.in;
+  page.made_others = base::TimeTicks::Now();
+  v8::Isolate* isolate = page.windows->at(0)->GetIsolate();
+  v8::HandleScope scope(isolate);
+  OpenGiven();
+  for (int r = 0; r < page.realms; ++r)
+    if (page.owners[r] == -2) {
+      (static_cast<ScriptWrappable*>(
+           static_cast<DOMWindow*>(page.windows->at(r).Get()))
+           ->*Get(Wrapper()))
+          .Reset();
+      (static_cast<ScriptWrappable*>(page.windows->at(r)->document())
+           ->*Get(Wrapper()))
+          .Reset();
+    }
+  std::vector<ScriptState*> states;
+  for (int r = 0; r < page.realms; ++r) {
+    LocalFrame* frame = page.windows->at(r)->GetFrame();
+    if (page.owners[r] == -2 && page.contexts[r] < 0) {
+      states.push_back(nullptr);
+      continue;
+    }
+    if (page.owners[r] == -2) {
+      v8::Local<v8::Context> its =
+          page.values[page.contexts[r]].Get(isolate).As<v8::Context>();
+      v8::AdoptWorld(isolate, its, page.windows->at(r)->GetMicrotaskQueue());
+      its->SetSecurityToken(states[0]->GetContext()->GetSecurityToken());
+      states.push_back(MakeGarbageCollected<ScriptStateImpl>(
+          its, &DOMWrapperWorld::MainWorld(isolate), *page.windows->at(r)));
+      Fasten(isolate,
+             static_cast<ScriptWrappable*>(
+                 static_cast<DOMWindow*>(page.windows->at(r).Get())),
+             its->Global());
+      continue;
+    }
+    frame->GetWindowProxyManager()
+        ->GetWindowProxyMaybeUninitialized(DOMWrapperWorld::MainWorld(isolate))
+        ->ClearForNavigation();
+    if (r)
+      (frame->GetWindowProxyManager()->GetWindowProxyMaybeUninitialized(
+           DOMWrapperWorld::MainWorld(isolate))
+           ->*Get(Proxy()))
+          .Reset();
+    page.opening = r;
+    states.push_back(ToScriptStateForMainWorld(frame));
+    page.opening = -1;
+  }
+  if (!page.tasks.empty()) {
+    ScriptState* ours = Ours(page.windows->at(0)->GetFrame());
+    ScriptState::Scope inside(ours);
+    v8::Local<v8::Value> made;
+    for (auto& one : page.tasks)
+      if (v8::Script::Compile(ours->GetContext(),
+                              v8::String::NewFromUtf8Literal(
+                                  isolate, "console.createTask('task')"))
+              .ToLocalChecked()
+              ->Run(ours->GetContext())
+              .ToLocal(&made))
+        v8::MoveTask(isolate, made.As<v8::Object>(), one.Get(isolate));
+    page.tasks.clear();
+  }
+  for (auto& [n, element] : page.stand_ins) {
+    LocalFrame* frame = page.windows->at(n)->GetFrame();
+    auto* proxy =
+        frame
+            ? frame->GetWindowProxyManager()->GetWindowProxyMaybeUninitialized(
+                  DOMWrapperWorld::MainWorld(isolate))
+            : nullptr;
+    element->remove(IGNORE_EXCEPTION);
+    if (!proxy)
+      continue;
+    if (states[n]) {
+      states[n]->DisposePerContextData();
+      (proxy->*Get(Proxy())).Reset(isolate, states[n]->GetContext()->Global());
+    } else
+      (proxy->*Get(Proxy())).Reset();
+  }
+  for (size_t n = 0; n < page.away.size(); ++n) {
+    auto at = page.waiting.find(kAway + n);
+    Frame* frame = AwayFrame(n);
+    if (at == page.waiting.end() || !frame)
+      continue;
+    auto* manager = frame->GetWindowProxyManager();
+    manager->ClearForNavigation();
+    auto* proxy = manager->GetWindowProxyMaybeUninitialized(
+        DOMWrapperWorld::MainWorld(isolate));
+    (proxy->*Get(Proxy())).Reset(isolate, at->second.Get(isolate));
+    proxy->*Get(ProxyState()) = std::remove_reference_t<
+        decltype(proxy->*Get(ProxyState()))>::kGlobalObjectIsDetached;
+    manager->GetWindowProxy(DOMWrapperWorld::MainWorld(isolate));
+    page.waiting.erase(at);
+  }
+  const base::TimeTicks waked = base::TimeTicks::Now();
+  ScriptState::Scope entered(states[0]);
+  std::vector<v8::Local<v8::Value>> values;
+  for (auto& one : page.values) {
+    v8::Local<v8::Data> data = one.Get(isolate);
+    values.push_back(data->IsValue() ? data.As<v8::Value>()
+                                     : v8::Undefined(isolate).As<v8::Value>());
+  }
+  page.loaded_at = TakeInt(in);
+  page.loaded_count = TakeInt(in);
+  for (int n = TakeInt(in); n > 0; --n) {
+    const int realm = TakeInt(in), which = TakeInt(in), at = TakeInt(in);
+    LocalDOMWindow* its = page.windows->at(realm);
+    ScriptState::Scope inside(states[realm]);
+    v8::Local<v8::Promise> now =
+        which ? FontFaceSetDocument::From(*its->document())
+                    ->ready(states[realm])
+                    .V8Promise()
+              : ServiceWorkerContainer::From(*its)
+                    ->ready(states[realm], IGNORE_EXCEPTION)
+                    .V8Promise();
+    if (!now.IsEmpty())
+      std::ignore = values[at].As<v8::Promise::Resolver>()->Resolve(
+          states[realm]->GetContext(), now);
+  }
+  for (int n = TakeInt(in); n > 0; --n) {
+    const int at = TakeInt(in), fetch = TakeInt(in);
+    page.windows->at(0)
+        ->GetTaskRunner(TaskType::kNetworking)
+        ->PostTask(
+            FROM_HERE,
+            BindOnce(
+                [](int at, int fetch) {
+                  auto& page = Saved();
+                  v8::Isolate* isolate = page.windows->at(0)->GetIsolate();
+                  v8::HandleScope scope(isolate);
+                  auto promise =
+                      page.values[at].Get(isolate).As<v8::Promise::Resolver>();
+                  v8::Local<v8::Context> its;
+                  if (!promise->GetCreationContext(isolate).ToLocal(&its))
+                    return;
+                  ScriptState* state = ScriptState::From(isolate, its);
+                  if (!state->ContextIsValid())
+                    return;
+                  ScriptState::Scope inside(state);
+                  v8::MicrotasksScope after(
+                      its, v8::MicrotasksScope::kRunMicrotasks);
+                  if (fetch == 2) {
+                    std::ignore = promise->Resolve(
+                        its,
+                        V8String(isolate, Notification::permission(
+                                              ExecutionContext::From(state))
+                                              .AsString()));
+                    return;
+                  }
+                  std::ignore = promise->Reject(
+                      its, fetch ? v8::Exception::TypeError(
+                                       V8String(isolate, "Failed to fetch"))
+                                 : V8ThrowDOMException::CreateOrEmpty(
+                                       isolate, DOMExceptionCode::kAbortError,
+                                       "The operation was aborted."));
+                },
+                at, fetch));
+  }
+  for (int n = 0; n < page.loaded_count; ++n)
+    v8::Load(values[page.loaded_at + 2 * n].As<v8::Function>(),
+             values[page.loaded_at + 2 * n + 1]);
+  for (int n = TakeInt(in); n > 0; --n) {
+    const int which = TakeInt(in), at = TakeInt(in);
+    v8::Local<v8::Value> chrome, call;
+    if (!states[which / 2])
+      continue;
+    auto its = states[which / 2]->GetContext();
+    v8::Context::Scope inside(its);
+    v8::TryCatch quiet(isolate);
+    if (page.owners[which / 2] == -2)
+      its = states[0]->GetContext();
+    if (v8::InnerGlobal(its)
+            ->GetRealNamedProperty(its, V8AtomicString(isolate, "chrome"))
+            .ToLocal(&chrome) &&
+        chrome->IsObject() &&
+        chrome.As<v8::Object>()
+            ->GetRealNamedProperty(
+                its, V8AtomicString(isolate, which % 2 ? "loadTimes" : "csi"))
+            .ToLocal(&call) &&
+        call->IsFunction() && call != values[at])
+      if (auto data = v8::DataOf(call.As<v8::Function>()); !data.IsEmpty())
+        v8::Load(values[at].As<v8::Function>(), data);
+  }
+  if (page.formats_count) {
+    ScriptForbiddenScope::AllowUserAgentScript allowed;
+    ScriptState* ours = Ours(page.windows->at(0)->GetFrame());
+    ScriptState::Scope inside(ours);
+    v8::Local<v8::Context> there = ours->GetContext();
+    v8::MicrotasksScope quiet(there, v8::MicrotasksScope::kDoNotRunMicrotasks);
+    v8::Local<v8::Object> table = Table(ours, 0);
+    v8::Local<v8::Value> with[] = {V8String(isolate, page.formats)}, made;
+    if (table->Get(there, V8AtomicString(isolate, "reformat"))
+            .ToLocalChecked()
+            .As<v8::Function>()
+            ->Call(there, table, 1, with)
+            .ToLocal(&made))
+      for (int n = 0; n < page.formats_count; ++n)
+        if (auto one = made.As<v8::Array>()->Get(there, n).ToLocalChecked();
+            one->IsObject())
+          v8::Refill(values[page.formats_at + n].As<v8::Object>(),
+                     one.As<v8::Object>());
+  }
+  const int heard = TakeInt(in);
+  struct Ear {
+    int id;
+    String type;
+    int kind, how, at, stop;
+  };
+  std::vector<Ear> ears;
+  for (int n = 0; n < heard; ++n) {
+    Ear e;
+    e.id = TakeInt(in);
+    CHECK(Take(in, e.type));
+    e.kind = TakeInt(in);
+    e.how = TakeInt(in);
+    e.at = TakeInt(in);
+    e.stop = TakeInt(in);
+    ears.push_back(e);
+  }
+  for (const Ear& e : ears) {
+    if (e.kind == 2)
+      continue;
+    EventTarget* target = TargetOf(e.id);
+    if (!target)
+      continue;
+    const AtomicString type(e.type);
+    if (e.kind == 1) {
+      target->SetAttributeEventListener(
+          type,
+          JSEventHandler::CreateOrNull(
+              values[e.at],
+              type == event_type_names::kError
+                  ? JSEventHandler::HandlerType::kOnErrorEventHandler
+              : type == event_type_names::kBeforeunload
+                  ? JSEventHandler::HandlerType::kOnBeforeUnloadEventHandler
+                  : JSEventHandler::HandlerType::kEventHandler));
+      continue;
+    }
+    AddEventListenerOptionsResolved how;
+    how.SetCapture(e.how & 1);
+    if (e.how & 8)
+      how.SetPassive(e.how & 2);
+    how.SetOnce(e.how & 4);
+    if (ScriptWrappable* stop = NativeOf(e.stop))
+      how.SetSignal(IsKind(stop, V8AbortSignal::GetWrapperTypeInfo())
+                        ? static_cast<AbortSignal*>(stop)
+                        : static_cast<AbortController*>(stop)->signal());
+    target->addEventListener(
+        type,
+        JSEventListener::CreateOrNull(
+            V8EventListener::Create(values[e.at].As<v8::Object>())),
+        how);
+  }
+  for (int r = 0; r < page.realms; ++r) {
+    if (page.owners[r] == -2)
+      continue;
+    LocalDOMWindow* window = page.windows->at(r);
+    ScriptState::Scope inside(states[r]);
+    Bind(isolate, kSingle + (r << 5) + 8,
+         GlobalTrustedTypes::trustedTypes(states[r], *window));
+    OpenClock(window, in);
+    OpenLate(states[r], window, in, values);
+    CHECK(OpenTimers(states[r], window, in, values));
+    double x, y;
+    CHECK(in.ReadDouble(&x) && in.ReadDouble(&y));
+    window->document()->UpdateStyleAndLayout(DocumentUpdateReason::kUnknown);
+    window->GetFrame()->View()->LayoutViewport()->SetScrollOffset(
+        ScrollOffset(x, y), mojom::blink::ScrollType::kProgrammatic,
+        cc::ScrollSourceType::kNone);
+  }
+  for (const auto& one : page.scrolled) {
+    auto* element = To<Element>(page.nodes->at(one.id).Get());
+    if (one.top)
+      element->setScrollTop(one.top);
+    if (one.left)
+      element->setScrollLeft(one.left);
+  }
+
+  for (auto& all : page.built)
+    for (auto& one : *all)
+      if (one &&
+          std::string_view(ToWrapperTypeInfo(one.Get())->interface_name) ==
+              "WebSocket" &&
+          DroppedSockets().erase(static_cast<DOMWebSocket*>(one.Get()))) {
+        auto* socket = static_cast<DOMWebSocket*>(one.Get());
+        socket->GetExecutionContext()
+            ->GetTaskRunner(TaskType::kWebSocket)
+            ->PostTask(FROM_HERE, BindOnce(
+                                      [](DOMWebSocket* one) {
+                                        one->DispatchEvent(*Event::Create(
+                                            event_type_names::kError));
+                                        one->DispatchEvent(
+                                            *MakeGarbageCollected<CloseEvent>(
+                                                false, 1006, String()));
+                                      },
+                                      WrapPersistent(socket)));
+      }
+  for (auto& all : page.built)
+    for (auto& one : *all)
+      if (one &&
+          std::string_view(ToWrapperTypeInfo(one.Get())->interface_name) ==
+              "XMLHttpRequest" &&
+          DroppedSockets().erase(static_cast<XMLHttpRequest*>(one.Get()))) {
+        auto* request = static_cast<XMLHttpRequest*>(one.Get());
+        request->GetExecutionContext()
+            ->GetTaskRunner(TaskType::kNetworking)
+            ->PostTask(FROM_HERE,
+                       BindOnce(
+                           [](XMLHttpRequest* one) {
+                             one->DispatchEvent(*Event::Create(
+                                 event_type_names::kReadystatechange));
+                             one->DispatchEvent(*ProgressEvent::Create(
+                                 event_type_names::kError, false, 0, 0));
+                             one->DispatchEvent(*ProgressEvent::Create(
+                                 event_type_names::kLoadend, false, 0, 0));
+                           },
+                           WrapPersistent(request)));
+      }
+
+  page.finished = true;
+  page.windows->at(0)
+      ->GetTaskRunner(TaskType::kInternalDefault)
+      ->PostDelayedTask(FROM_HERE, BindOnce(&LetGo), base::Seconds(2));
+
+  Woken(page.waiting.empty() && !g_broken);
+}
+
+bool TakeAddress(const void* frame, std::string* address) {
+  const auto at = LoadThis().find(frame);
+  if (at == LoadThis().end())
+    return false;
+  *address = std::move(at->second);
+  LoadThis().erase(at);
+  return true;
+}
+
+void StartRests() {
+  MessagePortDescriptor::SetInstrumentationDelegate(&Ends::Get());
+}
+
+void RestPage(WebLocalFrame* frame,
+              base::OnceCallback<void(std::string, bool)> done) {
+  LocalFrame* its = frame ? To<WebLocalFrameImpl>(frame)->GetFrame() : nullptr;
+
+  if (!its || !its->IsMainFrame() || Wanting())
+    return std::move(done).Run({}, false);
+  Wanting() = std::move(done);
+  LocalDOMWindow* window = its->DomWindow();
+
+  for (Frame* one = its; one; one = one->Tree().TraverseNext(its))
+    if (auto* local = DynamicTo<LocalFrame>(one))
+      local->Loader().StopAllLoaders(true);
+  window->GetTaskRunner(TaskType::kInternalDefault)
+      ->PostTask(FROM_HERE, BindOnce(&KeepPage, WrapPersistent(window)));
+}
+
+bool WasGiven() {
+  return base::CommandLine::ForCurrentProcess()->HasSwitch(kRest);
+}
+bool CanWake() {
+  return WasGiven() && !Given().empty();
+}
+void WhenWoken(base::OnceCallback<void(bool)> done) {
+  if (g_woken)
+    return std::move(done).Run(*g_woken);
+  Awaiting() = std::move(done);
+}
+
+}

@@ -242,6 +242,7 @@ typedef enum : uint32_t {
   EngineHideFonts,
   EngineStrangers,
   EngineNewest,
+  EngineRests,
 } EngineSetting;
 
 typedef enum : uint32_t {

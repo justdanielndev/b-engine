@@ -60,6 +60,7 @@ class Tab : public content::WebContentsDelegate,
   static void Close(EngineTab id);
   static void CloseAll();
   static void LeaveAll(base::OnceClosure done);
+  static void EndAll(base::OnceClosure done);
   static void CloseAndTell(EngineTab id);
   static void ForEach(
       base::RepeatingCallback<void(content::WebContents*)> callback);
@@ -116,6 +117,7 @@ class Tab : public content::WebContentsDelegate,
   std::string copied_;
 
   bool Busy();
+  void Unload(bool rests);
   void DropShot();
   Visited* Visits();
   std::string History();

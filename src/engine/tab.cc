@@ -1,3 +1,4 @@
+#include "engine/rest.h"
 #include "engine/tab.h"
 
 #include <algorithm>
@@ -348,9 +349,11 @@ void Said(EngineRequest page, base::Value value) {
               Text(text));
 }
 
-void EndProcess(content::ChildProcessId id) {
-  if (content::RenderProcessHost* process =
-          content::RenderProcessHost::FromID(id)) {
+void EndProcess(content::ChildProcessId id,
+                base::WeakPtr<content::WebContents> contents) {
+  content::RenderProcessHost* process = content::RenderProcessHost::FromID(id);
+  if (process && contents && contents->WasDiscarded() &&
+      !contents->IsLoading()) {
     process->FastShutdownIfPossible(1, true, false, false, false, true);
   }
 }
@@ -654,6 +657,14 @@ void Tab::CloseAll() {
 }
 
 void Tab::LeaveAll(base::OnceClosure done) {
+  std::vector<content::WebContents*> all;
+  for (const auto& [id, tab] : Tabs()) {
+    all.push_back(tab->contents_.get());
+  }
+  WriteRests(std::move(all), base::BindOnce(&Tab::EndAll, std::move(done)));
+}
+
+void Tab::EndAll(base::OnceClosure done) {
   std::vector<EngineTab> ids;
   for (const auto& [id, tab] : Tabs()) {
     ids.push_back(id);
@@ -846,9 +857,8 @@ void Tab::Do(EngineAction action) {
     case EngineUnload:
       if (!Busy() && !contents_->WasDiscarded()) {
         Thaw();
-        contents_->Discard(base::BindOnce(
-            &EndProcess,
-            contents_->GetPrimaryMainFrame()->GetProcess()->GetID()));
+        WriteRest(contents_.get(),
+                  base::BindOnce(&Tab::Unload, weak_.GetWeakPtr()));
       }
       return;
     case EngineMute:
@@ -929,6 +939,23 @@ void Tab::Do(EngineAction action) {
   }
 }
 
+void Tab::Unload(bool rests) {
+  if (contents_->WasDiscarded()) {
+    return;
+  }
+  if (rests) {
+    EndRest(contents_.get());
+  } else {
+    contents_->Discard(base::BindOnce(
+        &EndProcess, contents_->GetPrimaryMainFrame()->GetProcess()->GetID(),
+        contents_->GetWeakPtr()));
+  }
+  if (contents_->GetVisibility() == content::Visibility::VISIBLE) {
+    contents_->GetController().SetNeedsReload();
+    contents_->GetController().LoadIfNecessary();
+  }
+}
+
 bool Tab::Busy() {
   return contents_->GetVisibility() == content::Visibility::VISIBLE ||
          contents_->IsBeingCaptured() || Capturing(id_) ||
@@ -945,7 +972,7 @@ uint32_t Tab::State() {
   set(contents_->IsCurrentlyAudible(), EngineIsAudible);
   set(contents_->IsAudioMuted(), EngineIsMuted);
   set(fullscreen_, EngineIsFullscreen);
-  set(contents_->IsCrashed(), EngineIsCrashed);
+  set(contents_->IsCrashed() && !Resting(contents_.get()), EngineIsCrashed);
   set(contents_->GetBrowserContext()->IsOffTheRecord(), EngineIsPrivate);
   set(contents_->WasDiscarded() || history.NeedsReload(), EngineIsUnloaded);
   set(stuck_, EngineIsStuck);
@@ -2301,6 +2328,9 @@ bool Tab::CheckMediaAccessPermission(content::RenderFrameHost* frame,
 }
 
 void Tab::PrimaryMainFrameRenderProcessGone(base::TerminationStatus status) {
+  if (Resting(contents_.get())) {
+    return;
+  }
   Changed(EngineCrash);
 }
 

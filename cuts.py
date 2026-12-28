@@ -3017,6 +3017,481 @@ namespace blink {
     ],
 }
 
+REST = {
+    'v8/BUILD.gn': [
+        ('    "src/snapshot/snapshot.cc",\n',
+         '    "//engine/rest_memory.cc",\n'
+         '    "src/snapshot/snapshot.cc",\n'),
+    ],
+    'v8/src/snapshot/serializer.cc': [
+        ('#include "src/snapshot/serializer.h"\n',
+         '#include "src/snapshot/serializer.h"\n'
+         '\n'
+         '#include "engine/rest_memory.h"\n'),
+        ('    if (sandboxify) {\n'
+         '      CHECK_EQ(target_size, kSystemPointerSize);\n',
+         '    target = v8::Shrink(target);\n'
+         '    if (sandboxify) {\n'
+         '      CHECK_EQ(target_size, kSystemPointerSize);\n'),
+        ('  Tagged<Map> map = object_->map();\n'
+         '  int size = object_->SizeFromMap(map);\n'
+         '\n'
+         '  SnapshotSpace space',
+         '  Tagged<Map> map = object_->map();\n'
+         '  if (map->instance_type() == CODE_WRAPPER_TYPE ||\n'
+         '      map->instance_type() == INSTRUCTION_STREAM_TYPE) {\n'
+         '    v8::Left();\n'
+         '  }\n'
+         '  int size = object_->SizeFromMap(map);\n'
+         '\n'
+         '  SnapshotSpace space'),
+    ],
+    'v8/src/snapshot/deserializer.cc': [
+        ('#include "src/snapshot/deserializer.h"\n',
+         '#include "src/snapshot/deserializer.h"\n'
+         '\n'
+         '#include "engine/rest_memory.h"\n'),
+        ('  SBXCHECK(InTrustedSection() || (!deserializing_user_code() &'
+         '&\n'
+         '                                  main_thread_isolate()->seria'
+         'lizer_enabled()));\n',
+         '  SBXCHECK(InTrustedSection() || v8::Grows() ||\n'
+         '           (!deserializing_user_code() &&\n'
+         '            main_thread_isolate()->serializer_enabled()));\n'),
+        ('  Address address;\n'
+         '  source_.CopyRaw(&address, kSystemPointerSize);\n'
+         '  ExternalPointerTag tag = kExternalPointerNullTag;\n',
+         '  Address address;\n'
+         '  source_.CopyRaw(&address, kSystemPointerSize);\n'
+         '  if (v8::Grows()) {\n'
+         '    address = v8::Grow(address);\n'
+         '  }\n'
+         '  ExternalPointerTag tag = kExternalPointerNullTag;\n'),
+    ],
+    'v8/src/snapshot/serializer-deserializer.cc': [
+        ('  return !IsInternalizedString(o) &&',
+         '  return !IsInternalizedString(o) && !IsJSApiWrapperObject(o) '
+         '&&'),
+    ],
+    'v8/src/init/bootstrapper.cc': [
+        ('#include "src/init/bootstrapper.h"\n',
+         '#include "src/init/bootstrapper.h"\n'
+         '\n'
+         '#include "engine/rest_memory.h"\n'),
+        ('  if (isolate_->serializer_enabled()) return true;\n',
+         '  if (isolate_->serializer_enabled() || v8::IsWaking()) return'
+         ' true;\n'),
+        ('  if (!isolate->serializer_enabled()) {\n'
+         '    InitializeExperimentalGlobal();\n',
+         '  if (!isolate->serializer_enabled() && !v8::IsWaking()) {\n'
+         '    InitializeExperimentalGlobal();\n'),
+    ],
+    'base/memory/shared_memory_switch.cc': [
+        ('constexpr size_t kMaxSharedMemorySize = 8 << 20;',
+         'constexpr size_t kMaxSharedMemorySize = 512 << 20;'),
+    ],
+    'gin/isolate_holder.cc': [
+        ('  params->external_references = g_reference_table;\n'
+         '  params->fatal_error_callback',
+         '  params->external_references = g_reference_table;\n'
+         '  if (v8::StartupData* memory = v8::TakeMemory()) {\n'
+         '    params->snapshot_blob = memory;\n'
+         '  }\n'
+         '  params->fatal_error_callback'),
+        ('#include "gin/public/isolate_holder.h"\n',
+         '#include "gin/public/isolate_holder.h"\n'
+         '\n'
+         '#include "engine/rest_memory.h"\n'),
+    ],
+    'third_party/blink/renderer/bindings/bindings.gni': [
+        ('          "modules/v8/v8_context_snapshot_impl.cc",\n',
+         '          "//engine/rest_page.cc",\n'
+         '          "modules/v8/v8_context_snapshot_impl.cc",\n'),
+    ],
+    'third_party/blink/renderer/core/frame/local_dom_window.cc': [
+        ('void LocalDOMWindow::DispatchLoadEvent() {\n',
+         'void LocalDOMWindow::DispatchLoadEvent() {\n'
+         '  if (IsWaking(this)) {\n'
+         '    GetTaskRunner(TaskType::kInternalDefault)\n'
+         '        ->PostTask(FROM_HERE, BindOnce(&OpenPage, WrapPersiste'
+         'nt(this)));\n'
+         '  }\n'),
+        ('#include "third_party/blink/renderer/core/frame/local_dom_wind'
+         'ow.h"\n',
+         '#include "third_party/blink/renderer/core/frame/local_dom_wind'
+         'ow.h"\n'
+         '\n'
+         '#include "engine/rest_inside.h"\n'),
+    ],
+    'third_party/blink/renderer/core/timing/performance.cc': [
+        ('                                 const DOMPaintTimingInfo& pai'
+         'nt_timing_info) {\n'
+         '  PerformancePaintTiming* entry',
+         '                                 const DOMPaintTimingInfo& pai'
+         'nt_timing_info) {\n'
+         '  if (type == PerformancePaintTiming::PaintType::kFirstPaint\n'
+         '          ? first_paint_timing_\n'
+         '          : first_contentful_paint_timing_) {\n'
+         '    return;\n'
+         '  }\n'
+         '  PerformancePaintTiming* entry'),
+    ],
+    'third_party/blink/renderer/core/workers/worker_backing_thread.cc': [
+        ('  isolate_ = V8PerIsolateData::Initialize(\n',
+         '  TakeWorker();\n'
+         '  v8::GiveMemory(WakeMemory());\n'
+         '  isolate_ = V8PerIsolateData::Initialize(\n'),
+        ('#include "third_party/blink/renderer/core/workers/worker_backi'
+         'ng_thread.h"\n',
+         '#include "third_party/blink/renderer/core/workers/worker_backi'
+         'ng_thread.h"\n'
+         '\n'
+         '#include "engine/rest_inside.h"\n'
+         '#include "engine/rest_memory.h"\n'),
+    ],
+    'third_party/blink/renderer/bindings/core/v8/worker_or_worklet_script_controller.cc': [
+        ('    context = v8::Context::New(\n'
+         '        isolate_, nullptr, global_template,',
+         '    context = !IsMainThread() && WakeMemory()\n'
+         '                  ? OpenWorkerContext(isolate_, microtask_queu'
+         'e,\n'
+         '                                      script_wrappable)\n'
+         '                  : v8::Context::New(\n'
+         '        isolate_, nullptr, global_template,'),
+        ('      MakeGarbageCollected<ScriptStateImpl>(context, world_, *'
+         'global_scope_);\n',
+         '      MakeGarbageCollected<ScriptStateImpl>(context, world_, *'
+         'global_scope_);\n'
+         '  if (!IsMainThread() && WakeMemory()) {\n'
+         '    ScriptState::Scope early(script_state_);\n'
+         '    OpenMakers(script_state_);\n'
+         '  }\n'),
+        ('#include "third_party/blink/renderer/bindings/core/v8/worker_o'
+         'r_worklet_script_controller.h"\n',
+         '#include "third_party/blink/renderer/bindings/core/v8/worker_o'
+         'r_worklet_script_controller.h"\n'
+         '\n'
+         '#include "engine/rest_inside.h"\n'),
+    ],
+    'third_party/blink/renderer/core/workers/worker_global_scope.cc': [
+        ('  script_eval_state_ = ScriptEvalState::kEvaluated;\n'
+         '  if (auto* controller',
+         '  script_eval_state_ = ScriptEvalState::kEvaluated;\n'
+         '  OpenWorkerRest(this);\n'
+         '  if (auto* controller'),
+        ('#include "third_party/blink/renderer/core/workers/worker_globa'
+         'l_scope.h"\n',
+         '#include "third_party/blink/renderer/core/workers/worker_globa'
+         'l_scope.h"\n'
+         '\n'
+         '#include "engine/rest_inside.h"\n'),
+    ],
+    'third_party/blink/renderer/core/html/html_frame_element_base.cc': [
+        ('void HTMLFrameElementBase::OpenURL(bool replace_current_item) '
+         '{\n',
+         'void HTMLFrameElementBase::OpenURL(bool replace_current_item) '
+         '{\n'
+         '  if (std::string its; TakeAddress(this, &its)) {\n'
+         '    LoadOrRedirectSubframe(KURL(String::FromUtf8(its)), frame_'
+         'name_,\n'
+         '                           replace_current_item);\n'
+         '    return;\n'
+         '  }\n'),
+        ('#include "third_party/blink/renderer/core/html/html_frame_elem'
+         'ent_base.h"\n',
+         '#include "third_party/blink/renderer/core/html/html_frame_elem'
+         'ent_base.h"\n'
+         '\n'
+         '#include "engine/rest_inside.h"\n'),
+    ],
+    'third_party/blink/renderer/modules/notifications/notification_manager.cc': [
+        ('      MakeGarbageCollected<ScriptPromiseResolver<V8Notificatio'
+         'nPermission>>(\n'
+         '          script_state);\n',
+         '      MakeGarbageCollected<ScriptPromiseResolver<V8Notificatio'
+         'nPermission>>(\n'
+         '          script_state,\n'
+         '          ExceptionContext(v8::ExceptionContext::kOperation, "'
+         'Notification",\n'
+         '                           "requestPermission"));\n'),
+    ],
+    'third_party/blink/renderer/core/loader/document_loader.cc': [
+        ('  if (data.EncodedData().size())\n'
+         '    data_received_ = true;\n',
+         '  if (data.EncodedData().size())\n'
+         '    data_received_ = true;\n'
+         '  if (IsWaking(frame_->DomWindow())) {\n'
+         '    return;\n'
+         '  }\n'),
+        ('#include "third_party/blink/renderer/core/loader/document_load'
+         'er.h"\n',
+         '#include "third_party/blink/renderer/core/loader/document_load'
+         'er.h"\n'
+         '\n'
+         '#include "engine/rest_inside.h"\n'),
+    ],
+    'third_party/blink/renderer/core/scheduler/window_idle_tasks_manager.cc': [
+        ('  web_exposed_ids_to_callback_ids_.erase(id);\n'
+         '}\n',
+         '  web_exposed_ids_to_callback_ids_.erase(id);\n'
+         '}\n'
+         '\n'
+         '}\n'
+         '\n'
+         '#include "engine/rest_idle.inc"\n'
+         '\n'
+         'namespace blink {\n'),
+        ('#include "third_party/blink/renderer/core/scheduler/window_idl'
+         'e_tasks_manager.h"\n',
+         '#include "third_party/blink/renderer/core/scheduler/window_idl'
+         'e_tasks_manager.h"\n'
+         '\n'
+         '#include "engine/rest_inside.h"\n'),
+    ],
+    'third_party/blink/renderer/core/dom/mutation_observer.cc': [
+        ('  ExecutionContextLifecycleStateObserver::Trace(visitor);\n'
+         '}\n',
+         '  ExecutionContextLifecycleStateObserver::Trace(visitor);\n'
+         '}\n'
+         '\n'
+         '}\n'
+         '\n'
+         '#include "engine/rest_watch.inc"\n'
+         '\n'
+         'namespace blink {\n'),
+        ('#include "third_party/blink/renderer/core/dom/mutation_observe'
+         'r.h"\n',
+         '#include "third_party/blink/renderer/core/dom/mutation_observe'
+         'r.h"\n'
+         '\n'
+         '#include "engine/rest_inside.h"\n'),
+    ],
+    'third_party/blink/renderer/core/dom/events/event_target.cc': [
+        ('      AbortSignal::AlgorithmHandle* handle =\n',
+         '      KeepSignalEar(options.Signal(), this, event_type, listen'
+         'er,\n'
+         '                    options.Capture());\n'
+         '      AbortSignal::AlgorithmHandle* handle =\n'),
+        ('  ScriptWrappable::Trace(visitor);\n'
+         '  visitor->Trace(data_);\n'
+         '}\n',
+         '  ScriptWrappable::Trace(visitor);\n'
+         '  visitor->Trace(data_);\n'
+         '}\n'
+         '\n'
+         '}\n'
+         '\n'
+         '#include "engine/rest_ear.inc"\n'
+         '\n'
+         'namespace blink {\n'),
+        ('#include "third_party/blink/renderer/core/dom/events/event_tar'
+         'get.h"\n',
+         '#include "third_party/blink/renderer/core/dom/events/event_tar'
+         'get.h"\n'
+         '\n'
+         '#include "engine/rest_ear.h"\n'
+         '#include "engine/rest_inside.h"\n'),
+    ],
+    'third_party/blink/renderer/core/streams/miscellaneous_operations.cc': [
+        ('bool StrategyUnpacker::IsSizeUndefined() const {\n',
+         '}\n'
+         '\n'
+         '#include "engine/rest_flow.inc"\n'
+         '\n'
+         'namespace blink {\n'
+         '\n'
+         'bool StrategyUnpacker::IsSizeUndefined() const {\n'),
+    ],
+    'third_party/blink/renderer/core/streams/readable_stream_default_reader.cc': [
+        ('bool ReadableStreamDefaultReader::HasPendingActivity() const {'
+         '\n',
+         '}\n'
+         '\n'
+         '#include "engine/rest_read.inc"\n'
+         '\n'
+         'namespace blink {\n'
+         '\n'
+         'bool ReadableStreamDefaultReader::HasPendingActivity() const {'
+         '\n'),
+    ],
+    'third_party/blink/renderer/core/scheduler/dom_timer.cc': [
+        ('  nesting_level_ = base::ClampAdd(nesting_level_, 1);\n'
+         '}\n',
+         '  nesting_level_ = base::ClampAdd(nesting_level_, 1);\n'
+         '}\n'
+         '\n'
+         '}\n'
+         '\n'
+         '#include "engine/rest_timer.inc"\n'
+         '\n'
+         'namespace blink {\n'),
+        ('#include "third_party/blink/renderer/core/scheduler/dom_timer.'
+         'h"\n',
+         '#include "third_party/blink/renderer/core/scheduler/dom_timer.'
+         'h"\n'
+         '\n'
+         '#include "engine/rest_inside.h"\n'),
+    ],
+    'third_party/blink/renderer/bindings/core/v8/v8_initializer.cc': [
+        ('V8PerIsolateData::V8ContextSnapshotMode GetV8ContextSnapshotMo'
+         'de() {\n',
+         'V8PerIsolateData::V8ContextSnapshotMode GetV8ContextSnapshotMo'
+         'de() {\n'
+         '  if (WakeMemory()) {\n'
+         '    return V8PerIsolateData::V8ContextSnapshotMode::kDontUseSn'
+         'apshot;\n'
+         '  }\n'),
+        ('  v8::Isolate* isolate = V8PerIsolateData::Initialize(\n'
+         '      scheduler->V8TaskRunner(), scheduler->V8UserVisibleTaskR'
+         'unner(),',
+         '  v8::GiveMemory(WakeMemory());\n'
+         '  v8::Isolate* isolate = V8PerIsolateData::Initialize(\n'
+         '      scheduler->V8TaskRunner(), scheduler->V8UserVisibleTaskR'
+         'unner(),'),
+        ('#include "third_party/blink/renderer/bindings/core/v8/v8_initi'
+         'alizer.h"\n',
+         '#include "third_party/blink/renderer/bindings/core/v8/v8_initi'
+         'alizer.h"\n'
+         '\n'
+         '#include "engine/rest_inside.h"\n'
+         '#include "engine/rest_memory.h"\n'),
+    ],
+    'third_party/blink/renderer/bindings/core/v8/local_window_proxy.cc': [
+        ('    context_was_created_from_snapshot_ = !context.IsEmpty();',
+         '    context_was_created_from_snapshot_ = !context.IsEmpty() &&'
+         ' !WakingNow();'),
+        ('      context, world_, *GetFrame()->DomWindow());\n',
+         '      context, world_, *GetFrame()->DomWindow());\n'
+         '  if (WakingNow() && world_->IsMainWorld()) {\n'
+         '    OpenMakers(script_state_);\n'
+         '  }\n'),
+        ('\n'
+         '  InstallConditionalFeatures();\n',
+         '\n'
+         '  if (!WakingNow() || !world_->IsMainWorld()) {\n'
+         '    InstallConditionalFeatures();\n'
+         '  }\n'),
+        ('#include "third_party/blink/renderer/bindings/core/v8/local_wi'
+         'ndow_proxy.h"\n',
+         '#include "third_party/blink/renderer/bindings/core/v8/local_wi'
+         'ndow_proxy.h"\n'
+         '\n'
+         '#include "engine/rest_inside.h"\n'),
+    ],
+    'third_party/blink/renderer/bindings/modules/v8/v8_context_snapshot_impl.cc': [
+        ('  DCHECK(document);\n'
+         '  if (!IsUsingContextSnapshot()) {',
+         '  DCHECK(document);\n'
+         '  if (WakingNow() && world.IsMainWorld()) {\n'
+         '    return OpenContext(isolate, global_proxy, document);\n'
+         '  }\n'
+         '  if (!IsUsingContextSnapshot()) {'),
+        ('void V8ContextSnapshotImpl::InstallInterfaceTemplates(v8::Isol'
+         'ate* isolate) {\n',
+         'void V8ContextSnapshotImpl::InstallInterfaceTemplates(v8::Isol'
+         'ate* isolate) {\n'
+         '  if (WakeMemory()) {\n'
+         '    return OpenTemplates(isolate);\n'
+         '  }\n'),
+        ('#include "third_party/blink/renderer/bindings/modules/v8/v8_co'
+         'ntext_snapshot_impl.h"\n',
+         '#include "third_party/blink/renderer/bindings/modules/v8/v8_co'
+         'ntext_snapshot_impl.h"\n'
+         '\n'
+         '#include "engine/rest_inside.h"\n'),
+    ],
+    'content/browser/renderer_host/navigation_controller_impl.cc': [
+        ('                        !!pending_entry_);\n'
+         '  if (!needs_reload_) {\n'
+         '    return;\n'
+         '  }\n'
+         '\n'
+         '  UMA_HISTOGRAM_ENUMERATION("Navigation.LoadIfNecessaryType",',
+         '                        !!pending_entry_);\n'
+         '  if (!needs_reload_) {\n'
+         '    return;\n'
+         '  }\n'
+         '  if (engine::Holding() &&\n'
+         '      engine::Holding()(frame_tree().root()->current_frame_hos'
+         't())) {\n'
+         '    return;\n'
+         '  }\n'
+         '\n'
+         '  UMA_HISTOGRAM_ENUMERATION("Navigation.LoadIfNecessaryType",'),
+        ('#include "content/browser/renderer_host/navigation_controller_'
+         'impl.h"\n',
+         '#include "content/browser/renderer_host/navigation_controller_'
+         'impl.h"\n'
+         '\n'
+         '#include "engine/rest_lent.h"\n'),
+    ],
+    'content/browser/renderer_host/render_frame_host_manager.cc': [
+        ('  if (!new_instance->GetOrCreateProcess(process_allocation_con'
+         'text)->Init()) {\n'
+         '    return false;\n'
+         '  }\n',
+         '  engine::Choosing() = frame_tree_node_->frame_tree_node_id().'
+         'value();\n'
+         '  const bool started =\n'
+         '      new_instance->GetOrCreateProcess(process_allocation_cont'
+         'ext)->Init();\n'
+         '  engine::Choosing() = -1;\n'
+         '  if (!started) {\n'
+         '    return false;\n'
+         '  }\n'),
+        ('#include "content/browser/renderer_host/render_frame_host_mana'
+         'ger.h"\n',
+         '#include "content/browser/renderer_host/render_frame_host_mana'
+         'ger.h"\n'
+         '\n'
+         '#include "engine/rest_lent.h"\n'),
+    ],
+    'content/public/common/content_descriptors.h': [
+        ('  kPseudonymizationSaltDescriptor,\n',
+         '  kPseudonymizationSaltDescriptor,\n'
+         '  kRestDescriptor,\n'),
+    ],
+    'content/browser/child_process_launcher_helper.cc': [
+        ('void PassPseudonymizationSaltSharedMemoryHandle(',
+         'void PassRest(int process,\n'
+         '              base::CommandLine& command_line,\n'
+         '              base::LaunchOptions* launch_options,\n'
+         '              [[maybe_unused]] FileMappedForLaunch* files_to_r'
+         'egister) {\n'
+         '  const base::ReadOnlySharedMemoryRegion region = engine::Lent'
+         '(process);\n'
+         '  if (!region.IsValid()) {\n'
+         '    return;\n'
+         '  }\n'
+         '  base::shared_memory::SharedMemorySwitch shared_memory_switch'
+         '("rest", \'rest\',\n'
+         '                                                              '
+         'kRestDescriptor);\n'
+         '  shared_memory_switch.AddToLaunchParameters(region, &command_'
+         'line,\n'
+         '                                             launch_options);\n'
+         '  TransferSharedMemorySwitchDescriptor(shared_memory_switch, f'
+         'iles_to_register);\n'
+         '}\n'
+         '\n'
+         'void PassPseudonymizationSaltSharedMemoryHandle('),
+        ('  PassPseudonymizationSaltSharedMemoryHandle(*command_line(), '
+         'options_ptr,\n',
+         '  PassRest(child_process_id().value(), *command_line(), option'
+         's_ptr,\n'
+         '           files_to_register.get());\n'
+         '  PassPseudonymizationSaltSharedMemoryHandle(*command_line(), '
+         'options_ptr,\n'),
+        ('#include "content/browser/child_process_launcher_helper.h"\n',
+         '#include "content/browser/child_process_launcher_helper.h"\n'
+         '\n'
+         '#include "engine/rest_lent.h"\n'),
+    ],
+}
+
+for name, edits in REST.items():
+    CUTS.setdefault(name, []).extend(edits)
+
 
 def cut(text, edit):
     start, *end, new = edit

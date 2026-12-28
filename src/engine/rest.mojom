@@ -1,0 +1,8 @@
+module engine.mojom;
+
+import "mojo/public/mojom/base/shared_memory.mojom";
+
+interface Rest {
+  Write() => (mojo_base.mojom.ReadOnlySharedMemoryRegion? page, bool spent);
+  Wait() => (bool good);
+};

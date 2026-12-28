@@ -1,0 +1,421 @@
+ROB(CustomNames, CustomElementRegistry, name_map_)
+ROB(CustomMakers, CustomElementRegistry, constructor_map_)
+ROB(CustomWhen, CustomElementRegistry, when_defined_promise_map_)
+ROB(CustomSeen, CustomElementDefinition, observed_attributes_)
+ROB(CustomNoShadow, CustomElementDefinition, disable_shadow_)
+ROB(CustomNoInside, CustomElementDefinition, disable_internals_)
+ROB(CustomForm, CustomElementDefinition, is_form_associated_)
+ROB(CustomNew, ScriptCustomElementDefinition, constructor_)
+ROB(CustomIn, ScriptCustomElementDefinition, connected_callback_)
+ROB(CustomOut, ScriptCustomElementDefinition, disconnected_callback_)
+ROB(CustomMoved, ScriptCustomElementDefinition, connected_move_callback_)
+ROB(CustomAdopted, ScriptCustomElementDefinition, adopted_callback_)
+ROB(CustomAttr, ScriptCustomElementDefinition, attribute_changed_callback_)
+ROB(CustomFormed, ScriptCustomElementDefinition, form_associated_callback_)
+ROB(CustomReset, ScriptCustomElementDefinition, form_reset_callback_)
+ROB(CustomOff, ScriptCustomElementDefinition, form_disabled_callback_)
+ROB(CustomBack, ScriptCustomElementDefinition, form_state_restore_callback_)
+ROB(CustomFill, ScriptCustomElementDefinition, tool_fill_callback_)
+ROB(SolverOf, ScriptPromiseResolverBase, resolver_)
+ROB(SolverAt, ScriptPromiseResolverBase, state_)
+ROB(SolverName, ScriptPromiseResolverBase, exception_context_)
+ROB(SolverWorld, ScriptPromiseResolverBase, script_state_)
+
+template <typename T>
+void PutCall(LateOut& to, const T& call) {
+  to.out.WriteBool(call);
+  if (call)
+    to.Value(call->CallbackObject());
+}
+
+void KeepCustom(const Realm& realm,
+                const std::vector<Node*>& nodes,
+                LateOut& to) {
+  auto& out = to.out;
+  Document& document = *realm.window->document();
+  auto* registry = realm.window->customElements(realm.state);
+  auto& all = registry->*Get(CustomNames());
+  std::vector<ScriptCustomElementDefinition*> known;
+  for (auto& one : all)
+    known.push_back(
+        static_cast<ScriptCustomElementDefinition*>(one.value.Get()));
+  out.WriteInt(known.size());
+  for (auto* one : known) {
+    Put(out, one->Descriptor().GetName());
+    Put(out, one->Descriptor().LocalName());
+    auto& seen = one->*Get(CustomSeen());
+    out.WriteInt(seen.size());
+    for (const auto& name : seen)
+      Put(out, name);
+    out.WriteBool(one->*Get(CustomNoShadow()));
+    out.WriteBool(one->*Get(CustomNoInside()));
+    out.WriteBool(one->*Get(CustomForm()));
+    to.Value((one->*Get(CustomNew()))->CallbackObject());
+    PutCall(to, one->*Get(CustomIn()));
+    PutCall(to, one->*Get(CustomOut()));
+    PutCall(to, one->*Get(CustomMoved()));
+    PutCall(to, one->*Get(CustomAdopted()));
+    PutCall(to, one->*Get(CustomAttr()));
+    PutCall(to, one->*Get(CustomFormed()));
+    PutCall(to, one->*Get(CustomReset()));
+    PutCall(to, one->*Get(CustomOff()));
+    PutCall(to, one->*Get(CustomBack()));
+    PutCall(to, one->*Get(CustomFill()));
+  }
+  std::vector<std::pair<int, String>> made;
+  for (size_t n = 0; n < nodes.size(); ++n)
+    if (auto* element = DynamicTo<Element>(nodes[n]);
+        element && &element->GetDocument() == &document) {
+      if (element->GetCustomElementState() == CustomElementState::kCustom &&
+          element->GetCustomElementDefinition())
+        made.emplace_back(
+            n, element->GetCustomElementDefinition()->Descriptor().GetName());
+      else if (element->GetCustomElementState() ==
+                   CustomElementState::kFailed ||
+               element->GetCustomElementState() ==
+                   CustomElementState::kPreCustomized)
+        made.emplace_back(n, String());
+    }
+  out.WriteInt(made.size());
+  for (auto& [at, name] : made) {
+    out.WriteInt(at);
+    Put(out, name);
+  }
+
+  std::vector<std::pair<int, v8::Local<v8::Object>>> lists;
+  for (size_t n = 0; n < nodes.size(); ++n)
+    if (&nodes[n]->GetDocument() == &document ||
+        (realm.window->GetFrame()->IsMainFrame() &&
+         !nodes[n]->GetDocument().GetFrame()))
+      if (auto* scope = nodes[n]->IsDocumentNode()
+                            ? static_cast<TreeScope*>(To<Document>(nodes[n]))
+                        : nodes[n]->IsShadowRoot()
+                            ? static_cast<TreeScope*>(To<ShadowRoot>(nodes[n]))
+                            : nullptr;
+          scope && (scope->*Get(GivenOf()))) {
+        auto& seen = scope->EnsureAdoptedStyleSheets().GetExoticObject()
+                         ->*Get(Wrapper());
+        if (!seen.IsEmpty())
+          lists.emplace_back(n, seen.Get(realm.window->GetIsolate()));
+      }
+  out.WriteInt(lists.size());
+  for (auto& [n, list] : lists) {
+    out.WriteInt(n);
+    to.Value(list);
+  }
+  auto& when = registry->*Get(CustomWhen());
+  out.WriteInt(when.size());
+  for (auto& one : when) {
+    Put(out, one.key);
+    to.Value((one.value->*Get(SolverOf())).Get(realm.window->GetIsolate()));
+    to.solvers.insert(one.value.Get());
+  }
+}
+
+void OpenCustom(ScriptState* state,
+                LocalDOMWindow* window,
+                base::PickleIterator& in,
+                const std::vector<v8::Local<v8::Value>>& values) {
+  auto* registry = window->customElements(state);
+  auto call = [&] { return values[TakeInt(in)].As<v8::Function>(); };
+  auto maybe = [&] {
+    bool has;
+    CHECK(in.ReadBool(&has));
+    return has;
+  };
+  for (int n = TakeInt(in); n > 0; --n) {
+    String name, local;
+    CHECK(Take(in, name) && Take(in, local));
+    ScriptCustomElementDefinitionData data;
+    data.script_state_ = state;
+    data.registry_ = registry;
+    for (int m = TakeInt(in); m > 0; --m) {
+      String one;
+      CHECK(Take(in, one));
+      data.observed_attributes_.insert(AtomicString(one));
+    }
+    if (maybe())
+      data.disabled_features_.push_back("shadow");
+    if (maybe())
+      data.disabled_features_.push_back("internals");
+    data.is_form_associated_ = maybe();
+    data.constructor_ = V8CustomElementConstructor::Create(call());
+    if (maybe())
+      data.connected_callback_ = V8VoidFunction::Create(call());
+    if (maybe())
+      data.disconnected_callback_ = V8VoidFunction::Create(call());
+    if (maybe())
+      data.connected_move_callback_ = V8VoidFunction::Create(call());
+    if (maybe())
+      data.adopted_callback_ = V8CustomElementAdoptedCallback::Create(call());
+    if (maybe())
+      data.attribute_changed_callback_ =
+          V8CustomElementAttributeChangedCallback::Create(call());
+    if (maybe())
+      data.form_associated_callback_ =
+          V8CustomElementFormAssociatedCallback::Create(call());
+    if (maybe())
+      data.form_reset_callback_ = V8VoidFunction::Create(call());
+    if (maybe())
+      data.form_disabled_callback_ =
+          V8CustomElementFormDisabledCallback::Create(call());
+    if (maybe())
+      data.form_state_restore_callback_ =
+          V8CustomElementFormStateRestoreCallback::Create(call());
+    if (maybe())
+      data.tool_fill_callback_ =
+          V8CustomElementToolFillCallback::Create(call());
+    auto* one = MakeGarbageCollected<ScriptCustomElementDefinition>(
+        data, CustomElementDescriptor(AtomicString(name), AtomicString(local)));
+    (registry->*Get(CustomNames())).insert(AtomicString(name), one);
+    (registry->*Get(CustomMakers())).insert(data.constructor_, one);
+  }
+  for (int n = TakeInt(in); n > 0; --n) {
+    auto* element = To<Element>(Saved().nodes->at(TakeInt(in)).Get());
+    String name;
+    CHECK(Take(in, name));
+    if (name.IsNull()) {
+      element->SetCustomElementState(CustomElementState::kFailed);
+      continue;
+    }
+    if (auto at = (registry->*Get(CustomNames())).find(AtomicString(name));
+        at != (registry->*Get(CustomNames())).end())
+      element->SetCustomElementDefinition(at->value);
+  }
+  for (int n = TakeInt(in); n > 0; --n) {
+    Node* node = Saved().nodes->at(TakeInt(in));
+    TreeScope& scope = node->IsDocumentNode()
+                           ? static_cast<TreeScope&>(To<Document>(*node))
+                           : static_cast<TreeScope&>(To<ShadowRoot>(*node));
+    Fasten(state->GetIsolate(),
+           scope.EnsureAdoptedStyleSheets().GetExoticObject(),
+           values[TakeInt(in)].As<v8::Object>());
+  }
+  for (int n = TakeInt(in); n > 0; --n) {
+    String name;
+    CHECK(Take(in, name));
+    auto* solver =
+        MakeGarbageCollected<ScriptPromiseResolver<V8CustomElementConstructor>>(
+            state);
+    (solver->*Get(SolverOf()))
+        .Reset(state->GetIsolate(),
+               values[TakeInt(in)].As<v8::Promise::Resolver>());
+    (registry->*Get(CustomWhen())).insert(AtomicString(name), solver);
+  }
+}
+
+String RulesOf(CSSStyleSheet* sheet) {
+  StringBuilder all;
+  for (unsigned n = 0; n < sheet->length(); ++n) {
+    all.Append(sheet->ItemInternal(n)->cssText());
+    all.Append('\n');
+  }
+  return all.ToString();
+}
+
+void KeepParts(const std::vector<Node*>& nodes,
+               Keeping& keeping,
+               base::Pickle& out) {
+  std::vector<std::pair<int, CSSStyleSheet*>> sheets;
+  std::vector<std::pair<int, HTMLMediaElement*>> media;
+  std::vector<std::pair<int, TreeScope*>> scopes;
+  auto cannot = [&]() { keeping.strange.Add(); };
+  for (size_t n = 0; n < nodes.size(); ++n) {
+    Node* node = nodes[n];
+    if (auto* scope = node->IsDocumentNode()
+                          ? static_cast<TreeScope*>(To<Document>(node))
+                      : node->IsShadowRoot()
+                          ? static_cast<TreeScope*>(To<ShadowRoot>(node))
+                          : nullptr;
+        scope && (scope->*Get(GivenOf())))
+      scopes.emplace_back(n, scope);
+    auto* element = DynamicTo<HTMLElement>(node);
+    if (!element)
+      continue;
+    CSSStyleSheet* sheet = nullptr;
+    if (auto* style = DynamicTo<HTMLStyleElement>(element))
+      sheet = style->sheet();
+    else if (auto* link = DynamicTo<HTMLLinkElement>(element))
+      sheet = link->sheet();
+    if (sheet && sheet->Contents()->IsMutable())
+      sheets.emplace_back(n, sheet);
+    if (auto* one = DynamicTo<HTMLMediaElement>(element)) {
+      if (one->HasMediaSource() ||
+          one->currentSrc().GetString().starts_with("blob:"))
+        cannot();
+      else if (one->getReadyState() != HTMLMediaElement::kHaveNothing ||
+               !one->paused())
+        media.emplace_back(n, one);
+    }
+    if (auto* dialog = DynamicTo<HTMLDialogElement>(element);
+        dialog && dialog->IsModal())
+      cannot();
+    if (element->popoverOpen())
+      cannot();
+  }
+  for (size_t n = 0; n < nodes.size(); ++n)
+    if (auto* document = DynamicTo<Document>(nodes[n]);
+        document && document->GetFrame())
+      for (auto& one :
+           document->GetDocumentAnimations().getAnimations(*document))
+        if (!one->IsCSSAnimation() && !one->IsCSSTransition())
+          cannot();
+
+  std::vector<Document*> shown;
+  std::vector<std::pair<int, TextControlElement*>> fields;
+  for (size_t n = 0; n < nodes.size(); ++n) {
+    if (auto* document = DynamicTo<Document>(nodes[n]);
+        document && document->GetFrame())
+      shown.push_back(document);
+    if (auto* field = DynamicTo<TextControlElement>(nodes[n]);
+        field && field->IsTextControl() && field->isConnected() &&
+        field->selectionEnd())
+      fields.emplace_back(n, field);
+  }
+  auto id = [&](const Node* one) {
+    auto at = one ? keeping.ids.find(static_cast<const ScriptWrappable*>(one))
+                  : keeping.ids.end();
+    out.WriteInt(at == keeping.ids.end() ? -1 : at->second);
+  };
+  out.WriteInt(fields.size());
+  for (auto& [n, field] : fields) {
+    out.WriteInt(n);
+    out.WriteInt(field->selectionStart());
+    out.WriteInt(field->selectionEnd());
+  }
+  out.WriteInt(shown.size());
+  for (Document* document : shown) {
+    id(document);
+    auto* item =
+        document->Loader() ? document->Loader()->GetHistoryItem() : nullptr;
+    Put(out, item && item->StateObject() ? item->StateObject()->ToWireString()
+                                         : String());
+    Put(out, document->GetFrame()->Tree().GetName());
+    id(document->FocusedElement());
+    auto* chosen = document->domWindow()->getSelection();
+    id(chosen ? chosen->anchorNode() : nullptr);
+    out.WriteInt(chosen ? chosen->anchorOffset() : 0);
+    id(chosen ? chosen->focusNode() : nullptr);
+    out.WriteInt(chosen ? chosen->focusOffset() : 0);
+  }
+  out.WriteInt(sheets.size());
+  for (auto& [n, sheet] : sheets) {
+    out.WriteInt(n);
+    out.WriteInt(sheet->length());
+    for (unsigned m = 0; m < sheet->length(); ++m)
+      Put(out, sheet->ItemInternal(m)->cssText());
+  }
+  out.WriteInt(media.size());
+  for (auto& [n, one] : media) {
+    out.WriteInt(n);
+    out.WriteDouble(one->currentTime());
+    out.WriteDouble(one->volume());
+    out.WriteBool(one->muted());
+    out.WriteDouble(one->playbackRate());
+    out.WriteBool(one->paused());
+  }
+  out.WriteInt(scopes.size());
+  for (auto& [n, scope] : scopes) {
+    out.WriteInt(n);
+    auto& all = scope->EnsureAdoptedStyleSheets();
+    out.WriteInt(all.size());
+    for (CSSStyleSheet* sheet : all) {
+      auto at = keeping.ids.find(static_cast<ScriptWrappable*>(sheet));
+      out.WriteInt(at == keeping.ids.end() ? -1 : at->second);
+      if (at == keeping.ids.end())
+        Put(out, RulesOf(sheet));
+    }
+  }
+}
+
+void OpenParts(base::PickleIterator& in) {
+  auto& nodes = *Saved().nodes;
+  for (int n = TakeInt(in); n > 0; --n) {
+    auto* field = To<TextControlElement>(nodes[TakeInt(in)].Get());
+    const int from = TakeInt(in), to = TakeInt(in);
+    field->SetSelectionRange(from, to);
+  }
+  for (int n = TakeInt(in); n > 0; --n) {
+    auto* document = To<Document>(nodes[TakeInt(in)].Get());
+    String state, name;
+    CHECK(Take(in, state) && Take(in, name));
+    if (auto* item =
+            document->Loader() ? document->Loader()->GetHistoryItem() : nullptr;
+        item && !state.IsNull())
+      item->SetStateObject(SerializedScriptValue::Create(state));
+    if (document->GetFrame()->Tree().GetName() != name)
+      document->GetFrame()->Tree().SetName(AtomicString(name));
+    const int focus = TakeInt(in), a = TakeInt(in), b = TakeInt(in),
+              c = TakeInt(in), d = TakeInt(in);
+    if (a >= 0 && c >= 0)
+      document->domWindow()->getSelection()->setBaseAndExtent(
+          nodes[a], b, nodes[c], d, IGNORE_EXCEPTION);
+    if (focus >= 0)
+      To<Element>(nodes[focus].Get())->Focus();
+  }
+  for (int n = TakeInt(in); n > 0; --n) {
+    auto* element = To<HTMLElement>(nodes[TakeInt(in)].Get());
+    CSSStyleSheet* sheet = nullptr;
+    if (auto* style = DynamicTo<HTMLStyleElement>(element))
+      sheet = style->sheet();
+    else if (auto* link = DynamicTo<HTMLLinkElement>(element))
+      sheet = link->sheet();
+    while (sheet && sheet->length())
+      sheet->deleteRule(sheet->length() - 1, IGNORE_EXCEPTION);
+    for (int m = 0, count = TakeInt(in); m < count; ++m) {
+      String text;
+      CHECK(Take(in, text));
+      if (sheet)
+        sheet->insertRule(text, sheet->length(), IGNORE_EXCEPTION);
+    }
+  }
+  for (int n = TakeInt(in); n > 0; --n) {
+    auto* one = To<HTMLMediaElement>(nodes[TakeInt(in)].Get());
+    double when, loud, fast;
+    bool muted, paused;
+    CHECK(in.ReadDouble(&when) && in.ReadDouble(&loud) && in.ReadBool(&muted) &&
+          in.ReadDouble(&fast) && in.ReadBool(&paused));
+    one->setVolume(loud, IGNORE_EXCEPTION);
+    one->setMuted(muted);
+    one->setPlaybackRate(fast, IGNORE_EXCEPTION);
+    one->setCurrentTime(when);
+    if (!paused)
+      std::ignore = one->Play();
+  }
+  Saved().scopes = in;
+  for (int n = TakeInt(in); n > 0; --n) {
+    TakeInt(in);
+    for (int m = TakeInt(in); m > 0; --m)
+      if (TakeInt(in) == -1) {
+        String text;
+        CHECK(Take(in, text));
+      }
+  }
+}
+
+void OpenGiven() {
+  base::PickleIterator in = Saved().scopes;
+  for (int n = TakeInt(in); n > 0; --n) {
+    Node* node = Saved().nodes->at(TakeInt(in));
+    TreeScope& scope = node->IsDocumentNode()
+                           ? static_cast<TreeScope&>(To<Document>(*node))
+                           : static_cast<TreeScope&>(To<ShadowRoot>(*node));
+    HeapVector<Member<CSSStyleSheet>> all;
+    for (int m = TakeInt(in); m > 0; --m) {
+      const int id = TakeInt(in);
+      if (id != -1) {
+        if (ScriptWrappable* one = NativeOf(id))
+          all.push_back(
+              static_cast<CSSStyleSheet*>(static_cast<StyleSheet*>(one)));
+        continue;
+      }
+      String text;
+      CHECK(Take(in, text));
+      auto* sheet = CSSStyleSheet::Create(
+          scope.GetDocument(), CSSStyleSheetInit::Create(), IGNORE_EXCEPTION);
+      sheet->SetText(text, CSSImportRules::kIgnoreWithWarning);
+      all.push_back(sheet);
+    }
+    scope.SetAdoptedStyleSheetsForTesting(all);
+  }
+}

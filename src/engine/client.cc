@@ -86,6 +86,7 @@
 #include "engine/passkey.h"
 #include "engine/print.h"
 #include "engine/profile.h"
+#include "engine/rest.h"
 #include "engine/roads.h"
 #include "engine/room.h"
 #include "engine/salts.h"
@@ -409,6 +410,7 @@ void Client::Sweep(std::string_view kept) {
   const std::vector<std::string> names =
       base::SplitString(kept, " \n", base::TRIM_WHITESPACE,
                         base::SPLIT_WANT_NONEMPTY);
+  SweepRests(names);
   normal_->ForEachLoadedStoragePartition(
       [&](content::StoragePartition* partition) {
         content::DOMStorageContext* storage =
@@ -839,6 +841,10 @@ Client::WillCreateURLLoaderRequestInterceptors(
     list.push_back(std::move(answer));
     return list;
   }
+  if (auto rest = AnswerRest(
+          content::WebContents::FromFrameTreeNodeId(frame))) {
+    list.push_back(std::move(rest));
+  }
   if (!keep_plain) {
     list.push_back(Upgrade(navigation));
   }
@@ -1055,7 +1061,7 @@ bool Client::ShouldUseSpareRenderProcessHost(
     content::BrowserContext* context,
     const GURL& site,
     std::optional<SpareProcessRefusedByEmbedderReason>& refused) {
-  if (IsOwn(site) || Fresh::Get().StaleSpare()) {
+  if (IsOwn(site) || Fresh::Get().StaleSpare() || LendsRest()) {
     refused = SpareProcessRefusedByEmbedderReason::DefaultDisabled;
     return false;
   }
@@ -1082,7 +1088,8 @@ bool Client::IsSuitableHost(content::RenderProcessHost* host,
 }
 
 bool Client::MayReuseHost(content::RenderProcessHost* host) {
-  return !Fresh::Get().Stale(host) && AddonClient::MayReuseHost(host);
+  return !LendsRest() && !Fresh::Get().Stale(host) &&
+         AddonClient::MayReuseHost(host);
 }
 
 bool Client::ShouldSwapBrowsingInstancesForNavigation(
@@ -1091,6 +1098,7 @@ bool Client::ShouldSwapBrowsingInstancesForNavigation(
     const GURL& to) {
   return (site->HasProcess() && Fresh::Get().Stale(site->GetProcess()) &&
           site->GetRelatedActiveContentsCount() < 2) ||
+         (site->HasProcess() && WantsOther(site->GetProcess())) ||
          AddonClient::ShouldSwapBrowsingInstancesForNavigation(site, from, to);
 }
 
@@ -1121,6 +1129,7 @@ void Client::AppendExtraCommandLineSwitches(base::CommandLine* line,
   content::RenderProcessHost* host =
       content::RenderProcessHost::FromID(process);
   Mark(host, line);
+  MarkRests(host, line);
   if (!ChipPlaysAv1()) {
     line->AppendSwitch("light-video");
   }
@@ -1166,6 +1175,7 @@ void Client::AppendExtraCommandLineSwitches(base::CommandLine* line,
 
 void Client::RenderProcessWillLaunch(content::RenderProcessHost* process) {
   SaveEnergyIn(process);
+  LendRest(process);
 }
 
 content::ControllerPresentationServiceDelegate*
@@ -1270,6 +1280,11 @@ void Client::Set(EngineSetting setting, bool on) {
       return;
     case EngineAhead:
       AllowAhead(on);
+      return;
+    case EngineRests:
+      if (AllowRests(on)) {
+        Renew();
+      }
       return;
     case EngineTidyLinks:
       tidy_links_ = on;

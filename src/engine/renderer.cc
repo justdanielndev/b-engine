@@ -48,6 +48,8 @@
 #include "engine/drawn.h"
 #include "engine/fresh.mojom.h"
 #include "engine/peek.h"
+#include "engine/rest_frame.h"
+#include "engine/rest_inside.h"
 #include "engine/fields.mojom.h"
 #include "engine/hidden.h"
 #include "engine/hidden.mojom.h"
@@ -1004,6 +1006,9 @@ class Renderer : public AddonRenderer,
     blink::WebCustomElement::AddEmbedderCustomElementName(
         blink::WebString::FromAscii("controlledframe"));
     blink::g_wanted_keys = &Wants;
+    if (blink::RestsOn()) {
+      blink::StartRests();
+    }
   }
 
   void RunScriptsAtDocumentStart(content::RenderFrame* frame) override {
@@ -1044,6 +1049,7 @@ class Renderer : public AddonRenderer,
     }
     AddCopies(frame);
     AddPeek(frame);
+    AddRest(frame);
     new printing::PrintRenderFrameHelper(frame,
                                          std::make_unique<PrintDelegate>());
   }

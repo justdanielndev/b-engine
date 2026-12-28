@@ -19,6 +19,7 @@ mojom("mojom") {
     "fresh.mojom",
     "hidden.mojom",
     "link.mojom",
+    "rest.mojom",
   ]
   public_deps = [
     "//components/remote_cocoa/common:mojo",
@@ -250,6 +251,12 @@ source_set("library") {
     "push.h",
     "renderer.cc",
     "renderer.h",
+    "rest.cc",
+    "rest.h",
+    "rest_frame.cc",
+    "rest_frame.h",
+    "rest_inside.h",
+    "rest_lent.h",
     "roads.cc",
     "roads.h",
     "room.cc",
