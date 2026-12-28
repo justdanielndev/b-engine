@@ -129,7 +129,12 @@ void Tools::WebContentsDestroyed() {
 }
 
 void Tools::Attach() {
-  if (host_ || !page_) {
+  if (!page_) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&EngineClose, Tab::IdOf(web_contents())));
+    return;
+  }
+  if (host_) {
     return;
   }
   host_ = content::DevToolsAgentHost::GetOrCreateForTab(page_.get());

@@ -1389,6 +1389,15 @@ void WebRequestEventRouter::ResolvePendingTarget(
          '#include "net/base/net_errors.h"\n'
          '#include "net/base/network_anonymization_key.h"\n'),
     ],
+    'components/download/internal/common/download_file_impl.cc': [
+        ('      ANNOTATE_WITH_SOURCE_INFORMATION, full_path, '
+         'std::move(callback)));\n'
+         '  parameters->client_guid = client_guid;\n',
+         '      static_cast<RenameOption>(ANNOTATE_WITH_SOURCE_INFORMATION |\n'
+         '                                UNIQUIFY),\n'
+         '      full_path, std::move(callback)));\n'
+         '  parameters->client_guid = client_guid;\n'),
+    ],
     'net/dns/host_resolver.h': [
         ('    bool check_ipv6_on_wifi = true;\n',
          '    bool check_ipv6_on_wifi = true;\n\n'

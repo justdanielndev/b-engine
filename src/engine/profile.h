@@ -109,6 +109,7 @@ class Downloads : public content::DownloadManagerDelegate,
 
   static void Do(EngineRequest id, EngineDownloadAction action);
   static void TellAll();
+  static void Leave(content::BrowserContext* context);
 
  private:
   using Items = std::map<EngineRequest, raw_ptr<download::DownloadItem>>;

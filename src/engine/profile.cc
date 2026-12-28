@@ -482,6 +482,19 @@ void Downloads::OnDownloadUpdated(download::DownloadItem* item) {
   }
 }
 
+void Downloads::Leave(content::BrowserContext* context) {
+  std::vector<download::DownloadItem*> left;
+  for (const auto& [id, item] : All()) {
+    if (content::DownloadItemUtils::GetBrowserContext(item) == context &&
+        item->GetState() == download::DownloadItem::INTERRUPTED) {
+      left.push_back(item);
+    }
+  }
+  for (download::DownloadItem* item : left) {
+    item->Cancel(true);
+  }
+}
+
 void Downloads::TellAll() {
   for (const auto& [id, item] : All()) {
     Tell(id, item);
@@ -964,10 +977,13 @@ void EngineClear(EngineText site, bool data, bool cache, double seconds) {
   using Remover = content::BrowsingDataRemover;
   content::BrowserContext* profile = engine::Client::Get()->profile(false);
   const std::string_view name = engine::View(site);
-  const std::string domain =
+  const GURL place(name);
+  std::string domain =
       net::registry_controlled_domains::GetDomainAndRegistry(
-          GURL(name), net::registry_controlled_domains::
-                          INCLUDE_PRIVATE_REGISTRIES);
+          place, net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES);
+  if (domain.empty() && place.SchemeIsHTTPOrHTTPS()) {
+    domain = place.GetHost();
+  }
   if (!profile || (!data && !cache) || (!name.empty() && domain.empty())) {
     return;
   }

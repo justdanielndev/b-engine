@@ -80,6 +80,7 @@ class Tab : public content::WebContentsDelegate,
   void Lock(bool on);
   void Afresh(bool barred);
   bool Pesters();
+  void Wish() { pestered_ = 0; }
   bool Pick(bool on);
   void PopupBlocked() { Changed(EnginePopup); }
   void ShowBadge(std::string text);

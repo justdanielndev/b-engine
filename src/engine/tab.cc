@@ -1081,7 +1081,8 @@ void Tab::MenuDo(EngineMenuAction action) {
       return;
     case EngineSaveImage:
       if (menu_image_.SchemeIsHTTPOrHTTPS() || menu_image_.SchemeIsBlob()) {
-        contents_->SaveFrame(
+        Wish();
+        contents_->SaveFrameWithHeaders(
             menu_image_,
             content::Referrer::SanitizeForRequest(
                 menu_image_,
@@ -1089,7 +1090,7 @@ void Tab::MenuDo(EngineMenuAction action) {
                     frame->GetLastCommittedURL().GetAsReferrer(),
                     network::mojom::ReferrerPolicy::
                         kStrictOriginWhenCrossOrigin)),
-            frame);
+            std::string(), std::u16string(), frame, true);
       } else {
         frame->SaveImageAt(menu_at_.x(), menu_at_.y());
       }
@@ -2651,8 +2652,10 @@ void EngineSave(EngineTab tab, EngineText address) {
   if (found && (url.SchemeIsHTTPOrHTTPS() || url.SchemeIsBlob() ||
                 url.SchemeIs(url::kDataScheme))) {
     content::WebContents* contents = found->web_contents();
-    contents->SaveFrame(url, content::Referrer(),
-                        contents->GetPrimaryMainFrame());
+    found->Wish();
+    contents->SaveFrameWithHeaders(url, content::Referrer(), std::string(),
+                                   std::u16string(),
+                                   contents->GetPrimaryMainFrame(), true);
   }
 }
 

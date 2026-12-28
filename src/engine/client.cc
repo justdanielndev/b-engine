@@ -434,6 +434,7 @@ void Client::EndPrivate() {
     if (profile->GetDownloadManager()->InProgressCount()) {
       return false;
     }
+    Downloads::Leave(profile.get());
     profile->NotifyWillBeDestroyed();
     for (auto host = content::RenderProcessHost::AllHostsIterator();
          !host.IsAtEnd(); host.Advance()) {
