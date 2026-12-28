@@ -3227,6 +3227,82 @@ REST = {
          '\n'
          '#include "engine/rest_inside.h"\n'),
     ],
+    'third_party/blink/renderer/modules/mediasource/source_buffer.cc': [
+        ('        "Worker MediaSource attachment is closing");\n'
+         '  }\n'
+         '}\n'
+         '\n'
+         'void SourceBuffer::AppendBufferInternal_Locked(',
+         '        "Worker MediaSource attachment is closing");\n'
+         '  }\n'
+         '  if (RestsOn() && !exception_state.HadException()) {\n'
+         '    KeepFeed(this, 0, timestamp_offset_, append_window_start_,'
+         '\n'
+         '             append_window_end_, static_cast<int>(mode_), data'
+         ', String());\n'
+         '  }\n'
+         '}\n'
+         '\n'
+         'void SourceBuffer::AppendBufferInternal_Locked('),
+        ('        "Worker MediaSource attachment is closing");\n'
+         '  }\n'
+         '}\n'
+         '\n'
+         'void SourceBuffer::Remove_Locked(',
+         '        "Worker MediaSource attachment is closing");\n'
+         '  }\n'
+         '  if (RestsOn() && !exception_state.HadException()) {\n'
+         '    KeepFeed(this, 1, 0, start, end, 0, {}, String());\n'
+         '  }\n'
+         '}\n'
+         '\n'
+         'void SourceBuffer::Remove_Locked('),
+        ('        "Worker MediaSource attachment is closing");\n'
+         '  }\n'
+         '}\n'
+         '\n'
+         'void SourceBuffer::Abort_Locked(',
+         '        "Worker MediaSource attachment is closing");\n'
+         '  }\n'
+         '  if (RestsOn() && !exception_state.HadException()) {\n'
+         '    KeepFeed(this, 2, 0, 0, 0, 0, {}, String());\n'
+         '  }\n'
+         '}\n'
+         '\n'
+         'void SourceBuffer::Abort_Locked('),
+        ('        "Worker MediaSource attachment is closing");\n'
+         '  }\n'
+         '}\n'
+         '\n'
+         'void SourceBuffer::ChangeTypeUsingConfig(',
+         '        "Worker MediaSource attachment is closing");\n'
+         '  }\n'
+         '  if (RestsOn() && !exception_state.HadException()) {\n'
+         '    KeepFeed(this, 3, 0, 0, 0, 0, {}, type);\n'
+         '  }\n'
+         '}\n'
+         '\n'
+         'void SourceBuffer::ChangeTypeUsingConfig('),
+        ('#include "third_party/blink/renderer/modules/mediasource/sourc'
+         'e_buffer.h"\n',
+         '#include "third_party/blink/renderer/modules/mediasource/sourc'
+         'e_buffer.h"\n'
+         '\n'
+         '#include "engine/rest_inside.h"\n'),
+    ],
+    'third_party/blink/renderer/modules/mediasource/media_source.cc': [
+        ('  *created_buffer = buffer;\n',
+         '  if (RestsOn()) {\n'
+         '    KeepFeed(buffer, 4, 0, 0, 0, 0, {}, type);\n'
+         '  }\n'
+         '  *created_buffer = buffer;\n'),
+        ('#include "third_party/blink/renderer/modules/mediasource/media'
+         '_source.h"\n',
+         '#include "third_party/blink/renderer/modules/mediasource/media'
+         '_source.h"\n'
+         '\n'
+         '#include "engine/rest_inside.h"\n'),
+    ],
     'third_party/blink/renderer/modules/notifications/notification_manager.cc': [
         ('      MakeGarbageCollected<ScriptPromiseResolver<V8Notificatio'
          'nPermission>>(\n'

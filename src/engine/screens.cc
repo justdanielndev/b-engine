@@ -229,6 +229,8 @@ void Screens::Reset(int process, int frame) {
     usual_.reset();
     usual_done_.Reset();
   }
+  std::erase_if(listeners_,
+                [&](const auto& one) { return one.second == which; });
   std::vector<EngineRequest> gone;
   for (const auto& [request, line] : lines_) {
     if (line->frame() == which) {
@@ -243,7 +245,7 @@ void Screens::Reset(int process, int frame) {
 
 void Screens::Told() {
   const auto all = listeners_;
-  for (const auto& listener : all) {
+  for (const auto& [listener, frame] : all) {
     if (listeners_.contains(listener)) {
       listener->OnScreenAvailabilityChanged(
           g_any && Casts(listener->GetAvailabilityUrl())
@@ -263,7 +265,7 @@ bool Screens::AddScreenAvailabilityListener(
         ScreenAvailability::SOURCE_NOT_SUPPORTED);
     return false;
   }
-  if (!listeners_.insert(listener).second) {
+  if (!listeners_.emplace(listener, Frame(process, frame)).second) {
     return false;
   }
   Host().play(tab(), 0, EngineCastWanted, Text(url.spec()));

@@ -4,7 +4,6 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -95,7 +94,8 @@ class Screens : public content::ControllerPresentationServiceDelegate,
   Line* Find(const std::string& id);
 
   std::map<Frame, raw_ptr<Observer>> observers_;
-  std::set<raw_ptr<content::PresentationScreenAvailabilityListener>> listeners_;
+  std::map<raw_ptr<content::PresentationScreenAvailabilityListener>, Frame>
+      listeners_;
   std::optional<content::PresentationRequest> usual_;
   content::DefaultPresentationConnectionCallback usual_done_;
   std::map<int, EngineRequest> asked_;

@@ -1,5 +1,7 @@
 ROB(EntryName, PerformanceEntry, name_)
 ROB(EntryStart, PerformanceEntry, start_time_)
+ROB(TracksOf, HTMLMediaElement, text_tracks_)
+ROB(CuesOf, TextTrack, cues_)
 ROB(ShownAt, PerformanceElementTiming, render_time_)
 ROB(ToldLine, LocationReportBody, line_number_)
 ROB(ToldColumn, LocationReportBody, column_number_)
@@ -88,16 +90,11 @@ bool IsWorkerReady();
 ROB(ChannelOne, MessageChannel, port1_)
 ROB(ChannelTwo, MessageChannel, port2_)
 ROB(RadioName, RadioNodeList, name_)
+ROB(ListOwner, NodeList, VirtualOwnerNode)
 
 LiveNodeList* LiveList(NodeList* one) {
-  static const void* const still = [] {
-    HeapVector<Member<Node>> none;
-    return *reinterpret_cast<const void* const*>(
-        static_cast<ScriptWrappable*>(StaticNodeList::Adopt(none)));
-  }();
   return one->IsChildNodeList() || one->IsEmptyNodeList() ||
-                 *reinterpret_cast<const void* const*>(
-                     static_cast<ScriptWrappable*>(one)) == still
+                 !(one->*Get(ListOwner()))()
              ? nullptr
              : static_cast<LiveNodeList*>(one);
 }
@@ -407,6 +404,14 @@ bool KeepKind(std::string_view kind, ScriptWrappable* native, Sack& o) {
       auto* its = static_cast<InterventionReportBody*>(native);
       o.S(its->id());
       o.S(its->message());
+    } else if (kind[0] == 'C') {
+      auto* its = static_cast<CSPViolationReportBody*>(native);
+      for (const String& s :
+           {its->documentURL(), its->referrer(), its->blockedURL(),
+            its->effectiveDirective(), its->originalPolicy(), its->sample(),
+            its->urlHash(), its->evalHash(), its->disposition().AsString()})
+        o.S(s);
+      o.N(its->statusCode());
     } else {
       auto* its = static_cast<DeprecationReportBody*>(native);
       o.S(its->id());
@@ -478,8 +483,7 @@ bool KeepKind(std::string_view kind, ScriptWrappable* native, Sack& o) {
   if (kind == "TextTrackList") {
     auto* one = static_cast<TextTrackList*>(static_cast<EventTarget*>(native));
     for (unsigned n = 0; n < one->length(); ++n)
-      if (one->AnonymousIndexedGetter(n)->TrackType() !=
-          TextTrack::kTrackElement)
+      if (one->AnonymousIndexedGetter(n)->TrackType() == TextTrack::kInBand)
         return false;
     o.W(static_cast<ScriptWrappable*>(static_cast<Node*>(one->Owner())));
     return true;
@@ -916,6 +920,31 @@ ScriptWrappable* OpenKind(std::string_view kind,
     } else if (kind[0] == 'I') {
       const String id = o.S(), words = o.S();
       one = MakeGarbageCollected<InterventionReportBody>(id, words, window);
+    } else if (kind[0] == 'C') {
+      auto* how = SecurityPolicyViolationEventInit::Create();
+      String s[9];
+      for (String& each : s)
+        each = o.S();
+      how->setDocumentURI(s[0]);
+      how->setReferrer(s[1]);
+      how->setBlockedURI(s[2]);
+      how->setEffectiveDirective(s[3]);
+      how->setViolatedDirective(s[3]);
+      how->setOriginalPolicy(s[4]);
+      how->setSample(s[5]);
+      if (!s[6].IsNull())
+        how->setUrlHash(s[6]);
+      if (!s[7].IsNull())
+        how->setEvalHash(s[7]);
+      how->setDisposition(
+          s[8] == "report"
+              ? V8SecurityPolicyViolationEventDisposition::Enum::kReport
+              : V8SecurityPolicyViolationEventDisposition::Enum::kEnforce);
+      how->setStatusCode(static_cast<uint16_t>(o.N()));
+      how->setSourceFile(file);
+      how->setLineNumber(line < 0 ? 0 : line);
+      how->setColumnNumber(column < 0 ? 0 : column);
+      one = MakeGarbageCollected<CSPViolationReportBody>(*how);
     } else {
       const String id = o.S(), words = o.S();
       const double gone = o.N();
@@ -1460,6 +1489,140 @@ void DoCall(const v8::FunctionCallbackInfo<v8::Value>& info) {
                 window, &on->GetDocument().Timeline(), effect, 0,
                 ToCoreString(isolate, info[2].As<v8::String>()))))
             ->ToV8(ScriptState::ForCurrentRealm(isolate)));
+  }
+  if (kind == "feeds") {
+    if (!window)
+      return info.GetReturnValue().Set(v8::Array::New(isolate));
+    v8::LocalVector<v8::Value> all(isolate);
+    ScriptState* here = ScriptState::ForCurrentRealm(isolate);
+    if (g_keeping) {
+      for (auto& [native, id] : g_keeping->ids)
+        if (id < kSingle)
+          if (auto* one = DynamicTo<HTMLMediaElement>(static_cast<Node*>(
+                  static_cast<ScriptWrappable*>(const_cast<void*>(native))));
+              one && one->GetDocument().domWindow() == window && FilmOf(one))
+            all.push_back(one->ToV8(here));
+    } else
+      for (const auto& at : FilmPlaces())
+        if (Node* node = FilmNode(at.node);
+            node && node->GetDocument().domWindow() == window)
+          all.push_back(node->ToV8(here));
+    return info.GetReturnValue().Set(
+        v8::Array::New(isolate, all.data(), all.size()));
+  }
+  if (kind == "source") {
+    auto* source = FilmOf(
+        To<HTMLMediaElement>(static_cast<Node*>(Behind(isolate, info[1]))));
+    return source ? info.GetReturnValue().Set(
+                        static_cast<ScriptWrappable*>(
+                            static_cast<EventTarget*>(source))
+                            ->ToV8(ScriptState::ForCurrentRealm(isolate)))
+                  : info.GetReturnValue().SetNull();
+  }
+  if (kind == "plan" || kind == "fed" || kind == "step") {
+    auto* on = static_cast<Node*>(Behind(isolate, info[1]));
+    Film* film = nullptr;
+    for (const auto& at : FilmPlaces())
+      if (FilmNode(at.node) == on)
+        film = &Films()[at.node];
+    if (!film)
+      return info.GetReturnValue().SetNull();
+    if (kind == "fed")
+      return info.GetReturnValue().Set(
+          static_cast<ScriptWrappable*>(
+              static_cast<EventTarget*>(film->source.Get()))
+              ->ToV8(ScriptState::ForCurrentRealm(isolate)));
+    auto tell = [&](const FeedStep& one) {
+      auto what = v8::Undefined(isolate).As<v8::Value>();
+      if (!one.kind) {
+        auto bytes = v8::ArrayBuffer::New(isolate, one.bytes.size());
+        std::ranges::copy(one.bytes, static_cast<char*>(bytes->Data()));
+        what = bytes;
+      } else if (!one.type.IsNull())
+        what = V8String(isolate, one.type);
+      v8::Local<v8::Value> all[] = {v8::Int32::New(isolate, one.kind),
+                                    v8::Number::New(isolate, one.offset),
+                                    v8::Number::New(isolate, one.from),
+                                    v8::Number::New(isolate, one.to),
+                                    v8::Int32::New(isolate, one.mode),
+                                    what};
+      return v8::Array::New(isolate, all, 6);
+    };
+    if (kind == "step")
+      return info.GetReturnValue().Set(
+          tell(film->parts[info[2].As<v8::Int32>()->Value()]
+                   .steps[info[3].As<v8::Int32>()->Value()]));
+    v8::LocalVector<v8::Value> parts(isolate);
+    for (auto& part : film->parts) {
+      v8::Local<v8::Value> all[] = {V8String(isolate, part.type),
+                                    tell(part.last),
+                                    v8::Int32::New(isolate, part.steps.size())};
+      parts.push_back(v8::Array::New(isolate, all, 3));
+    }
+    v8::Local<v8::Value> all[] = {
+        v8::Number::New(isolate, film->length),
+        v8::Boolean::New(isolate, film->ended),
+        v8::Array::New(isolate, parts.data(), parts.size())};
+    return info.GetReturnValue().Set(v8::Array::New(isolate, all, 3));
+  }
+  if (kind == "moves") {
+    if (!window)
+      return info.GetReturnValue().Set(v8::Array::New(isolate));
+    HeapVector<Member<Animation>> some;
+    for (auto& one : window->document()->Timeline().GetAnimations())
+      if (one && !one->IsCSSAnimation() && !one->IsCSSTransition())
+        some.push_back(one);
+    std::ranges::sort(some, {}, [](const Member<Animation>& one) {
+      return one->SequenceNumber();
+    });
+    v8::LocalVector<v8::Value> all(isolate);
+    for (auto& one : some)
+      all.push_back(
+          static_cast<ScriptWrappable*>(static_cast<EventTarget*>(one.Get()))
+              ->ToV8(ScriptState::ForCurrentRealm(isolate)));
+    return info.GetReturnValue().Set(
+        v8::Array::New(isolate, all.data(), all.size()));
+  }
+  if (kind == "added tracks") {
+    if (!window)
+      return info.GetReturnValue().Set(v8::Array::New(isolate));
+    v8::LocalVector<v8::Value> all(isolate);
+    for (auto& [native, id] : g_keeping->ids)
+      if (id < kSingle)
+        if (auto* one = DynamicTo<HTMLMediaElement>(static_cast<Node*>(
+                static_cast<ScriptWrappable*>(const_cast<void*>(native))));
+            one && one->GetDocument().domWindow() == window)
+          if (auto* list = (one->*Get(TracksOf())).Get())
+            for (unsigned n = 0; n < list->length(); ++n)
+              if (auto* track = list->AnonymousIndexedGetter(n);
+                  track->TrackType() == TextTrack::kAddTrack)
+                all.push_back(
+                    static_cast<ScriptWrappable*>(
+                        static_cast<EventTarget*>(track))
+                        ->ToV8(ScriptState::ForCurrentRealm(isolate)));
+    return info.GetReturnValue().Set(
+        v8::Array::New(isolate, all.data(), all.size()));
+  }
+  if (kind == "cues") {
+    auto* list = (static_cast<TextTrack*>(
+                      static_cast<EventTarget*>(Behind(isolate, info[1])))
+                      ->*Get(CuesOf()))
+                     .Get();
+    return info.GetReturnValue().Set(list ? static_cast<int>(list->length())
+                                          : 0);
+  }
+  if (kind == "player" || kind == "track") {
+    auto* track = static_cast<TextTrack*>(
+        static_cast<EventTarget*>(Behind(isolate, info[1])));
+    Node* its =
+        kind == "player" ? static_cast<Node*>(track->MediaElement())
+        : track->TrackType() == TextTrack::kTrackElement
+            ? static_cast<Node*>(
+                  static_cast<LoadableTextTrack*>(track)->TrackElement())
+            : nullptr;
+    return its ? info.GetReturnValue().Set(
+                     its->ToV8(ScriptState::ForCurrentRealm(isolate)))
+               : info.GetReturnValue().SetNull();
   }
   if (kind == "ruled")
     return info.GetReturnValue().Set(

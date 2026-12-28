@@ -1,12 +1,14 @@
 #ifndef ENGINE_REST_INSIDE_H_
 #define ENGINE_REST_INSIDE_H_
 
+#include <cstdint>
 #include <map>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "base/command_line.h"
+#include "base/containers/span.h"
 #include "base/functional/callback.h"
 #include "base/pickle.h"
 #include "v8/include/v8-context.h"
@@ -27,6 +29,7 @@ class Node;
 class ScriptPromiseResolverBase;
 class ScriptState;
 class ScriptWrappable;
+class SourceBuffer;
 class String;
 class WebLocalFrame;
 class WorkerGlobalScope;
@@ -58,6 +61,14 @@ v8::Local<v8::Context> OpenWorkerContext(v8::Isolate* isolate,
                                          v8::MicrotaskQueue* queue,
                                          ScriptWrappable* scope);
 void OpenWorkerRest(WorkerGlobalScope* global);
+void KeepFeed(SourceBuffer*,
+              int kind,
+              double offset,
+              double from,
+              double to,
+              int mode,
+              base::span<const uint8_t> data,
+              const String& type);
 bool WasTimed(const Element* element);
 bool Hushes(Node* node, const Event& event);
 inline bool IsHushed(Node* node, const Event& event) {

@@ -13,6 +13,7 @@ ROB(FeedMore, ReadableStreamDefaultController, pull_algorithm_)
 ROB(FeedHas, ReadableStreamDefaultController, queue_)
 ROB(FeedMark, ReadableStreamDefaultController, strategy_high_water_mark_)
 ROB(FeedSize, ReadableStreamDefaultController, strategy_size_algorithm_)
+ROB(BytesMore, ReadableByteStreamController, pull_algorithm_)
 ROB(ReadEnd, ReadableStreamGenericReader, closed_resolver_)
 ROB(ReadFrom, ReadableStreamGenericReader, owner_readable_stream_)
 
@@ -67,8 +68,17 @@ void KeepStreams(const std::vector<ScriptWrappable*>& made,
     auto* feed = by && by->IsDefaultController()
                      ? static_cast<ReadableStreamDefaultController*>(by)
                      : nullptr;
-    if (open && !feed)
+
+    std::array<v8::Local<v8::Value>, 3> unused;
+    auto* more = open && by && !feed
+                     ? (static_cast<ReadableByteStreamController*>(by)
+                            ->*Get(BytesMore()))
+                           .Get()
+                     : nullptr;
+    const bool dropped = more && FlowAsks(isolate, more, unused) < 0;
+    if (open && !feed && !dropped)
       to.keeping.strange.Add();
+    out.WriteBool(dropped);
     to.Id(feed ? static_cast<ScriptWrappable*>(feed) : nullptr);
     out.WriteBool(feed && feed->*Get(FeedClosing()));
     out.WriteDouble(feed ? feed->*Get(FeedMark()) : 0);
@@ -132,6 +142,7 @@ void KeepStreams(const std::vector<ScriptWrappable*>& made,
 void Bind(v8::Isolate*, int, ScriptWrappable*);
 
 void OpenStreams(ScriptState* state,
+                 LocalDOMWindow* window,
                  base::PickleIterator& in,
                  const std::vector<v8::Local<v8::Value>>& values) {
   v8::Isolate* isolate = state->GetIsolate();
@@ -168,7 +179,23 @@ void OpenStreams(ScriptState* state,
     one->*Get(FlowTouched()) = flag();
     if (at == ReadableStream::kErrored)
       (one->*Get(FlowWhy())).Reset(isolate, value());
+    const bool dropped = flag();
     auto* feed = MakeGarbageCollected<ReadableStreamDefaultController>(state);
+    if (dropped)
+      window->GetTaskRunner(TaskType::kNetworking)
+          ->PostTask(FROM_HERE,
+                     BindOnce(
+                         [](ScriptState* state,
+                            ReadableStreamDefaultController* feed) {
+                           if (!state->ContextIsValid())
+                             return;
+                           ScriptState::Scope inside(state);
+                           ReadableStreamDefaultController::Error(
+                               state, feed,
+                               v8::Exception::TypeError(V8String(
+                                   state->GetIsolate(), "network error")));
+                         },
+                         WrapPersistent(state), WrapPersistent(feed)));
     feed->*Get(FeedOf()) = one;
     one->*Get(FlowBy()) = feed;
     Bind(isolate, TakeInt(in), feed);

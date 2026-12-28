@@ -209,6 +209,7 @@ struct HushOf final : GarbageCollected<HushOf> {
   String src;
   int ready = -1;
   bool plays = false;
+  base::TimeTicks settled;
   base::TimeTicks since = base::TimeTicks::Now();
 };
 using HushList = GCedHeapHashMap<WeakMember<Node>, Member<HushOf>>;
@@ -370,11 +371,17 @@ void KeepParts(const std::vector<Node*>& nodes,
     if (sheet && sheet->Contents()->IsMutable())
       sheets.emplace_back(n, sheet);
     if (auto* one = DynamicTo<HTMLMediaElement>(element)) {
-      if (one->HasMediaSource() ||
-          one->currentSrc().GetString().starts_with("blob:"))
+      const bool fed = one->HasMediaSource(),
+                 idle =
+                     one->getReadyState() == HTMLMediaElement::kHaveNothing &&
+                     one->getNetworkState() == HTMLMediaElement::kNetworkEmpty;
+      if (fed && FilmTrouble(one))
         cannot();
-      else if (one->getReadyState() != HTMLMediaElement::kHaveNothing ||
-               !one->paused())
+      else if (!fed && !idle &&
+               one->currentSrc().GetString().starts_with("blob:")) {
+        cannot();
+      } else if (one->getReadyState() != HTMLMediaElement::kHaveNothing ||
+                 !one->paused())
         media.emplace_back(n, one);
     }
     if (auto* dialog = DynamicTo<HTMLDialogElement>(element);
@@ -383,13 +390,6 @@ void KeepParts(const std::vector<Node*>& nodes,
     if (element->popoverOpen())
       cannot();
   }
-  for (size_t n = 0; n < nodes.size(); ++n)
-    if (auto* document = DynamicTo<Document>(nodes[n]);
-        document && document->GetFrame())
-      for (auto& one :
-           document->GetDocumentAnimations().getAnimations(*document))
-        if (!one->IsCSSAnimation() && !one->IsCSSTransition())
-          cannot();
 
   std::vector<Document*> shown;
   std::vector<std::pair<int, TextControlElement*>> fields;
@@ -443,6 +443,7 @@ void KeepParts(const std::vector<Node*>& nodes,
     out.WriteBool(one->muted());
     out.WriteDouble(one->playbackRate());
     out.WriteBool(one->paused());
+    out.WriteBool(Resumes(one));
     out.WriteInt(one->getReadyState());
   }
   KeepHushed(nodes, out);
@@ -505,9 +506,10 @@ void OpenParts(base::PickleIterator& in) {
   for (int n = TakeInt(in); n > 0; --n) {
     auto* one = To<HTMLMediaElement>(nodes[TakeInt(in)].Get());
     double when, loud, fast;
-    bool muted, paused;
+    bool muted, paused, resumes;
     CHECK(in.ReadDouble(&when) && in.ReadDouble(&loud) && in.ReadBool(&muted) &&
-          in.ReadDouble(&fast) && in.ReadBool(&paused));
+          in.ReadDouble(&fast) && in.ReadBool(&paused) &&
+          in.ReadBool(&resumes));
     auto* hush = MakeGarbageCollected<HushOf>();
     hush->ready = TakeInt(in);
     hush->plays = !paused;
@@ -516,8 +518,12 @@ void OpenParts(base::PickleIterator& in) {
     one->setMuted(muted);
     one->setPlaybackRate(fast, IGNORE_EXCEPTION);
     one->setCurrentTime(when);
+    if (resumes)
+      Saved().films.push_back(one);
     if (!paused)
       std::ignore = one->Play();
+    else
+      one->pause();
   }
   OpenHushed(in);
   Saved().moves = in;

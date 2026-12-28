@@ -202,6 +202,34 @@ void PutWalker(NodeIterator* one, Node* node, bool before) {
   at.is_pointer_before_node = before;
 }
 
+ROB(PictureCalls, VideoFrameCallbackRequesterImpl, callback_collection_)
+ROB(PictureList, VideoFrameRequestCallbackCollection, frame_callbacks_)
+ROB(PictureNext, VideoFrameRequestCallbackCollection, next_callback_id_)
+ROB(PictureCall,
+    VideoFrameRequestCallbackCollection::V8VideoFrameCallback,
+    callback_)
+VideoFrameRequestCallbackCollection* PicturesOf(HTMLVideoElement* one) {
+  auto* its =
+      Supplement<HTMLVideoElement>::From<VideoFrameCallbackRequester>(one);
+  return its ? (static_cast<VideoFrameCallbackRequesterImpl*>(its)
+                    ->*Get(PictureCalls()))
+                   .Get()
+             : nullptr;
+}
+
+using MovePromise = ScriptPromiseProperty<Animation, DOMException>;
+ROB(MoveDone, Animation, finished_promise_)
+ROB(MoveReady, Animation, ready_promise_)
+ROB(PromiseAll, MovePromise, promises_)
+ROB(PromiseBy, MovePromise, resolvers_)
+int PromiseAt(MovePromise* one, ScriptState* state) {
+  auto& all = one->*Get(PromiseAll());
+  for (unsigned n = 0; n < all.size(); ++n)
+    if (all[n].second == state)
+      return n;
+  return -1;
+}
+
 ROB(PlaceOnce, Geolocation, one_shots_)
 ROB(PlaceAlways, Geolocation, watchers_)
 ROB(PlaceGood, GeoNotifierV8, success_callback_)
@@ -655,6 +683,49 @@ void KeepLate(const Realm& realm,
                                                      : -1);
   }
   KeepPlaces(window, to);
+  std::vector<std::pair<int, VideoFrameRequestCallbackCollection*>> pictures;
+  for (size_t n = 0; n < nodes.size(); ++n)
+    if (auto* one = DynamicTo<HTMLVideoElement>(nodes[n]);
+        one && one->GetDocument().domWindow() == window)
+      if (auto* all = PicturesOf(one); all && !all->IsEmpty())
+        pictures.emplace_back(n, all);
+  out.WriteInt(pictures.size());
+  for (auto& [n, all] : pictures) {
+    std::vector<VideoFrameRequestCallbackCollection::V8VideoFrameCallback*>
+        some;
+    for (auto& one : all->*Get(PictureList()))
+      if (!one->IsCancelled())
+        some.push_back(
+            static_cast<
+                VideoFrameRequestCallbackCollection::V8VideoFrameCallback*>(
+                one.Get()));
+    out.WriteInt(n);
+    out.WriteInt(all->*Get(PictureNext()));
+    out.WriteInt(some.size());
+    for (auto* one : some) {
+      out.WriteInt(one->Id());
+      to.Value((one->*Get(PictureCall()))->CallbackObject());
+    }
+  }
+  std::vector<std::tuple<Animation*, bool, MovePromise*>> waits;
+  for (auto* one : made)
+    if (IsKind(one, V8Animation::GetWrapperTypeInfo())) {
+      auto* its = static_cast<Animation*>(static_cast<EventTarget*>(one));
+      for (bool done : {false, true})
+        if (auto* promise =
+                (done ? its->*Get(MoveDone()) : its->*Get(MoveReady())).Get();
+            promise && PromiseAt(promise, state) >= 0)
+          waits.emplace_back(its, done, promise);
+    }
+  out.WriteInt(waits.size());
+  for (auto& [one, done, promise] : waits) {
+    to.Id(static_cast<ScriptWrappable*>(static_cast<EventTarget*>(one)));
+    out.WriteBool(done);
+    to.Value((promise->*Get(PromiseAll()))[PromiseAt(promise, state)].first.Get(
+        isolate));
+    for (auto& by : promise->*Get(PromiseBy()))
+      to.solvers.insert(by.Get());
+  }
 
   std::vector<std::tuple<ScriptWrappable*, NodeIteratorBase*, Node*, int>>
       walkers;
@@ -972,16 +1043,16 @@ void OpenLate(ScriptState* state,
     one->*Get(EventWhen()) = base::TimeTicks::Now() - base::Microseconds(age);
     if (says == 1)
       (static_cast<CustomEvent*>(one)->*Get(CustomSaid()))
-          .Set(isolate, values[said]);
+          .SetAcrossWorld(isolate, values[said]);
     if (says == 3)
       (static_cast<ErrorEvent*>(one)->*Get(ErrorSaid()))
-          .Set(isolate, values[said]);
+          .SetAcrossWorld(isolate, values[said]);
     if (says == 4)
       (static_cast<PopStateEvent*>(one)->*Get(StateSaid()))
-          .Set(isolate, values[said]);
+          .SetAcrossWorld(isolate, values[said]);
     if (says == 2) {
       auto* message = static_cast<MessageEvent*>(one);
-      (message->*Get(MessageSaid())).Set(isolate, values[said]);
+      (message->*Get(MessageSaid())).SetAcrossWorld(isolate, values[said]);
       auto& kind = message->*Get(MessageKind());
       kind = static_cast<std::remove_reference_t<decltype(kind)>>(1);
       message->*Get(MessageNew()) = false;
@@ -1075,7 +1146,7 @@ void OpenLate(ScriptState* state,
       (static_cast<PerformanceMeasure*>(one)->*Get(MeasureSaid()))
           .insert(state, TraceWrapperV8Reference<v8::Value>(isolate, value));
   }
-  OpenStreams(state, in, values);
+  OpenStreams(state, window, in, values);
   for (int n = TakeInt(in); n > 0; --n) {
     auto one = call();
     auto promise = value();
@@ -1089,6 +1160,41 @@ void OpenLate(ScriptState* state,
           .Reset(isolate, promise.As<v8::Promise::Resolver>());
   }
   OpenPlaces(window, in, values);
+  for (int n = TakeInt(in); n > 0; --n) {
+    auto* on = To<HTMLVideoElement>(nodes[TakeInt(in)].Get());
+    const int after = TakeInt(in);
+    VideoFrameCallbackRequesterImpl::From(*on);
+    auto* all = PicturesOf(on);
+    for (int m = TakeInt(in); m > 0; --m) {
+      all->*Get(PictureNext()) = TakeInt(in) - 1;
+      VideoFrameCallbackRequesterImpl::requestVideoFrameCallback(
+          *on, V8VideoFrameRequestCallback::Create(call()));
+    }
+    all->*Get(PictureNext()) = after;
+  }
+  for (int n = TakeInt(in); n > 0; --n) {
+    ScriptWrappable* one = NativeOf(TakeInt(in));
+    bool done;
+    CHECK(in.ReadBool(&done));
+    auto was = value();
+    if (!one)
+      continue;
+    auto* its = static_cast<Animation*>(static_cast<EventTarget*>(one));
+    if (done)
+      its->finished(state);
+    else
+      its->ready(state);
+    auto* promise =
+        (done ? its->*Get(MoveDone()) : its->*Get(MoveReady())).Get();
+    if (const int at = promise ? PromiseAt(promise, state) : -1; at >= 0)
+      (promise->*Get(PromiseAll()))[at].first.Reset(isolate,
+                                                    was.As<v8::Promise>());
+    if (promise)
+      for (auto& by : promise->*Get(PromiseBy()))
+        if (by->GetScriptState() == state)
+          (by.Get()->*Get(SolverOf()))
+              .Reset(isolate, was.As<v8::Promise::Resolver>());
+  }
   for (int n = TakeInt(in); n > 0; --n) {
     const int id = TakeInt(in);
     Node* root = nodes[TakeInt(in)];

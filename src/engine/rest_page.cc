@@ -263,6 +263,27 @@
 #include "third_party/blink/renderer/modules/service_worker/service_worker_container.h"
 #include "third_party/blink/renderer/modules/wake_lock/wake_lock_sentinel.h"
 #include "third_party/blink/renderer/core/scheduler/idle_deadline.h"
+#include "third_party/blink/renderer/core/html/media/html_video_element.h"
+#include "third_party/blink/renderer/bindings/modules/v8/v8_video_frame_request_callback.h"
+#include "third_party/blink/renderer/modules/video_rvfc/video_frame_request_callback_collection.h"
+#include "third_party/blink/renderer/modules/video_rvfc/video_frame_callback_requester_impl.h"
+#include "third_party/blink/renderer/core/streams/readable_byte_stream_controller.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_security_policy_violation_event_init.h"
+#include "third_party/blink/renderer/core/frame/csp/csp_violation_report_body.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_animation.h"
+#include "third_party/blink/renderer/core/html/track/text_track_cue_list.h"
+#include "third_party/blink/renderer/core/html/media/media_error.h"
+#include "third_party/blink/renderer/platform/media/web_media_player_impl.h"
+#include "third_party/blink/renderer/modules/mediasource/same_thread_media_source_attachment.h"
+#include "third_party/blink/renderer/modules/mediasource/attachment_creation_pass_key_provider.h"
+#include "third_party/blink/renderer/core/fileapi/url_file_api.h"
+#include "third_party/blink/renderer/modules/mediasource/url_media_source.h"
+#include "third_party/blink/renderer/modules/mediasource/source_buffer_list.h"
+#include "third_party/blink/renderer/modules/mediasource/source_buffer.h"
+#include "third_party/blink/renderer/modules/mediasource/same_thread_media_source_tracer.h"
+#include "third_party/blink/renderer/modules/mediasource/media_source_registry_impl.h"
+#include "third_party/blink/renderer/modules/mediasource/media_source.h"
+#include "third_party/blink/renderer/core/html/media/media_source_attachment.h"
 #include "third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.h"
 #include "third_party/blink/renderer/core/dom/tree_walker.h"
 #include "third_party/blink/renderer/core/dom/node_iterator.h"
@@ -506,6 +527,8 @@ TimedOnes& TimedBefore() {
 bool WasTimed(const Element* element) {
   return element && TimedBefore().Contains(element);
 }
+
+Node* FilmNode(int n);
 
 int FlowAsks(v8::Isolate*,
              StreamAlgorithm*,
@@ -786,6 +809,9 @@ void GetCall(const v8::FunctionCallbackInfo<v8::Value>& info) {
     info.GetReturnValue().Set(native->ToV8(state));
 }
 
+ScriptState* Ours(LocalFrame*);
+int TakeInt(base::PickleIterator&);
+#include "engine/rest_feed.inc"
 #include "engine/rest_make.inc"
 
 #include "engine/rest_kinds.inc"
@@ -904,8 +930,11 @@ struct Tree {
                   element->GetLayoutBox()->GetScrollableArea()
               ? element->GetLayoutBox()->GetScrollableArea()->GetScrollOffset()
               : ScrollOffset();
-      out.WriteDouble(at.y());
-      out.WriteDouble(at.x());
+      const double zoom = element->GetLayoutBox() && element->GetComputedStyle()
+                              ? element->GetComputedStyle()->EffectiveZoom()
+                              : 1;
+      out.WriteDouble(at.y() / zoom);
+      out.WriteDouble(at.x() / zoom);
       auto* control = ListedElement::From(*element);
       FormControlState form =
           control && control->ClassSupportsStateRestore() &&
@@ -996,6 +1025,7 @@ struct Opened {
   std::vector<int> away;
   STACK_ALLOCATED_IGNORE("") base::PickleIterator scopes;
   STACK_ALLOCATED_IGNORE("") base::PickleIterator moves;
+  std::vector<Persistent<HTMLMediaElement>> films;
   std::vector<int> contexts, owners;
   std::map<int, Persistent<HTMLIFrameElement>> stand_ins;
   std::vector<v8::Global<v8::Object>> tasks;
@@ -1125,9 +1155,16 @@ ScriptWrappable* NativeOf(int id) {
         return GlobalCrypto::crypto(*window);
       case 10:
         return window->external();
-      case 11:
-        return static_cast<EventTarget*>(
-            ScreenScreenOrientation::orientation(*window->screen()));
+      case 11: {
+        static base::NoDestructor<Persistent<
+            GCedHeapHashMap<Member<LocalDOMWindow>, Member<ScreenOrientation>>>>
+            all(MakeGarbageCollected<GCedHeapHashMap<
+                    Member<LocalDOMWindow>, Member<ScreenOrientation>>>());
+        auto& one = (*all)->insert(window, nullptr).stored_value->value;
+        if (!one)
+          one = MakeGarbageCollected<ScreenOrientation>(window);
+        return static_cast<EventTarget*>(one.Get());
+      }
       default:
         return nullptr;
     }
@@ -1443,7 +1480,11 @@ struct Asked {
 int g_credentials = 0;
 
 int Ending(const std::string& name) {
-  return name == "Window.fetch" ? 1
+  return name == "Window.fetch" || name == "Response.text" ||
+                 name == "Response.json" || name == "Response.blob" ||
+                 name == "Response.arrayBuffer" || name == "Response.bytes" ||
+                 name == "Response.formData"
+             ? 1
          : name == "CredentialsContainer.get" ||
                  name == "PresentationRequest.reconnect" ||
                  name == "PushManager.subscribe"
@@ -1942,6 +1983,7 @@ void KeepNow(LocalDOMWindow* window) {
     }
     for (size_t n = 0; n < gone_windows.size(); ++n)
       keeping.ids[gone_windows[n]->location()] = kLostPlace + n;
+    KeepFilms(tree.nodes, papers, out);
     out.WriteBytes(tree.out.payload_bytes());
     for (size_t r = 0; r < realms.size(); ++r) {
       keeping.ids[static_cast<ScriptWrappable*>(
@@ -1954,20 +1996,26 @@ void KeepNow(LocalDOMWindow* window) {
                      ToWrapperTypeInfo(one.first)->interface_name) ==
                      "TrustedTypePolicyFactory";
         });
-        realms[r].singles = {
-            its->location(),
-            its->navigator(),
-            its->history(),
-            its->screen(),
-            DOMWindowPerformance::performance(*its),
-            nullptr,
-            &its->document()->implementation(),
-            nullptr,
-            rules == others.end() ? nullptr : rules->first,
-            GlobalCrypto::crypto(*its),
-            its->external(),
-            static_cast<EventTarget*>(
-                ScreenScreenOrientation::orientation(*its->screen()))};
+        realms[r].singles = {its->location(),
+                             its->navigator(),
+                             its->history(),
+                             its->screen(),
+                             DOMWindowPerformance::performance(*its),
+                             nullptr,
+                             &its->document()->implementation(),
+                             nullptr,
+                             rules == others.end() ? nullptr : rules->first,
+                             GlobalCrypto::crypto(*its),
+                             its->external(),
+                             nullptr};
+        auto turns = std::ranges::find_if(others, [&](const auto& one) {
+          return static_cast<size_t>(one.second) == r &&
+                 std::string_view(
+                     ToWrapperTypeInfo(one.first)->interface_name) ==
+                     "ScreenOrientation";
+        });
+        if (turns != others.end())
+          realms[r].singles.back() = turns->first;
       } else
         realms[r].singles = Singles(realms[r].window);
       for (size_t n = 0; n < realms[r].singles.size(); ++n)
@@ -2047,7 +2095,21 @@ void KeepNow(LocalDOMWindow* window) {
 
     for (size_t r = 0; r < realms.size(); ++r) {
       auto& made = realms[r].made;
-      if (made.empty()) {
+
+      const bool more =
+          !realms[r].gone &&
+          (std::ranges::any_of(
+               realms[r].window->document()->Timeline().GetAnimations(),
+               [](auto& one) {
+                 return one && !one->IsCSSAnimation() &&
+                        !one->IsCSSTransition();
+               }) ||
+           std::ranges::any_of(tree.nodes, [&](Node* node) {
+             auto* one = DynamicTo<HTMLMediaElement>(node);
+             return one && one->GetDocument().domWindow() == realms[r].window &&
+                    (one->*Get(TracksOf()));
+           }));
+      if (made.empty() && !more) {
         Put(out, String("[]"));
         continue;
       }
@@ -2081,7 +2143,7 @@ void KeepNow(LocalDOMWindow* window) {
           v8::JSON::Parse(there, said.As<v8::String>())
               .ToLocalChecked()
               .As<v8::Array>();
-      for (uint32_t n = 0; n < made.size(); ++n)
+      for (uint32_t n = 0; n < parsed->Length(); ++n)
         if (parsed->Get(there, n).ToLocalChecked()->IsNull())
           keeping.strange.Add();
       Put(out, ToCoreString(isolate, said.As<v8::String>()));
@@ -2163,8 +2225,9 @@ void KeepNow(LocalDOMWindow* window) {
       KeepTimers(realm.window, late.out, values);
       const ScrollOffset at =
           realm.window->GetFrame()->View()->LayoutViewport()->GetScrollOffset();
-      late.out.WriteDouble(at.x());
-      late.out.WriteDouble(at.y());
+      const double zoom = realm.window->GetFrame()->LayoutZoomFactor();
+      late.out.WriteDouble(at.x() / zoom);
+      late.out.WriteDouble(at.y() / zoom);
     }
     late.out.WriteBool(window->document()->hidden());
     std::vector<std::tuple<int, int, int>> follow;
@@ -2654,6 +2717,12 @@ void OpenMakers(ScriptState* state) {
             isolate, page.values[at + n].Get(isolate).As<v8::Function>()));
 }
 
+Node* FilmNode(int n) {
+  return Saved().nodes && n < static_cast<int>(Saved().nodes->size())
+             ? Saved().nodes->at(n).Get()
+             : nullptr;
+}
+
 void OpenRest();
 
 void OpenOthers() {
@@ -2707,7 +2776,9 @@ void OpenOthers() {
   v8::Isolate* isolate = document.GetExecutionContext()->GetIsolate();
   v8::HandleScope scope(isolate);
   for (int r = 0; r < page.realms; ++r) {
-    if (page.texts[r] == "[]")
+    if (page.texts[r] == "[]" &&
+        std::ranges::none_of(FilmPlaces(),
+                             [&](const auto& one) { return one.paper == r; }))
       continue;
     ScriptForbiddenScope::AllowUserAgentScript allowed;
     ScriptState* ours = Ours(page.windows->at(r)->GetFrame());
@@ -2817,6 +2888,8 @@ void OpenPapers() {
       csp->BindToDelegate(its->GetContentSecurityPolicyDelegate());
     }
     document->RemoveChildren();
+    if (n < page.realms && document->domWindow())
+      OpenFilmsOf(n, document->domWindow());
     ScriptForbiddenScope no_script;
     ReadNode(*document, in, document);
 
@@ -2862,6 +2935,7 @@ void OpenPage(LocalDOMWindow* window) {
   }
   for (int n = TakeInt(in); n > 0; --n)
     page.away.push_back(TakeInt(in));
+  OpenFilms(in);
   page.documents = TakeInt(in);
   OpenPapers();
 }
@@ -3157,8 +3231,9 @@ void OpenRest() {
     CHECK(in.ReadDouble(&x) && in.ReadDouble(&y));
     window->document()->UpdateStyleAndLayout(DocumentUpdateReason::kUnknown);
     window->GetFrame()->View()->LayoutViewport()->SetScrollOffset(
-        ScrollOffset(x, y), mojom::blink::ScrollType::kProgrammatic,
-        cc::ScrollSourceType::kNone);
+        ScrollOffset(x * window->GetFrame()->LayoutZoomFactor(),
+                     y * window->GetFrame()->LayoutZoomFactor()),
+        mojom::blink::ScrollType::kProgrammatic, cc::ScrollSourceType::kNone);
   }
   for (const auto& one : page.scrolled) {
     auto* element = To<Element>(page.nodes->at(one.id).Get());
@@ -3171,6 +3246,14 @@ void OpenRest() {
     auto moves = page.moves;
     OpenMoves(moves);
   }
+  for (auto& one : page.films)
+    page.windows->at(0)
+        ->GetTaskRunner(TaskType::kDOMManipulation)
+        ->PostTask(
+            FROM_HERE,
+            BindOnce([](HTMLMediaElement* one) { std::ignore = one->Play(); },
+                     WrapPersistent(one.Get())));
+  page.films.clear();
   if (bool hid;
       in.ReadBool(&hid) && hid != page.windows->at(0)->document()->hidden())
     for (int r = 0; r < page.realms; ++r)
@@ -3280,6 +3363,40 @@ void RestPage(WebLocalFrame* frame,
   AwaitEnd(window, 0);
 }
 
+void KeepFeed(SourceBuffer* to,
+              int kind,
+              double offset,
+              double from,
+              double until,
+              int mode,
+              base::span<const uint8_t> data,
+              const String& type) {
+  if (!IsMainThread())
+    return;
+  if (kind == 4) {
+    auto* feed = MakeGarbageCollected<Feed>();
+    feed->type = type.IsNull() ? g_empty_string : type;
+    Feeds().Set(to, feed);
+    return;
+  }
+  auto at = Feeds().find(to);
+  if (at == Feeds().end() || at->value->lost)
+    return;
+  Feed* feed = at->value;
+  size_t all = data.size();
+  for (auto& one : Feeds())
+    all += one.value->size;
+  if (all > kFilm) {
+    feed->lost = true;
+    feed->steps = {};
+    feed->size = 0;
+    return;
+  }
+  feed->size += data.size();
+  feed->steps.push_back({kind, offset, from, until, mode,
+                         std::string(base::as_string_view(data)), type});
+}
+
 bool Hushes(Node* node, const Event& event) {
   LocalDOMWindow* window = node->GetDocument().domWindow();
   if (window && IsWaking(window))
@@ -3300,18 +3417,19 @@ bool Hushes(Node* node, const Event& event) {
          "waiting"});
     const bool begins =
         type == event_type_names::kPlay || type == event_type_names::kPlaying;
-    const bool over =
-        type == event_type_names::kError ||
-        base::TimeTicks::Now() - one->since > base::Seconds(10) ||
-        (type == event_type_names::kTimeupdate &&
-         media->getReadyState() >= one->ready && !media->seeking());
-    if (over)
+    const auto now = base::TimeTicks::Now();
+    if (one->settled.is_null() && media->getReadyState() >= one->ready &&
+        !media->seeking())
+      one->settled = now;
+
+    if (type == event_type_names::kError ||
+        now - one->since > base::Seconds(10) ||
+        (!one->settled.is_null() &&
+         now - one->settled > base::Milliseconds(300))) {
       all.erase(at);
-    else if (type == event_type_names::kCanplaythrough ||
-             (one->plays && type == event_type_names::kPlaying))
-      all.erase(at);
-    return type != event_type_names::kError &&
-           (again->contains(type.Utf8()) || (begins && one->plays));
+      return false;
+    }
+    return again->contains(type.Utf8()) || (begins && one->plays);
   }
   if (type != event_type_names::kLoad && type != event_type_names::kError)
     return false;
