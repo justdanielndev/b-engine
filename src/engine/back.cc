@@ -30,6 +30,7 @@
 #include "engine/host.h"
 #include "engine/link.mojom.h"
 #include "engine/mirror.h"
+#include "engine/profile.h"
 #include "engine/screens.h"
 #include "engine/sent.h"
 #include "engine/serve.h"
@@ -178,6 +179,7 @@ class Door : public mojom::Back {
         TellFacts(tab, 0);
       }
       AskAll();
+      Downloads::TellAll();
     }
   }
 

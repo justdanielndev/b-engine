@@ -108,11 +108,13 @@ class Downloads : public content::DownloadManagerDelegate,
       override;
 
   static void Do(EngineRequest id, EngineDownloadAction action);
+  static void TellAll();
 
  private:
   using Items = std::map<EngineRequest, raw_ptr<download::DownloadItem>>;
 
   static Items& All();
+  static void Tell(EngineRequest id, download::DownloadItem* item);
   EngineRequest IdOf(download::DownloadItem* item);
 
   void OnDownloadUpdated(download::DownloadItem* item) override;

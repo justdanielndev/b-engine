@@ -273,6 +273,7 @@ typedef struct {
   int64_t received;
   int64_t total;
   EngineDownloadState state;
+  bool secret;
 } EngineDownload;
 
 typedef struct {
@@ -402,7 +403,10 @@ typedef struct {
                           EngineRequest request,
                           EngineText site,
                           EngineText id);
-  void (*_Nonnull visited)(EngineText link, EngineText site, EngineText frame);
+  void (*_Nonnull visited)(EngineText link,
+                           EngineText site,
+                           EngineText frame,
+                           EngineText page);
   void (*_Nonnull said)(EngineTab tab,
                         EngineRequest script,
                         EngineRequest page,

@@ -161,6 +161,7 @@ constexpr base::TimeDelta kLongestKept = base::Seconds(2);
 constexpr base::TimeDelta kLongestPlace = base::Milliseconds(500);
 constexpr base::TimeDelta kLongestBack = base::Milliseconds(160);
 constexpr base::TimeDelta kSettled = base::Milliseconds(1100);
+constexpr int kMostUnasked = 3;
 
 bool Refused(int error) {
   constexpr int kBroken[] = {net::ERR_FAILED,
@@ -1318,6 +1319,9 @@ void Tab::Guard(const GURL& url) {
 }
 
 void Tab::DidStartNavigation(content::NavigationHandle* handle) {
+  if (handle->IsInPrimaryMainFrame() && !handle->IsRendererInitiated()) {
+    pestered_ = 0;
+  }
   if (handle->IsInPrimaryMainFrame() && !handle->IsSameDocument() &&
       Routes::Get().Has(
           handle->GetURL(),
@@ -1589,6 +1593,14 @@ void Tab::Afresh(bool barred) {
                      &Tab::Turn, base::Unretained(this),
                      contents_->GetPrimaryMainFrame()->GetWeakDocumentPtr()));
   }
+}
+
+bool Tab::Pesters() {
+  if (touched_at_ >= pestered_at_) {
+    pestered_ = 0;
+  }
+  pestered_at_ = base::TimeTicks::Now();
+  return ++pestered_ > kMostUnasked;
 }
 
 void Tab::Turn(content::WeakDocumentPtr page) {

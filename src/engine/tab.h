@@ -79,6 +79,7 @@ class Tab : public content::WebContentsDelegate,
   void StopSearch();
   void Lock(bool on);
   void Afresh(bool barred);
+  bool Pesters();
   bool Pick(bool on);
   void PopupBlocked() { Changed(EnginePopup); }
   void ShowBadge(std::string text);
@@ -297,6 +298,8 @@ class Tab : public content::WebContentsDelegate,
   int rescues_ = 0;
   base::TimeTicks arrived_at_;
   base::TimeTicks pressed_at_;
+  base::TimeTicks pestered_at_;
+  int pestered_ = 0;
   SkBitmap shot_;
   GURL shot_of_;
   base::TimeTicks shot_at_;

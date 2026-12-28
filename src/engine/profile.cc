@@ -477,8 +477,19 @@ void Downloads::Do(EngineRequest id, EngineDownloadAction action) {
 }
 
 void Downloads::OnDownloadUpdated(download::DownloadItem* item) {
-  const EngineRequest id = IdOf(item);
-  if (!id || item->GetTargetFilePath().empty()) {
+  if (const EngineRequest id = IdOf(item)) {
+    Tell(id, item);
+  }
+}
+
+void Downloads::TellAll() {
+  for (const auto& [id, item] : All()) {
+    Tell(id, item);
+  }
+}
+
+void Downloads::Tell(EngineRequest id, download::DownloadItem* item) {
+  if (item->GetTargetFilePath().empty()) {
     return;
   }
   EngineDownloadState state = EngineDownloadRunning;
@@ -495,9 +506,11 @@ void Downloads::OnDownloadUpdated(download::DownloadItem* item) {
       state = EngineDownloadCancelled;
       break;
     default:
-      state = EngineDownloadFailed;
+      state = item->CanResume() ? EngineDownloadPaused : EngineDownloadFailed;
       break;
   }
+  content::BrowserContext* context =
+      content::DownloadItemUtils::GetBrowserContext(item);
   const std::string file = item->GetTargetFilePath().value();
   const std::string address = item->GetURL().spec();
   const EngineDownload download = {id,
@@ -505,7 +518,8 @@ void Downloads::OnDownloadUpdated(download::DownloadItem* item) {
                                    Text(address),
                                    item->GetReceivedBytes(),
                                    item->GetTotalBytes(),
-                                   state};
+                                   state,
+                                   context && context->IsOffTheRecord()};
   Host().download(&download);
 }
 
@@ -559,7 +573,8 @@ bool Downloads::DetermineDownloadTarget(
   const bool inside = !frame || frame->GetParentOrOuterDocument();
   EngineTab tab =
       Tab::IdOf(content::DownloadItemUtils::GetWebContents(item));
-  if (!tab) {
+  Tab* found = Tab::Find(tab);
+  if (!found || (!item->HasUserGesture() && found->Pesters())) {
     std::move(finish).Run(false, std::string());
     return true;
   }

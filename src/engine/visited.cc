@@ -82,7 +82,8 @@ void Visited::Committed(content::NavigationHandle* handle) {
       Add(link);
       const std::string site = link.top_level_site.Serialize();
       const std::string frame = link.frame_origin.Serialize();
-      Host().visited(Text(link.link_url.spec()), Text(site), Text(frame));
+      Host().visited(Text(link.link_url.spec()), Text(site), Text(frame),
+                     Text(url.spec()));
     }
   }
 }
