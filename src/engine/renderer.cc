@@ -173,6 +173,20 @@ class DrawingsHere : public mojom::Drawings {
     std::move(callback).Run(Drawing::All(), Worker::All());
   }
 
+  void Release() override {
+    main_->PostTask(FROM_HERE, base::BindOnce([]() {
+                      if (auto* isolate = v8::Isolate::TryGetCurrent()) {
+                        isolate->LowMemoryNotification();
+                      }
+                      for (LetGo let_go : {g_canvases_let_go.load(),
+                                           g_films_let_go.load()}) {
+                        if (let_go) {
+                          let_go();
+                        }
+                      }
+                    }));
+  }
+
   void Prove(ProveCallback callback) override {
     main_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&Works),
                                       std::move(callback));

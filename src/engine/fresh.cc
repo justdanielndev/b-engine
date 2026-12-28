@@ -62,6 +62,8 @@ constexpr base::TimeDelta kWatch = base::Minutes(1);
 constexpr base::TimeDelta kLongestTrust = base::Hours(12);
 constexpr base::TimeDelta kPause = base::Seconds(2);
 constexpr base::TimeDelta kLongPause = base::Minutes(1);
+constexpr base::TimeDelta kFirstWait = base::Seconds(10);
+constexpr base::TimeDelta kLongestWait = base::Hours(1);
 constexpr int kMostEarly = 3;
 
 class Round : public base::SupportsUserData::Data {
@@ -369,6 +371,7 @@ void Fresh::Take() {
   good_ = false;
   early_ = 0;
   cut_ = base::TimeTicks();
+  released_ = base::TimeTicks();
   ++round_;
   Renew();
 }
@@ -669,8 +672,30 @@ void Fresh::CutPictures() {
   }
 }
 
+void Fresh::Release() {
+  const base::TimeTicks now = base::TimeTicks::Now();
+  if (!released_.is_null() && now - released_ < wait_) {
+    return;
+  }
+  wait_ = released_.is_null() ? kFirstWait : std::min(2 * wait_, kLongestWait);
+  released_ = now;
+  for (auto host = content::RenderProcessHost::AllHostsIterator();
+       !host.IsAtEnd(); host.Advance()) {
+    if (host.GetCurrentValue()->IsInitializedAndNotDead()) {
+      mojo::Remote<mojom::Drawings> drawings;
+      host.GetCurrentValue()->BindReceiver(
+          drawings.BindNewPipeAndPassReceiver());
+      drawings->Release();
+    }
+  }
+}
+
 void Fresh::PicturesCounted(uint32_t drawings, uint32_t workers) {
-  if (drawings || program_.empty()) {
+  if (program_.empty()) {
+    return;
+  }
+  if (drawings) {
+    Release();
     return;
   }
   cut_ = base::TimeTicks::Now();

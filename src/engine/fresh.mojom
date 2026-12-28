@@ -2,5 +2,6 @@ module engine.mojom;
 
 interface Drawings {
   Count() => (uint32 drawings, uint32 workers);
+  Release();
   Prove() => (bool good);
 };

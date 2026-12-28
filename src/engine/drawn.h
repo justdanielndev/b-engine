@@ -23,6 +23,11 @@ class Counted {
   static inline std::atomic<uint32_t> all_ = 0;
 };
 
+using LetGo = void (*)();
+
+inline std::atomic<LetGo> g_canvases_let_go = nullptr;
+inline std::atomic<LetGo> g_films_let_go = nullptr;
+
 using Drawing = Counted<Kind::kDrawing>;
 using Worker = Counted<Kind::kWorker>;
 using Load = Counted<Kind::kLoad>;

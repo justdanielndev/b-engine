@@ -92,6 +92,7 @@ class Fresh : public content::RenderProcessHostObserver,
   void Flush();
   void CutPictures();
   void PicturesCounted(uint32_t drawings, uint32_t workers);
+  void Release();
   void Failed(const content::ChildProcessData& data);
   bool Again() const;
 
@@ -115,6 +116,8 @@ class Fresh : public content::RenderProcessHostObserver,
   bool busy_ = false;
   bool pictures_first_ = false;
   base::TimeTicks cut_;
+  base::TimeTicks released_;
+  base::TimeDelta wait_;
   std::map<content::ChildProcessId, Life> lives_;
   base::OneShotTimer slow_;
   CountedCallback count_;

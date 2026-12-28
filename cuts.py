@@ -1157,12 +1157,25 @@ void WebRequestEventRouter::ResolvePendingTarget(
     ],
     'third_party/blink/renderer/modules/canvas/canvas2d/'
     'base_rendering_context_2d.cc': [
-        ('#include "base/check.h"\n',
-         '#include "base/check.h"\n'
-         '#include "engine/drawn.h"\n'),
-        ('  bool resource_is_lost_ = false;\n',
-         '  bool resource_is_lost_ = false;\n'
-         '  engine::Drawing counted_;\n'),
+        ('  image_pool_.reset();\n'
+         '  resource_.reset();\n',
+         '  image_pool_.reset();\n'
+         '  counted_.reset();\n'
+         '  resource_.reset();\n'),
+        ('      base::MakeRefCounted<base::RefCountedData<bool>>(true);\n'
+         '\n'
+         '  resource_ = NewOrRecycledResource();\n',
+         '      base::MakeRefCounted<base::RefCountedData<bool>>(true);\n'
+         '  counted_.emplace();\n'
+         '\n'
+         '  resource_ = NewOrRecycledResource();\n'),
+        ('  CreateSoftwareSurface();\n'
+         '  if (!surface_) {\n'
+         '    ResetSharedImagePool();\n',
+         '  counted_.emplace();\n'
+         '  CreateSoftwareSurface();\n'
+         '  if (!surface_) {\n'
+         '    ResetSharedImagePool();\n'),
         ('  if (snapshot) {\n'
          '    gfx::Rect snapshot_rect{snapshot->Size()};\n',
          '  const bool partly = snapshot && '
@@ -2088,6 +2101,67 @@ void WebRequestEventRouter::ResolvePendingTarget(
          '#include "third_party/blink/public/platform/'
          'browser_interface_broker_proxy.h"\n'),
     ],
+    'third_party/blink/renderer/platform/graphics/'
+    'canvas_hibernation_handler.h': [
+        ('  void InitiateHibernationIfNecessary();\n',
+         '  void InitiateHibernationIfNecessary();\n'
+         '  static void LetGo();\n'),
+        ('  uint64_t epoch_ = 0;\n',
+         '  uint64_t epoch_ = 0;\n'
+         '  bool now_ = false;\n'),
+    ],
+    'third_party/blink/renderer/platform/graphics/'
+    'canvas_hibernation_handler.cc': [
+        ('CanvasHibernationHandler::CanvasHibernationHandler(Delegate& delegate)\n'
+         '    : delegate_(&delegate) {}\n',
+         'namespace {\n'
+         '\n'
+         'std::set<CanvasHibernationHandler*>& Canvases() {\n'
+         '  static base::NoDestructor<std::set<CanvasHibernationHandler*>> all;\n'
+         '  return *all;\n'
+         '}\n'
+         '\n'
+         '}\n'
+         '\n'
+         'CanvasHibernationHandler::CanvasHibernationHandler(Delegate& delegate)\n'
+         '    : delegate_(&delegate) {\n'
+         '  Canvases().insert(this);\n'
+         '  engine::g_canvases_let_go = '
+         '&CanvasHibernationHandler::LetGo;\n'
+         '}\n'
+         '\n'
+         'void CanvasHibernationHandler::LetGo() {\n'
+         '  for (CanvasHibernationHandler* one : '
+         'std::vector<CanvasHibernationHandler*>(\n'
+         '           Canvases().begin(), Canvases().end())) {\n'
+         '    if (!Canvases().contains(one) || !one->delegate_ || '
+         'one->IsHibernating()) {\n'
+         '      continue;\n'
+         '    }\n'
+         '    ++one->epoch_;\n'
+         '    one->now_ = true;\n'
+         '    one->Hibernate(base::MemoryReductionTaskContext::kDelayExpired,\n'
+         '                   base::TimeDelta());\n'
+         '    one->now_ = false;\n'
+         '  }\n'
+         '}\n'),
+        ('CanvasHibernationHandler::~CanvasHibernationHandler() {\n',
+         'CanvasHibernationHandler::~CanvasHibernationHandler() {\n'
+         '  Canvases().erase(this);\n'),
+        ('  if (!delegate_->IsBackingAccelerated()) {\n',
+         '  if (!now_ && !delegate_->IsBackingAccelerated()) {\n'),
+        ('#include "base/feature_list.h"\n',
+         '#include <set>\n'
+         '#include <vector>\n'
+         '\n'
+         '#include "base/feature_list.h"\n'),
+        ('#include "base/rand_util.h"\n',
+         '#include "base/no_destructor.h"\n'
+         '#include "base/rand_util.h"\n'),
+        ('#include "cc/layers/texture_layer.h"\n',
+         '#include "cc/layers/texture_layer.h"\n'
+         '#include "engine/drawn.h"\n'),
+    ],
     'third_party/blink/renderer/platform/media/'
     'video_frame_compositor.h': [
         ('#include "cc/layers/surface_layer.h"\n',
@@ -2096,6 +2170,11 @@ void WebRequestEventRouter::ResolvePendingTarget(
         ('  scoped_refptr<media::VideoFrame> current_frame_;\n',
          '  scoped_refptr<media::VideoFrame> current_frame_;\n'
          '  std::optional<engine::Drawing> counted_;\n'),
+        ('  bool IsClientSinkAvailable();\n',
+         '  bool IsClientSinkAvailable();\n'
+         '  static void LetGo();\n'
+         '  void Swap(scoped_refptr<media::VideoFrame> old,\n'
+         '            scoped_refptr<media::VideoFrame> copy);\n'),
     ],
     'third_party/blink/renderer/platform/media/'
     'video_frame_compositor.cc': [
@@ -2106,6 +2185,96 @@ void WebRequestEventRouter::ResolvePendingTarget(
          '      current_frame_->HasMappableSharedImage()) {\n'
          '    counted_.emplace();\n'
          '  }\n'),
+        ('      submitter_(std::move(submitter)) {\n',
+         '      submitter_(std::move(submitter)) {\n'
+         '  {\n'
+         '    base::AutoLock lock(Films::Get().lock);\n'
+         '    Films::Get().all[this] = weak_ptr_factory_.GetWeakPtr();\n'
+         '  }\n'
+         '  engine::g_films_let_go = &VideoFrameCompositor::LetGo;\n'),
+        ('VideoFrameCompositor::~VideoFrameCompositor() {\n',
+         'void VideoFrameCompositor::LetGo() {\n'
+         '  auto context = SharedGpuContext::ContextProviderWrapper();\n'
+         '  gpu::raster::RasterInterface* raster =\n'
+         '      context ? context->ContextProvider().RasterInterface() : nullptr;\n'
+         '  if (!raster) {\n'
+         '    return;\n'
+         '  }\n'
+         '  struct Held {\n'
+         '    base::WeakPtr<VideoFrameCompositor> film;\n'
+         '    scoped_refptr<base::SingleThreadTaskRunner> runner;\n'
+         '    scoped_refptr<media::VideoFrame> frame;\n'
+         '  };\n'
+         '  std::vector<Held> held;\n'
+         '  {\n'
+         '    base::AutoLock lock(Films::Get().lock);\n'
+         '    for (const auto& [film, weak] : Films::Get().all) {\n'
+         '      base::AutoLock one(film->current_frame_lock_);\n'
+         '      if (film->current_frame_ && '
+         'film->current_frame_->HasSharedImage() &&\n'
+         '          !film->current_frame_->metadata().protected_video) {\n'
+         '        held.push_back({weak, film->task_runner_, '
+         'film->current_frame_});\n'
+         '      }\n'
+         '    }\n'
+         '  }\n'
+         '  for (Held& one : held) {\n'
+         '    if (auto copy = '
+         'media::ReadbackTextureBackedFrameToMemorySync(*one.frame,\n'
+         '                                                          '
+         '        raster)) {\n'
+         '      PostCrossThreadTask(\n'
+         '          *one.runner, FROM_HERE,\n'
+         '          CrossThreadBindOnce(&VideoFrameCompositor::Swap, one.film,\n'
+         '                              std::move(one.frame), '
+         'std::move(copy)));\n'
+         '    }\n'
+         '  }\n'
+         '}\n'
+         '\n'
+         'void VideoFrameCompositor::Swap(scoped_refptr<media::VideoFrame> old,\n'
+         '                                '
+         'scoped_refptr<media::VideoFrame> copy) {\n'
+         '  if (!rendering_ && GetCurrentFrame() == old) {\n'
+         '    PaintSingleFrame(std::move(copy), true);\n'
+         '  }\n'
+         '}\n'
+         '\n'
+         'VideoFrameCompositor::~VideoFrameCompositor() {\n'
+         '  {\n'
+         '    base::AutoLock lock(Films::Get().lock);\n'
+         '    Films::Get().all.erase(this);\n'
+         '  }\n'),
+        ('#include "base/synchronization/waitable_event.h"\n',
+         '#include <map>\n'
+         '#include <vector>\n'
+         '\n'
+         '#include "base/no_destructor.h"\n'
+         '#include "base/synchronization/waitable_event.h"\n'),
+        ('#include "media/base/video_frame.h"\n',
+         '#include "media/base/video_frame.h"\n'
+         '#include "media/base/video_util.h"\n'
+         '#include "third_party/blink/renderer/platform/graphics/'
+         'gpu/shared_gpu_context.h"\n'
+         '#include "third_party/blink/renderer/platform/graphics/'
+         'web_graphics_context_3d_provider_wrapper.h"\n'),
+        ('constexpr const char VideoFrameCompositor::kTracingCategory[];\n',
+         'constexpr const char VideoFrameCompositor::kTracingCategory[];\n'
+         '\n'
+         'namespace {\n'
+         '\n'
+         'struct Films {\n'
+         '  static Films& Get() {\n'
+         '    static base::NoDestructor<Films> films;\n'
+         '    return *films;\n'
+         '  }\n'
+         '\n'
+         '  base::Lock lock;\n'
+         '  std::map<VideoFrameCompositor*, '
+         'base::WeakPtr<VideoFrameCompositor>> all;\n'
+         '};\n'
+         '\n'
+         '}\n'),
     ],
     'content/browser/cookie_store/cookie_store_manager.h': [
         ('  void ListenToCookieChanges(network::mojom::NetworkContext* network_context,\n',
@@ -2143,6 +2312,15 @@ void WebRequestEventRouter::ResolvePendingTarget(
          '            base::Seconds(1));\n'
          '      },\n'
          '      weak_factory_.GetWeakPtr()));\n'),
+    ],
+    'third_party/blink/renderer/modules/canvas/canvas2d/'
+    'base_rendering_context_2d.h': [
+        ('#include "components/viz/common/gpu/raster_context_provider.h"\n',
+         '#include "components/viz/common/gpu/raster_context_provider.h"\n'
+         '#include "engine/drawn.h"\n'),
+        ('  std::unique_ptr<gpu::SharedImagePool<Resource>> image_pool_;\n',
+         '  std::unique_ptr<gpu::SharedImagePool<Resource>> image_pool_;\n'
+         '  std::optional<engine::Drawing> counted_;\n'),
     ],
     'services/network/BUILD.gn': [
         ('    deps += [ "//components/enterprise/platform_auth:'
