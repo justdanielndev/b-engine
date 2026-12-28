@@ -162,6 +162,8 @@ constexpr base::TimeDelta kLongestPlace = base::Milliseconds(500);
 constexpr base::TimeDelta kLongestBack = base::Milliseconds(160);
 constexpr base::TimeDelta kSettled = base::Milliseconds(1100);
 constexpr int kMostUnasked = 3;
+constexpr int kMostWished = 50;
+constexpr base::TimeDelta kWished = base::Seconds(10);
 
 bool Refused(int error) {
   constexpr int kBroken[] = {net::ERR_FAILED,
@@ -1600,7 +1602,9 @@ bool Tab::Pesters() {
     pestered_ = 0;
   }
   pestered_at_ = base::TimeTicks::Now();
-  return ++pestered_ > kMostUnasked;
+  const bool wished =
+      !touched_at_.is_null() && pestered_at_ - touched_at_ < kWished;
+  return ++pestered_ > (wished ? kMostWished : kMostUnasked);
 }
 
 void Tab::Turn(content::WeakDocumentPtr page) {
