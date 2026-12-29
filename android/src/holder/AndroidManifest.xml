@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="b.engine">
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <application android:zygotePreloadName="org.chromium.content_public.app.ZygotePreload" android:zygotePreloadNativeLib="libengine.so">
+        <service android:name="org.chromium.content.app.SandboxedProcessService0" android:process=":sandboxed_process0" android:useAppZygote="true" android:isolatedProcess="true" android:exported="false"/>
+        <service android:name="org.chromium.content.app.NativeOnlySandboxedProcessService0" android:nativeService="true" android:process=":sandboxed_process0" android:isolatedProcess="true" android:useAppZygote="true" android:exported="false">
+            <property android:name="android.app.PROPERTY_NATIVE_SERVICE_LIBRARY_NAME" android:value="libengine.so"/>
+            <property android:name="android.app.PROPERTY_NATIVE_SERVICE_FUNCTION_NAME" android:value="NativeChildProcessService_onCreate"/>
+        </service>
+        <service android:name="org.chromium.content.app.SandboxedGpuProcessService0" android:process=":sandboxed_gpu_process0" android:exported="false"/>
+        <service android:name="org.chromium.content.app.SandboxedProcessService1" android:process=":sandboxed_process1" android:isolatedProcess="true" android:exported="false"/>
+        <service android:name="org.chromium.content.app.NativeOnlySandboxedProcessService1" android:nativeService="true" android:process=":sandboxed_process1" android:isolatedProcess="true" android:exported="false">
+            <property android:name="android.app.PROPERTY_NATIVE_SERVICE_LIBRARY_NAME" android:value="libengine.so"/>
+            <property android:name="android.app.PROPERTY_NATIVE_SERVICE_FUNCTION_NAME" android:value="NativeChildProcessService_onCreate"/>
+        </service>
+        <service android:name="org.chromium.content.app.SandboxedGpuProcessService1" android:process=":sandboxed_gpu_process1" android:exported="false"/>
+        <service android:name="org.chromium.content.app.PrivilegedProcessService0" android:process=":privileged_process0" android:exported="false"/>
+        <service android:name="org.chromium.content.app.PrivilegedProcessService1" android:process=":privileged_process1" android:exported="false"/>
+        <service android:name="org.chromium.content.app.PrivilegedProcessService2" android:process=":privileged_process2" android:exported="false"/>
+        <service android:name="org.chromium.content.app.PrivilegedProcessService3" android:process=":privileged_process3" android:exported="false"/>
+        <service android:name="org.chromium.content.app.PrivilegedProcessService4" android:process=":privileged_process4" android:exported="false"/>
+        <meta-data android:name="org.chromium.content.browser.NUM_PRIVILEGED_SERVICES" android:value="5"/>
+        <meta-data android:name="org.chromium.content.browser.SMART_CLIP_PROVIDER" android:value="org.chromium.content.browser.SmartClipProvider"/>
+    </application>
+</manifest>

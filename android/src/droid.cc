@@ -1,0 +1,552 @@
+#include <jni.h>
+
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "base/android/apk_assets.h"
+#include "base/android/jni_android.h"
+#include "base/android/jni_array.h"
+#include "base/android/jni_string.h"
+#include "base/android/library_loader/library_loader_hooks.h"
+#include "base/android/scoped_java_ref.h"
+#include "base/base_switches.h"
+#include "base/command_line.h"
+#include "base/features.h"
+#include "base/files/file.h"
+#include "base/files/memory_mapped_file.h"
+#include "base/memory/ref_counted_memory.h"
+#include "base/metrics/record_histogram_checker.h"
+#include "base/metrics/statistics_recorder.h"
+#include "base/no_destructor.h"
+#include "base/posix/global_descriptors.h"
+#include "base/process/current_process.h"
+#include "components/cdm/common/android_cdm_registration.h"
+#include "components/cdm/common/widevine_drm_delegate_android.h"
+#include "components/input/native_web_keyboard_event.h"
+#include "content/public/app/content_jni_onload.h"
+#include "content/public/app/content_main.h"
+#include "content/public/app/content_main_delegate.h"
+#include "content/public/browser/android/compositor.h"
+#include "content/public/browser/browser_main_runner.h"
+#include "content/public/browser/eye_dropper.h"
+#include "content/public/browser/eye_dropper_listener.h"
+#include "content/public/browser/posix_file_descriptor_info.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_view_delegate.h"
+#include "content/public/common/cdm_info.h"
+#include "content/public/common/content_client.h"
+#include "content/public/common/content_descriptors.h"
+#include "content/public/common/content_switches.h"
+#include "content/public/renderer/content_renderer_client.h"
+#include "content/public/utility/content_utility_client.h"
+#include "engine/back.h"
+#include "engine/client.h"
+#include "engine/engine.h"
+#include "engine/floating.h"
+#include "engine/front.h"
+#include "engine/host.h"
+#include "engine/pane.h"
+#include "engine/renderer.h"
+#include "engine/sealed.h"
+#include "engine/sealed_files.h"
+#include "engine/speller.h"
+#include "engine/tab.h"
+#include "engine/trust.h"
+#include "media/base/android/media_drm_bridge_client.h"
+#include "net/base/network_anonymization_key.h"
+#include "net/http/http_cache.h"
+#include "net/ssl/client_cert_store.h"
+#include "services/device/public/cpp/geolocation/geolocation_system_permission_manager.h"
+#include "third_party/skia/include/core/SkBitmap.h"
+#include "ui/base/l10n/l10n_util.h"
+#include "ui/base/resource/resource_bundle.h"
+#include "ui/gfx/image/image.h"
+
+#include "engine/droid_jni/Engine_jni.h"
+
+namespace engine {
+namespace {
+
+using base::android::AttachCurrentThread;
+using base::android::ConvertJavaStringToUTF8;
+using base::android::ConvertUTF8ToJavaString;
+using base::android::JavaRef;
+using base::android::ScopedJavaLocalRef;
+
+constexpr int kPak = kContentIPCDescriptorMax + 1;
+
+constexpr char kOff[] =
+#include "engine/droid_off.inc"
+    ;
+constexpr char kOn[] =
+    "WebContentsDiscard,KeepHostResolverJobAliveForCache,"
+    "DnsTaskAllowPartialAddressResults,EarlyCookieLoadOnPreconnect,"
+    "PrioritizeMainFrameNavigationNetworkResponse";
+
+class Drm : public media::MediaDrmBridgeClient {
+ public:
+  media::MediaDrmBridgeDelegate* GetMediaDrmBridgeDelegate(
+      const std::vector<uint8_t>& system) override {
+    return system == widevine_.GetUUID() ? &widevine_ : nullptr;
+  }
+
+ private:
+  cdm::WidevineDrmDelegateAndroid widevine_;
+};
+
+class Resources : public content::ContentClient {
+ public:
+  void AddContentDecryptionModules(
+      std::vector<content::CdmInfo>* systems,
+      std::vector<media::CdmHostFilePath>*) override {
+    if (systems)
+      cdm::AddAndroidWidevineCdm(systems);
+  }
+  media::MediaDrmBridgeClient* GetMediaDrmBridgeClient() override {
+    return new Drm;
+  }
+  void AddAdditionalSchemes(Schemes* schemes) override { AddSchemes(schemes); }
+  std::u16string GetLocalizedString(int id) override {
+    return l10n_util::GetStringUTF16(id);
+  }
+  std::string_view GetDataResource(int id,
+                                   ui::ResourceScaleFactor scale) override {
+    return ui::ResourceBundle::GetSharedInstance().GetRawDataResourceForScale(
+        id, scale);
+  }
+  scoped_refptr<base::RefCountedMemory> GetDataResourceBytes(int id) override {
+    return ui::ResourceBundle::GetSharedInstance().LoadDataResourceBytes(id);
+  }
+  std::string GetDataResourceString(int id) override {
+    return ui::ResourceBundle::GetSharedInstance().LoadDataResourceString(id);
+  }
+  gfx::Image& GetNativeImageNamed(int id) override {
+    return ui::ResourceBundle::GetSharedInstance().GetNativeImageNamed(id);
+  }
+};
+
+class NoStats : public base::RecordHistogramChecker {
+ public:
+  bool ShouldRecord(uint32_t hash) const override { return false; }
+};
+
+class DroidClient : public Client {
+ public:
+  void GetAdditionalMappedFilesForChildProcess(
+      const base::CommandLine& line,
+      int child,
+      content::PosixFileDescriptorInfo* files) override {
+    auto* all = base::GlobalDescriptors::GetInstance();
+    files->ShareWithRegion(kPak, all->Get(kPak), all->GetRegion(kPak));
+  }
+};
+
+class Main : public content::ContentMainDelegate {
+ public:
+  std::optional<int> BasicStartupComplete() override {
+    base::StatisticsRecorder::SetRecordChecker(std::make_unique<NoStats>());
+    OfferSeal();
+    content::Compositor::Initialize();
+    base::CommandLine* line = base::CommandLine::ForCurrentProcess();
+    if (!line->HasSwitch(switches::kProcessType)) {
+      line->AppendSwitchASCII(switches::kDisableFeatures, kOff);
+      line->AppendSwitchASCII(switches::kEnableFeatures, kOn);
+    }
+    return std::nullopt;
+  }
+
+  void PreSandboxStartup() override {
+    auto* all = base::GlobalDescriptors::GetInstance();
+    int fd = all->MaybeGet(kPak);
+    base::MemoryMappedFile::Region region;
+    if (fd >= 0) {
+      region = all->GetRegion(kPak);
+    } else {
+      fd = base::android::OpenApkAsset("assets/engine.pak", &region);
+      CHECK_GE(fd, 0);
+      all->Set(kPak, fd, region);
+    }
+    base::File file(fd);
+    ui::ResourceBundle::InitSharedInstanceWithPakFileRegion(file.Duplicate(),
+                                                            region);
+    ui::ResourceBundle::GetSharedInstance().AddDataPackFromFileRegion(
+        file.Duplicate(), region, ui::k100Percent);
+    file.TakePlatformFile();
+  }
+
+  std::optional<int> PostEarlyInitialization(InvokedIn in) override {
+    net::HttpCache::SplitCacheFeatureEnableByDefault();
+    net::NetworkAnonymizationKey::PartitionByDefault();
+    base::features::Init();
+    return std::nullopt;
+  }
+
+  std::variant<int, content::MainFunctionParams> RunProcess(
+      const std::string& type,
+      content::MainFunctionParams params) override {
+    if (!type.empty())
+      return std::move(params);
+    base::CurrentProcess::GetInstance().SetProcessType(
+        base::CurrentProcessType::PROCESS_BROWSER);
+    std::unique_ptr<content::BrowserMainRunner> runner =
+        content::BrowserMainRunner::Create();
+    const int code = runner->Initialize(std::move(params));
+    CHECK_LT(code, 0);
+    std::ignore = runner.release();
+    return 0;
+  }
+
+ protected:
+  content::ContentClient* CreateContentClient() override { return &resources_; }
+  content::ContentBrowserClient* CreateContentBrowserClient() override {
+    client_ = std::make_unique<DroidClient>();
+    return client_.get();
+  }
+  content::ContentRendererClient* CreateContentRendererClient() override {
+    renderer_ = MakeRenderer();
+    return renderer_.get();
+  }
+  content::ContentUtilityClient* CreateContentUtilityClient() override {
+    utility_ = MakeUtility();
+    return utility_.get();
+  }
+
+ private:
+  Resources resources_;
+  std::unique_ptr<Client> client_;
+  std::unique_ptr<content::ContentRendererClient> renderer_;
+  std::unique_ptr<content::ContentUtilityClient> utility_;
+};
+
+EngineText T(const std::string& s) {
+  return {s.data(), s.size()};
+}
+
+ScopedJavaLocalRef<jstring> J(EngineText text) {
+  std::string s(View(text));
+  return ConvertUTF8ToJavaString(
+      AttachCurrentThread(),
+      base::IsStringUTF8AllowingNoncharacters(s) ? s : std::string());
+}
+
+EngineHost MakeHost() {
+  EngineHost h = {};
+  h.version = ENGINE_VERSION;
+  h.ready = [] { Java_Engine_onReady(AttachCurrentThread()); };
+  h.changed = [](EngineTab tab, uint32_t what) {
+    Java_Engine_onChanged(AttachCurrentThread(), static_cast<jlong>(tab),
+                          static_cast<jint>(what));
+  };
+  h.opened = [](EngineTab from, EngineTab tab, const EngineOpening* how) {
+    return static_cast<bool>(Java_Engine_onOpened(AttachCurrentThread(),
+                                                  static_cast<jlong>(from),
+                                                  static_cast<jlong>(tab)));
+  };
+  h.closed = [](EngineTab tab) {
+    Java_Engine_onClosed(AttachCurrentThread(), static_cast<jlong>(tab));
+  };
+  h.ask = [](EngineTab tab, EngineRequest request, EngineQuestion question,
+             EngineText site, EngineText detail) {
+    Java_Engine_onAsk(AttachCurrentThread(), static_cast<jlong>(tab),
+                      static_cast<jlong>(request), static_cast<jint>(question),
+                      J(site), J(detail));
+  };
+  h.updated = [](EngineRequest request, EngineText detail) {
+    Java_Engine_onUpdated(AttachCurrentThread(), static_cast<jlong>(request),
+                          J(detail));
+  };
+  h.menu = [](EngineTab tab, const EngineMenu* m) {
+    Java_Engine_onMenu(AttachCurrentThread(), static_cast<jlong>(tab), m->x,
+                       m->y, J(m->link), J(m->image), J(m->selection),
+                       J(m->title), static_cast<jint>(m->kind),
+                       static_cast<jint>(m->can), m->editable);
+  };
+  h.serve = [](EngineTab, EngineRequest request, const EngineFetch*) {
+    EngineAnswer(request, false, {});
+  };
+  h.dropped = [](EngineRequest request) {
+    Java_Engine_onDropped(AttachCurrentThread(), static_cast<jlong>(request));
+  };
+  h.notice = [](const EngineNotice* n) {
+    JNIEnv* env = AttachCurrentThread();
+    Java_Engine_onNotice(
+        env, J(n->id), J(n->site), J(n->title), J(n->body),
+        base::android::ToJavaByteArray(
+            env,
+            std::string(n->icon.bytes ? n->icon.bytes : "", n->icon.length)),
+        n->silent, n->persistent);
+  };
+  h.unnotice = [](EngineText id) {
+    Java_Engine_onUnnotice(AttachCurrentThread(), J(id));
+  };
+  h.download = [](const EngineDownload* d) {
+    Java_Engine_onDownload(AttachCurrentThread(), static_cast<jlong>(d->id),
+                           J(d->file), J(d->address), d->received, d->total,
+                           static_cast<jint>(d->state), d->secret);
+  };
+  h.printed = [](EngineTab, EngineText, EngineText) {};
+  h.passkey = [](EngineRequest, EnginePasskeyState) {};
+  h.sign = [](EngineTab, EngineRequest request, const EngineSign*) {
+    EngineReply(request, {}, {});
+  };
+  h.unlock = [](EngineTab, EngineRequest request, EngineText, EngineText) {
+    EngineReply(request, {}, {});
+  };
+  h.visited = [](EngineText, EngineText, EngineText, EngineText) {};
+  h.said = [](EngineTab, EngineRequest, EngineRequest, EngineText, EngineText) {
+  };
+  h.floated = [](EngineTab, void*, int32_t, int32_t) {};
+  h.swiped = [](EngineTab, EngineSwipe, double) { return false; };
+  h.want = [](const EngineWant*) { return false; };
+  h.addon = [](EngineText, EngineTab) {};
+  h.play = [](EngineTab, EngineRequest, EngineCast, EngineText) {};
+  return h;
+}
+
+class NoIdentities : public net::ClientCertStore {
+ public:
+  void GetClientCerts(scoped_refptr<const net::SSLCertRequestInfo> wanted,
+                      ClientCertListCallback done) override {
+    std::move(done).Run({});
+  }
+};
+
+class NoPane : public PaneView {
+ public:
+  void Open(const std::vector<gfx::Rect>& boxes) override {}
+};
+
+}
+
+void RunRaw(const std::string&) {}
+void DeliverRaw(const std::string&) {}
+std::string PackImage(void*) {
+  return "";
+}
+void* UnpackImage(const std::string&) {
+  return nullptr;
+}
+void* ImageFrom(int, int, base::span<const uint8_t>) {
+  return nullptr;
+}
+void DropImage(void*) {}
+void* Floating(EngineTab) {
+  return nullptr;
+}
+void* FrontView(EngineTab) {
+  return nullptr;
+}
+bool FocusHere(EngineTab) {
+  return false;
+}
+void DropPlace(EngineTab) {}
+std::vector<EngineTab> DropPlaces() {
+  return {};
+}
+void TakeNative(uint32_t, Reader&) {}
+void BeginFront() {}
+void AttachView(EngineTab, uint64_t, int, int) {}
+void PlaceView(EngineTab, int, int) {}
+void DetachViews() {}
+base::FilePath BackProgram() {
+  return base::FilePath();
+}
+base::FilePath ProgramIn(const base::FilePath&) {
+  return base::FilePath();
+}
+bool Trusted(int) {
+  return false;
+}
+bool TrustedAt(const base::FilePath&) {
+  return false;
+}
+void PrepareFront() {}
+
+std::unique_ptr<device::GeolocationSystemPermissionManager> MakeLocation() {
+  return nullptr;
+}
+std::unique_ptr<net::ClientCertStore> MakeIdentities() {
+  return std::make_unique<NoIdentities>();
+}
+void SizeScreen(EngineTab, int, int) {}
+std::unique_ptr<Screen> MakeScreen(EngineTab, const gfx::Size&) {
+  return nullptr;
+}
+bool ChipPlaysAv1() {
+  return false;
+}
+void GiveSnap(void* context,
+              EngineSnapDone done,
+              const SkBitmap&,
+              const std::string& about) {
+  done(context, nullptr, Text(about));
+}
+void GiveShot(void* context, EngineShotDone done, const SkBitmap&) {
+  done(context, nullptr);
+}
+std::unique_ptr<content::EyeDropper> MakeDropper(content::EyeDropperListener*) {
+  return nullptr;
+}
+std::unique_ptr<content::WebContentsViewDelegate> MakeViewDelegate(
+    content::WebContents*) {
+  return nullptr;
+}
+Paper GetPaper() {
+  return {595, 842, 36, 36, 36, 36};
+}
+bool PassKey(EngineTab,
+             content::WebContents*,
+             const input::NativeWebKeyboardEvent&) {
+  return false;
+}
+void ShowView(content::WebContents*) {}
+void DropView(content::WebContents*) {}
+std::unique_ptr<PaneView> PlacePane(content::WebContents*,
+                                    content::WebContents*) {
+  return std::make_unique<NoPane>();
+}
+void* NativeView(EngineTab) {
+  return nullptr;
+}
+void SetSpelling(bool) {}
+void BindSpeller(mojo::PendingReceiver<spellcheck::mojom::SpellCheckHost>) {}
+
+static jboolean JNI_Engine_Prepare(JNIEnv* env,
+                                   const JavaRef<jstring>& folder,
+                                   const JavaRef<jstring>& languages,
+                                   const JavaRef<jbyteArray>& key) {
+  std::vector<uint8_t> bytes;
+  base::android::JavaByteArrayToByteVector(env, key, &bytes);
+  const std::string at = ConvertJavaStringToUTF8(env, folder),
+                    says = ConvertJavaStringToUTF8(env, languages),
+                    seal(bytes.begin(), bytes.end());
+  EngineHost host = MakeHost();
+  host.folder = T(at);
+  host.languages = T(says);
+  host.key = T(seal);
+  return SetHost(&host) && KeyFits();
+}
+
+static jlong JNI_Engine_Open(JNIEnv* env, jboolean secret) {
+  return static_cast<jlong>(EngineOpen(secret));
+}
+static void JNI_Engine_Close(JNIEnv* env, jlong tab) {
+  EngineClose(static_cast<EngineTab>(tab));
+}
+static jboolean JNI_Engine_Load(JNIEnv* env,
+                                jlong tab,
+                                const JavaRef<jstring>& address) {
+  const std::string to = ConvertJavaStringToUTF8(env, address);
+  return EngineLoad(static_cast<EngineTab>(tab), T(to));
+}
+static void JNI_Engine_Act(JNIEnv* env, jlong tab, jint action) {
+  EngineDo(static_cast<EngineTab>(tab), static_cast<EngineAction>(action));
+}
+static jint JNI_Engine_State(JNIEnv* env, jlong tab) {
+  return static_cast<jint>(EngineGet(static_cast<EngineTab>(tab)));
+}
+static ScopedJavaLocalRef<jstring> JNI_Engine_Read(JNIEnv* env,
+                                                   jlong tab,
+                                                   jint what) {
+  Tab* one = Tab::Find(static_cast<EngineTab>(tab));
+  return ConvertUTF8ToJavaString(
+      env, one ? one->Read(static_cast<EngineChange>(what)) : std::string());
+}
+static void JNI_Engine_Answer(JNIEnv* env,
+                              jlong request,
+                              jboolean yes,
+                              const JavaRef<jstring>& text) {
+  const std::string words = ConvertJavaStringToUTF8(env, text);
+  EngineAnswer(static_cast<EngineRequest>(request), yes, T(words));
+}
+static void JNI_Engine_Go(JNIEnv* env, jlong tab, jint steps) {
+  EngineGo(static_cast<EngineTab>(tab), steps);
+}
+static void JNI_Engine_Zoom(JNIEnv* env, jlong tab, jdouble percent) {
+  EngineZoom(static_cast<EngineTab>(tab), percent);
+}
+static void JNI_Engine_Find(JNIEnv* env,
+                            jlong tab,
+                            const JavaRef<jstring>& text,
+                            jboolean forward,
+                            jboolean again) {
+  const std::string words = ConvertJavaStringToUTF8(env, text);
+  EngineFind(static_cast<EngineTab>(tab), T(words), forward, again);
+}
+static void JNI_Engine_FindStop(JNIEnv* env, jlong tab) {
+  EngineFindStop(static_cast<EngineTab>(tab));
+}
+static void JNI_Engine_Save(JNIEnv* env,
+                            jlong tab,
+                            const JavaRef<jstring>& address) {
+  const std::string from = ConvertJavaStringToUTF8(env, address);
+  EngineSave(static_cast<EngineTab>(tab), T(from));
+}
+static void JNI_Engine_Download(JNIEnv* env, jlong download, jint action) {
+  EngineDownloadDo(static_cast<EngineRequest>(download),
+                   static_cast<EngineDownloadAction>(action));
+}
+static void JNI_Engine_Noticed(JNIEnv* env,
+                               const JavaRef<jstring>& id,
+                               const JavaRef<jstring>& site,
+                               jboolean persistent,
+                               jboolean clicked) {
+  const std::string which = ConvertJavaStringToUTF8(env, id),
+                    whose = ConvertJavaStringToUTF8(env, site);
+  EngineNoticed(T(which), T(whose), persistent, clicked);
+}
+static void JNI_Engine_Clear(JNIEnv* env,
+                             const JavaRef<jstring>& site,
+                             jboolean data,
+                             jboolean cache,
+                             jdouble seconds) {
+  const std::string whose = ConvertJavaStringToUTF8(env, site);
+  EngineClear(T(whose), data, cache, seconds);
+}
+static void JNI_Engine_MenuAct(JNIEnv* env, jlong tab, jint action) {
+  EngineMenuDo(static_cast<EngineTab>(tab),
+               static_cast<EngineMenuAction>(action));
+}
+static ScopedJavaLocalRef<jobject> JNI_Engine_Page(JNIEnv* env, jlong tab) {
+  Tab* one = Tab::Find(static_cast<EngineTab>(tab));
+  return one ? one->web_contents()->GetJavaWebContents()
+             : ScopedJavaLocalRef<jobject>();
+}
+
+bool Begin() {
+  if (!content::android::OnJNIOnLoadInit())
+    return false;
+  content::SetContentMainDelegate(new Main);
+  return true;
+}
+
+}
+
+void EngineKey(EngineText,
+               EngineText,
+               EngineText,
+               EngineText,
+               void* context,
+               EngineKeyDone done) {
+  done(context, {}, {}, {});
+}
+void EnginePasskeys(void* context,
+                    void (*done)(void* context, EngineText passkeys)) {
+  done(context, {});
+}
+void EngineForgetPasskey(EngineText) {}
+
+bool NativeInitializationHook(base::android::LibraryProcessType) {
+  return engine::Begin();
+}
+
+JNI_EXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
+  base::android::InitVM(vm);
+  base::android::SetNativeInitializationHook(NativeInitializationHook);
+  return JNI_VERSION_1_4;
+}
+
+DEFINE_JNI(Engine)

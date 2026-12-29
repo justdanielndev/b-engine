@@ -1,0 +1,125 @@
+import("//build/config/android/config.gni")
+import("//build/config/android/rules.gni")
+import("//mojo/public/tools/bindings/mojom.gni")
+import("//third_party/icu/config.gni")
+import("//third_party/jni_zero/jni_zero.gni")
+import("//tools/grit/grit_rule.gni")
+import("//tools/grit/repack.gni")
+import("//tools/json_schema_compiler/json_features.gni")
+import("//tools/json_schema_compiler/json_schema_api.gni")
+import("//tools/v8_context_snapshot/v8_context_snapshot.gni")
+import("//v8/gni/v8.gni")
+
+assert(is_android)
+
+declare_args() {
+  engine_made = ""
+}
+
+@HEAD@
+source_set("library") {
+  sources = [
+    "droid.cc",
+@SOURCES@
+  ]
+  configs += [ ":near" ]
+  deps = [
+    ":droid_jni",
+@DEPS@
+    "//components/cdm/browser",
+    "//components/cdm/common",
+    "//components/cdm/renderer",
+    "//components/embedder_support/android:view",
+    "//components/os_crypt/async/browser:posix_key_provider",
+  ]
+}
+
+@PAK@
+generate_jni("droid_jni") {
+  sources = [ "java/b/engine/Engine.java" ]
+}
+
+if (engine_made == "") {
+  shared_library_with_jni("libengine") {
+    deps = [ ":library" ]
+    configs -= [ "//build/config/android:hide_all_but_jni_onload" ]
+    configs += [ "//build/config/android:hide_all_but_jni" ]
+    java_targets = [ ":holder" ]
+
+    add_stubs_for_missing_jni = true
+    remove_uncalled_jni = true
+  }
+}
+
+if (engine_made != "") {
+  generate_final_jni("libengine__jni_registration") {
+    native_deps = [ ":library" ]
+    java_targets = [ ":holder" ]
+    add_stubs_for_missing_jni = true
+    remove_uncalled_jni = true
+  }
+  copy("libengine") {
+    sources = [ "$engine_made/libengine.so" ]
+    outputs = [ "$root_out_dir/libengine.so" ]
+    metadata = {
+      shared_libraries = [ "$root_out_dir/libengine.so" ]
+      shared_libraries_barrier = []
+    }
+  }
+}
+
+android_library("engine_java") {
+  sources = [
+    "java/b/engine/Engine.java",
+    "java/b/engine/EngineView.java",
+  ]
+  srcjar_deps = [ ":droid_jni" ]
+  deps = [
+    "//base:base_java",
+    "//build/android:build_java",
+    "//components/embedder_support/android:content_view_java",
+    "//components/embedder_support/android:view_java",
+    "//content/public/android:content_java",
+    "//net/android:net_java",
+    "//third_party/jni_zero:jni_zero_java",
+    "//ui/android:ui_java",
+  ]
+}
+
+android_assets("holder_assets") {
+  disable_compression = true
+  deps = [ "//third_party/icu:icu_assets" ]
+  if (engine_made != "") {
+    sources = [ "$engine_made/engine.pak" ]
+    if (use_v8_context_snapshot) {
+      sources += [ "$engine_made/$v8_context_snapshot_filename" ]
+    }
+    if (!use_v8_context_snapshot || include_both_v8_snapshots) {
+      renaming_sources = [ "$engine_made/snapshot_blob.bin" ]
+      renaming_destinations = [ "snapshot_blob_64.bin" ]
+    }
+  } else {
+    sources = [ "$root_out_dir/engine.pak" ]
+    deps += [
+      ":pak",
+      "//gin:v8_snapshot_assets",
+    ]
+  }
+}
+
+android_apk("holder") {
+  apk_name = "Holder"
+  android_manifest = "holder/AndroidManifest.xml"
+  shared_libraries = [ ":libengine" ]
+  srcjar_deps = [ ":libengine__jni_registration" ]
+  deps = [
+    ":holder_assets",
+    ":engine_java",
+    "//components/metrics:metrics_java",
+    "//components/viz/service:service_java",
+    "//content/public/android:content_java",
+    "//media/base/android:media_java",
+    "//media/capture/video/android:capture_java",
+    "//services/shape_detection:shape_detection_java",
+  ]
+}

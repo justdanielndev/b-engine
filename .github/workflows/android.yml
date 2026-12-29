@@ -1,0 +1,85 @@
+name: Android
+on: workflow_dispatch
+permissions:
+  contents: read
+concurrency: android
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift
+          df -h /
+      - run: python3 android/fetch.py work
+      - run: tar -C work -c src depot_tools | zstd -q -T0 -8 -o source.tar.zst
+      - uses: actions/upload-artifact@v7
+        with:
+          name: source
+          path: source.tar.zst
+          retention-days: 1
+          compression-level: 0
+  share:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      matrix:
+        number: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift
+      - uses: actions/download-artifact@v8
+        with:
+          name: source
+      - run: |
+          mkdir work
+          zstd -dqc source.tar.zst | tar -C work -x
+          rm source.tar.zst
+      - run: python3 android/build.py work share ${{ matrix.number }} 20 share-${{ matrix.number }}.tar.zst
+      - uses: actions/upload-artifact@v7
+        with:
+          name: share-${{ matrix.number }}
+          path: share-${{ matrix.number }}.tar.zst
+          retention-days: 1
+          compression-level: 0
+  join:
+    needs: share
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift
+          df -h /
+          free -g
+      - uses: actions/download-artifact@v8
+        with:
+          name: source
+      - run: |
+          mkdir work
+          zstd -dqc source.tar.zst | tar -C work -x
+          rm source.tar.zst
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: share-*
+          path: shares
+      - run: python3 android/build.py work join shares packed
+      - uses: actions/upload-artifact@v7
+        with:
+          name: engine-android
+          path: packed
+          retention-days: 5
+  clean:
+    needs: join
+    if: always()
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[] | select(.name == "source" or (.name | startswith("share-"))) | .id' |
+            while read -r id; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"; done
