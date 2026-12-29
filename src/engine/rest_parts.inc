@@ -219,6 +219,30 @@ HushList& Hushed() {
   return **all;
 }
 
+void HushOver(HTMLMediaElement* media) {
+  auto at = media ? Hushed().find(media) : Hushed().end();
+  if (at == Hushed().end())
+    return;
+  HushOf* one = at->value;
+  const auto now = base::TimeTicks::Now();
+  if (StillWaking() || media->getReadyState() < one->ready || media->seeking())
+    one->settled = {};
+  else if (one->settled.is_null())
+    one->settled = now;
+  if (!media->GetDocument().domWindow() ||
+      now - one->since > base::Seconds(10) ||
+      (!one->settled.is_null() &&
+       now - one->settled > base::Milliseconds(500))) {
+    Hushed().erase(at);
+    return;
+  }
+  media->GetDocument()
+      .GetTaskRunner(TaskType::kInternalDefault)
+      ->PostDelayedTask(FROM_HERE,
+                        BindOnce(&HushOver, WrapWeakPersistent(media)),
+                        base::Milliseconds(60));
+}
+
 void KeepHushed(const std::vector<Node*>& nodes, base::Pickle& out) {
   std::vector<std::pair<int, String>> ended;
   for (size_t n = 0; n < nodes.size(); ++n) {
@@ -349,6 +373,7 @@ void KeepParts(const std::vector<Node*>& nodes,
                base::Pickle& out) {
   std::vector<std::pair<int, CSSStyleSheet*>> sheets;
   std::vector<std::pair<int, HTMLMediaElement*>> media;
+  std::vector<std::pair<int, HTMLTrackElement*>> tracks;
   std::vector<std::pair<int, TreeScope*>> scopes;
   auto cannot = [&]() { keeping.strange.Add(); };
   for (size_t n = 0; n < nodes.size(); ++n) {
@@ -370,6 +395,8 @@ void KeepParts(const std::vector<Node*>& nodes,
       sheet = link->sheet();
     if (sheet && sheet->Contents()->IsMutable())
       sheets.emplace_back(n, sheet);
+    if (auto* one = DynamicTo<HTMLTrackElement>(element))
+      tracks.emplace_back(n, one);
     if (auto* one = DynamicTo<HTMLMediaElement>(element)) {
       const bool fed = one->HasMediaSource(),
                  idle =
@@ -383,9 +410,10 @@ void KeepParts(const std::vector<Node*>& nodes,
       if (dead)
         media.emplace_back(n, one);
       else if (fed && FilmTrouble(one))
-        cannot();
+        (keeping.strange.*(IsFeeding(one) ? &Odds::Soon : &Odds::Add))();
       else if (!fed && !idle &&
-               one->currentSrc().GetString().starts_with("blob:")) {
+               one->currentSrc().GetString().starts_with("blob:") &&
+               !IsLiveAddress(one->currentSrc().GetString())) {
         cannot();
       } else if (one->getReadyState() != HTMLMediaElement::kHaveNothing ||
                  !one->paused())
@@ -429,6 +457,8 @@ void KeepParts(const std::vector<Node*>& nodes,
                                          : String());
     Put(out, document->GetFrame()->Tree().GetName());
     id(document->FocusedElement());
+    out.WriteInt(static_cast<int>(document->LastFocusType()));
+    out.WriteBool(document->HadKeyboardEvent());
     auto* chosen = document->domWindow()->getSelection();
     id(chosen ? chosen->anchorNode() : nullptr);
     out.WriteInt(chosen ? chosen->anchorOffset() : 0);
@@ -453,6 +483,11 @@ void KeepParts(const std::vector<Node*>& nodes,
     out.WriteBool(Resumes(one));
     out.WriteInt(one->getReadyState());
     out.WriteBool(!!one->error());
+  }
+  out.WriteInt(tracks.size());
+  for (auto& [n, one] : tracks) {
+    out.WriteInt(n);
+    Put(out, one->track()->mode().AsString());
   }
   KeepHushed(nodes, out);
   KeepMoves(nodes, out);
@@ -487,13 +522,24 @@ void OpenParts(base::PickleIterator& in) {
       item->SetStateObject(SerializedScriptValue::Create(state));
     if (document->GetFrame()->Tree().GetName() != name)
       document->GetFrame()->Tree().SetName(AtomicString(name));
-    const int focus = TakeInt(in), a = TakeInt(in), b = TakeInt(in),
-              c = TakeInt(in), d = TakeInt(in);
+    const int focus = TakeInt(in), way = TakeInt(in);
+    bool keys;
+    CHECK(in.ReadBool(&keys));
+    const int a = TakeInt(in), b = TakeInt(in), c = TakeInt(in),
+              d = TakeInt(in);
     if (a >= 0 && c >= 0)
       document->domWindow()->getSelection()->setBaseAndExtent(
           nodes[a], b, nodes[c], d, IGNORE_EXCEPTION);
-    if (focus >= 0)
-      To<Element>(nodes[focus].Get())->Focus();
+    if (focus >= 0) {
+      auto* how = FocusOptions::Create();
+      how->setPreventScroll(true);
+      To<Element>(nodes[focus].Get())
+          ->Focus(FocusParams(SelectionBehaviorOnFocus::kRestore,
+                              static_cast<mojom::blink::FocusType>(way),
+                              nullptr, how));
+    }
+    document->SetLastFocusType(static_cast<mojom::blink::FocusType>(way));
+    document->SetHadKeyboardEvent(keys);
   }
   for (int n = TakeInt(in); n > 0; --n) {
     auto* element = To<HTMLElement>(nodes[TakeInt(in)].Get());
@@ -524,6 +570,7 @@ void OpenParts(base::PickleIterator& in) {
     CHECK(in.ReadBool(&dead));
     hush->dead = dead;
     Hushed().Set(one, hush);
+    HushOver(one);
     one->setVolume(loud, IGNORE_EXCEPTION);
     one->setMuted(muted);
     one->setPlaybackRate(fast, IGNORE_EXCEPTION);
@@ -534,6 +581,14 @@ void OpenParts(base::PickleIterator& in) {
       std::ignore = one->Play();
     else
       one->pause();
+  }
+  for (int n = TakeInt(in); n > 0; --n) {
+    auto* one = To<HTMLTrackElement>(nodes[TakeInt(in)].Get());
+    String how;
+    CHECK(Take(in, how));
+    if (auto mode = V8TextTrackMode::Create(how);
+        mode && how != one->track()->mode().AsString())
+      one->track()->setMode(*mode);
   }
   OpenHushed(in);
   Saved().moves = in;

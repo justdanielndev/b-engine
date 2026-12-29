@@ -18,11 +18,14 @@
 namespace blink {
 
 class AbortSignal;
+class Blob;
+class Cache;
 class DOMTask;
 class Document;
 class Element;
 class Event;
 class ExecutionContext;
+class FontFace;
 class LocalDOMWindow;
 class MessageEvent;
 class MutationObserver;
@@ -76,6 +79,13 @@ void KeepFeed(SourceBuffer*,
               int mode,
               base::span<const uint8_t> data,
               const String& type);
+void KeepAddress(ExecutionContext* of, const String& url, Blob* blob);
+void DropAddress(ExecutionContext* of, const String& url);
+void KeepCacheName(int64_t id, const String& name);
+void KeepCache(int64_t id, Cache* cache);
+void KeepFont(FontFace* font,
+              const String& source,
+              base::span<const uint8_t> data);
 bool WasTimed(const Element* element);
 bool Hushes(Node* node, const Event& event);
 inline bool IsHushed(Node* node, const Event& event) {

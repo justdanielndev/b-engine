@@ -4,6 +4,7 @@
 #include <atomic>
 #include <fstream>
 #include <map>
+#include <numeric>
 #include <set>
 #include <vector>
 
@@ -107,6 +108,26 @@
 #include "third_party/blink/renderer/core/css/cssom/computed_style_property_map.h"
 #include "third_party/blink/renderer/core/css/cssom/element_computed_style_map.h"
 #include "third_party/blink/renderer/core/css/font_face.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_font_face_set_load_status.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_property_definition.h"
+#include "third_party/blink/renderer/core/svg/animation/smil_time_container.h"
+#include "third_party/blink/renderer/core/svg/svg_svg_element.h"
+#include "third_party/blink/renderer/core/svg/svg_animation_element.h"
+#include "third_party/blink/renderer/core/fileapi/file_list.h"
+#include "third_party/blink/renderer/core/html/html_slot_element.h"
+#include "third_party/blink/renderer/core/html/forms/html_select_element.h"
+#include "third_party/blink/renderer/core/html/forms/html_output_element.h"
+#include "third_party/blink/renderer/core/css/property_registry.h"
+#include "third_party/blink/renderer/core/css/property_registration.h"
+#include "third_party/blink/renderer/core/css/css_syntax_definition.h"
+#include "third_party/blink/renderer/core/css/media_list.h"
+#include "third_party/blink/renderer/core/html/forms/validity_state.h"
+#include "third_party/blink/renderer/core/loader/resource/css_style_sheet_resource.h"
+#include "third_party/blink/renderer/platform/loader/fetch/resource.h"
+#include "third_party/blink/renderer/core/fileapi/blob.h"
+#include "third_party/blink/renderer/platform/blob/blob_data.h"
+#include "third_party/blink/renderer/platform/loader/fetch/resource_fetcher.h"
+#include "third_party/blink/renderer/core/fileapi/public_url_manager.h"
 #include "third_party/blink/renderer/core/css/font_face_set_document.h"
 #include "third_party/blink/renderer/core/css/inline_css_style_declaration.h"
 #include "third_party/blink/renderer/core/css/style_sheet_contents.h"
@@ -205,6 +226,7 @@
 #include "third_party/blink/renderer/core/loader/modulescript/module_script_creation_params.h"
 #include "third_party/blink/renderer/core/messaging/message_channel.h"
 #include "third_party/blink/renderer/core/messaging/message_port.h"
+#include "third_party/blink/renderer/modules/cache_storage/cache.h"
 #include "third_party/blink/renderer/core/page/frame_tree.h"
 #include "third_party/blink/renderer/core/page/page.h"
 #include "third_party/blink/renderer/core/paint/paint_layer_scrollable_area.h"
@@ -360,8 +382,14 @@ std::atomic<bool> g_broken{false};
 
 struct Odds {
   int count = 0;
+  int soon = 0;
 
   void Add() { ++count; }
+  void Soon() {
+    ++soon;
+    Add();
+  }
+  bool passes() const { return count == soon; }
   void Take(const Odds& more) { count += more.count; }
   bool empty() const { return !count; }
 };
@@ -919,6 +947,8 @@ struct Tree {
         Put(out, one.Value());
       }
       Put(out, element->nonce());
+      out.WriteBool(element->IsStyledElement() && element->InlineStyle() &&
+                    element->InlineStyle()->PropertyCount());
       auto* input = DynamicTo<HTMLInputElement>(element);
       auto* area = DynamicTo<HTMLTextAreaElement>(element);
       out.WriteInt(input ? 1 : area ? 2 : 0);
@@ -959,7 +989,10 @@ struct Tree {
       const bool open = shadow && !shadow->IsUserAgent();
       out.WriteBool(open);
       if (open) {
-        out.WriteBool(shadow->GetMode() == ShadowRootMode::kOpen);
+        out.WriteInt((shadow->GetMode() == ShadowRootMode::kOpen) |
+                     shadow->delegatesFocus() << 1 |
+                     shadow->IsManualSlotting() << 2 |
+                     shadow->serializable() << 3 | shadow->clonable() << 4);
         Write(shadow);
       }
       auto* lid = DynamicTo<HTMLTemplateElement>(element);
@@ -1054,7 +1087,7 @@ struct Opened {
   std::vector<Scrolled> scrolled;
   std::map<int, v8::Global<v8::Object>> waiting;
   std::map<int, std::vector<v8::Global<v8::Object>>> twins;
-  base::TimeTicks begun, made_nodes, made_others;
+  base::TimeTicks begun, made_nodes, made_others, dressing;
 };
 Opened ReadSaved(std::string_view all) {
   Opened o;
@@ -1231,6 +1264,9 @@ void Fasten(v8::Isolate* isolate,
     place.Reset(isolate, holder);
 }
 
+#include "engine/rest_blob.inc"
+#include "engine/rest_bits.inc"
+#include "engine/rest_place.inc"
 #include "engine/rest_late.inc"
 
 Node* ReadNode(Document& document, base::PickleIterator& in, Node* given) {
@@ -1283,6 +1319,13 @@ Node* ReadNode(Document& document, base::PickleIterator& in, Node* given) {
     CHECK(Take(in, value));
     if (!value.empty())
       element->setNonce(AtomicString(value));
+    bool styled;
+    CHECK(in.ReadBool(&styled));
+    if (styled &&
+        !(element->InlineStyle() && element->InlineStyle()->PropertyCount()))
+      element->style()->setCSSText(
+          document.GetExecutionContext(),
+          element->FastGetAttribute(html_names::kStyleAttr), IGNORE_EXCEPTION);
     const int form = TakeInt(in);
     bool checked = false;
     if (form)
@@ -1303,11 +1346,16 @@ Node* ReadNode(Document& document, base::PickleIterator& in, Node* given) {
     }
     CHECK(in.ReadBool(&shadow));
     if (shadow) {
-      bool open;
-      CHECK(in.ReadBool(&open));
+      const int how = TakeInt(in);
       ReadNode(document, in,
-               &element->AttachShadowRootForTesting(
-                   open ? ShadowRootMode::kOpen : ShadowRootMode::kClosed));
+               &element->AttachShadowRootInternal(
+                   how & 1 ? ShadowRootMode::kOpen : ShadowRootMode::kClosed,
+                   how & 2 ? FocusDelegation::kDelegateFocus
+                           : FocusDelegation::kNone,
+                   how & 4 ? SlotAssignmentMode::kManual
+                           : SlotAssignmentMode::kNamed,
+                   CustomElementRegistryAssignment::Inherit(), how & 8,
+                   how & 16, g_null_atom));
     }
     CHECK(in.ReadBool(&lid));
     if (lid)
@@ -1470,6 +1518,10 @@ std::vector<Node*> NodesOf(ScriptWrappable* native,
           all.push_back(list->item(n));
     return all;
   }
+  if (name == "ValidityState")
+    return {static_cast<Node*>(
+        &(static_cast<ValidityState*>(native)->*Get(ValidOf()))
+             ->ToHTMLElement())};
   if (name == "TextTrackList")
     return {static_cast<Node*>(
         static_cast<TextTrackList*>(static_cast<EventTarget*>(native))
@@ -1696,6 +1748,7 @@ bool HoldWorkers() {
   return true;
 }
 base::TimeTicks g_asked;
+constexpr base::TimeDelta kPatient = base::Milliseconds(1800);
 bool Expects() {
   if (g_way > 0 && !WorkerThread::WorkerThreadCount())
     g_way = 0;
@@ -1730,7 +1783,7 @@ void KeepNow(LocalDOMWindow* window) {
   if (Expects()) {
     if (base::TimeTicks::Now() - g_held > base::Milliseconds(60))
       LetWorkersGo();
-    if (base::TimeTicks::Now() - g_asked > base::Milliseconds(1500)) {
+    if (base::TimeTicks::Now() - g_asked > kPatient) {
       return Finish({});
     }
     window->GetTaskRunner(TaskType::kInternalDefault)
@@ -2012,7 +2065,7 @@ void KeepNow(LocalDOMWindow* window) {
       timed((performance->*Get(TimedWords())).Get());
     }
     if (v8::Cleaning(isolate))
-      keeping.strange.Add();
+      keeping.strange.Soon();
     std::vector<const void*> stores, every;
 
     v8::Alike(isolate, MakeGarbageCollected<EventTargetData>(), &stores);
@@ -2176,6 +2229,7 @@ void KeepNow(LocalDOMWindow* window) {
     for (size_t n = 0; n < gone_windows.size(); ++n)
       keeping.ids[gone_windows[n]->location()] = kLostPlace + n;
     KeepFilms(tree.nodes, papers, out);
+    KeepAddresses(tree.nodes, papers, keeping, out);
     out.WriteBytes(tree.out.payload_bytes());
     for (size_t r = 0; r < realms.size(); ++r) {
       keeping.ids[static_cast<ScriptWrappable*>(
@@ -2249,6 +2303,7 @@ void KeepNow(LocalDOMWindow* window) {
     }
     out.WriteInt(lost);
     KeepParts(tree.nodes, keeping, out);
+    KeepBits(tree.nodes, keeping, out);
     out.WriteInt(owned.size());
     for (auto [node, kind] : owned) {
       out.WriteInt(node);
@@ -2352,8 +2407,15 @@ void KeepNow(LocalDOMWindow* window) {
               .ToLocalChecked()
               .As<v8::Array>();
       for (uint32_t n = 0; n < parsed->Length(); ++n)
-        if (parsed->Get(there, n).ToLocalChecked()->IsNull())
-          keeping.strange.Add();
+        if (parsed->Get(there, n).ToLocalChecked()->IsNull()) {
+          static const base::NoDestructor<std::set<std::string_view>> brief(
+              {"IDBRequest", "IDBOpenDBRequest", "IDBTransaction", "IDBCursor",
+               "IDBCursorWithValue", "IDBObjectStore", "IDBIndex", "Response"});
+          const bool passes =
+              n < made.size() &&
+              brief->contains(ToWrapperTypeInfo(made[n])->interface_name);
+          (keeping.strange.*(passes ? &Odds::Soon : &Odds::Add))();
+        }
       Put(out, ToCoreString(isolate, said.As<v8::String>()));
     }
 
@@ -2512,7 +2574,7 @@ void KeepNow(LocalDOMWindow* window) {
         if (const int end = Ending(one.name); end >= 0)
           dropped.emplace_back(at, end);
         else
-          keeping.strange.Add();
+          keeping.strange.Soon();
         continue;
       }
 
@@ -2526,7 +2588,7 @@ void KeepNow(LocalDOMWindow* window) {
       else if (const int end = Ending(one.name); end >= 0)
         dropped.emplace_back(at, end);
       else
-        keeping.strange.Add();
+        keeping.strange.Soon();
     }
 
     std::vector<std::pair<v8::Local<v8::Function>, v8::Local<v8::Value>>>
@@ -2591,7 +2653,7 @@ void KeepNow(LocalDOMWindow* window) {
       const auto met = v8::Reach(isolate, values, calls);
       for (size_t n = 0; n < met.size(); ++n)
         if (met[n]) {
-          keeping.strange.Add();
+          keeping.strange.Soon();
         }
     }
 
@@ -2721,10 +2783,19 @@ void KeepNow(LocalDOMWindow* window) {
         }
       }
 
-      keeping.strange.Add();
+      keeping.strange.Soon();
     }
     listed = base::TimeTicks::Now();
 
+    if (!keeping.strange.empty() && keeping.strange.passes() &&
+        base::TimeTicks::Now() - g_asked < kPatient) {
+      LetWorkersGo();
+      window->GetTaskRunner(TaskType::kInternalDefault)
+          ->PostDelayedTask(FROM_HERE,
+                            BindOnce(&KeepPage, WrapPersistent(window)),
+                            base::Milliseconds(200));
+      return;
+    }
     if (!keeping.strange.empty()) {
       return Finish({});
     }
@@ -2837,6 +2908,13 @@ void KeepPage(LocalDOMWindow* window) {
       blobs.push_back(native);
       list.push_back(native->ToV8(ours));
     }
+  for (auto& [of, mine] : Addresses())
+    for (auto& [url, blob] : *mine)
+      if (ScriptWrappable* native = blob.Get();
+          std::ranges::find(blobs, native) == blobs.end()) {
+        blobs.push_back(native);
+        list.push_back(native->ToV8(ours));
+      }
   if (blobs.empty())
     return next();
   static base::NoDestructor<std::vector<const void*>> order;
@@ -3002,6 +3080,48 @@ Node* FilmNode(int n) {
 
 void OpenRest();
 
+void OpenOthers();
+
+void WhenDressed(bool fonts) {
+  auto& page = Saved();
+  bool waits = false;
+  if (page.dressing.is_null())
+    page.dressing = base::TimeTicks::Now();
+  if (!fonts)
+    for (Node* node : *page.nodes)
+      if (auto* link = DynamicTo<HTMLLinkElement>(node);
+          link && link->isConnected() && link->GetDocument().GetFrame() &&
+          !link->sheet() && link->StyleSheetIsLoading()) {
+        waits = true;
+        break;
+      }
+  if (fonts)
+    for (int r = 0; r < page.realms; ++r)
+      if (page.owners[r] != -2) {
+        Document& document = *page.windows->at(r)->document();
+        if (!document.GetFrame())
+          continue;
+        document.UpdateStyleAndLayout(DocumentUpdateReason::kUnknown);
+        if (FontFaceSetDocument::From(document)->status().AsEnum() ==
+            V8FontFaceSetLoadStatus::Enum::kLoading)
+          waits = true;
+      }
+  if (waits &&
+      base::TimeTicks::Now() - page.dressing < base::Milliseconds(1200)) {
+    page.windows->at(0)
+        ->GetTaskRunner(TaskType::kInternalDefault)
+        ->PostDelayedTask(FROM_HERE, BindOnce(&WhenDressed, fonts),
+                          base::Milliseconds(8));
+    return;
+  }
+
+  page.dressing = {};
+  if (fonts)
+    OpenRest();
+  else
+    OpenOthers();
+}
+
 void OpenOthers() {
   auto& page = Saved();
   page.made_nodes = base::TimeTicks::Now();
@@ -3035,6 +3155,7 @@ void OpenOthers() {
     }
   }
   OpenParts(in);
+  OpenBits(in);
   for (int n = TakeInt(in), at = kOwned; n > 0; --n) {
     const int node = TakeInt(in);
     page.owned[at++] = {node, TakeInt(in)};
@@ -3089,11 +3210,11 @@ void OpenOthers() {
           if (!--page.left)
             page.windows->at(0)
                 ->GetTaskRunner(TaskType::kInternalDefault)
-                ->PostTask(FROM_HERE, BindOnce(&OpenRest));
+                ->PostTask(FROM_HERE, BindOnce(&WhenDressed, true));
         }).ToLocalChecked());
   }
   if (!--page.left)
-    OpenRest();
+    WhenDressed(true);
 }
 
 void OpenPapers() {
@@ -3165,14 +3286,18 @@ void OpenPapers() {
       csp->BindToDelegate(its->GetContentSecurityPolicyDelegate());
     }
     document->RemoveChildren();
-    if (n < page.realms && document->domWindow())
+    if (n < page.realms && document->domWindow()) {
       OpenFilmsOf(n, document->domWindow());
+      if (!OpenAddressesOf(n, document->domWindow())) {
+        return Woken(false);
+      }
+    }
     ScriptForbiddenScope no_script;
     ReadNode(*document, in, document);
 
     ++page.next;
   }
-  OpenOthers();
+  WhenDressed(false);
 }
 
 void OpenPage(LocalDOMWindow* window) {
@@ -3213,6 +3338,7 @@ void OpenPage(LocalDOMWindow* window) {
   for (int n = TakeInt(in); n > 0; --n)
     page.away.push_back(TakeInt(in));
   OpenFilms(in);
+  OpenAddresses(in);
   page.documents = TakeInt(in);
   OpenPapers();
 }
@@ -3493,6 +3619,7 @@ void OpenRest() {
     if (auto* element = DynamicTo<Element>(node);
         element && element->FastHasAttribute(html_names::kElementtimingAttr))
       TimedBefore().insert(element);
+  auto* places = MakeGarbageCollected<Places>();
   for (int r = 0; r < page.realms; ++r) {
     LocalDOMWindow* window = page.windows->at(r);
     if (page.owners[r] == -2) {
@@ -3513,18 +3640,16 @@ void OpenRest() {
     if (touched)
       window->GetFrame()->SetStickyUserActivationState();
     window->document()->UpdateStyleAndLayout(DocumentUpdateReason::kUnknown);
-    window->GetFrame()->View()->LayoutViewport()->SetScrollOffset(
+    places->windows.push_back(window);
+    places->at.push_back(
         ScrollOffset(x * window->GetFrame()->LayoutZoomFactor(),
-                     y * window->GetFrame()->LayoutZoomFactor()),
-        mojom::blink::ScrollType::kProgrammatic, cc::ScrollSourceType::kNone);
+                     y * window->GetFrame()->LayoutZoomFactor()));
   }
   for (const auto& one : page.scrolled) {
-    auto* element = To<Element>(page.nodes->at(one.id).Get());
-    if (one.top)
-      element->setScrollTop(one.top);
-    if (one.left)
-      element->setScrollLeft(one.left);
+    places->elements.push_back(To<Element>(page.nodes->at(one.id).Get()));
+    places->inside.push_back(ScrollOffset(one.left, one.top));
   }
+  HoldPlaces(places);
   {
     auto moves = page.moves;
     OpenMoves(moves);
@@ -3682,6 +3807,58 @@ void RestPage(WebLocalFrame* frame,
   AwaitEnd(window, 0);
 }
 
+void KeepAddress(ExecutionContext* of, const String& url, Blob* blob) {
+  if (!IsMainThread()) {
+    AddressesHere().insert(url.Utf8());
+    return;
+  }
+  auto& all = Addresses();
+  auto at = all.find(of);
+  AddressMap* mine = at == all.end() ? nullptr : at->value.Get();
+  if (!mine) {
+    mine = MakeGarbageCollected<AddressMap>();
+    all.Set(of, mine);
+  }
+  mine->Set(url, blob);
+}
+void DropAddress(ExecutionContext* of, const String& url) {
+  if (!IsMainThread()) {
+    if (url.IsNull())
+      AddressesHere().clear();
+    else
+      AddressesHere().erase(url.Utf8());
+    return;
+  }
+  auto at = Addresses().find(of);
+  if (at == Addresses().end())
+    return;
+  if (url.IsNull())
+    Addresses().erase(at);
+  else
+    at->value->erase(url);
+}
+void KeepCacheName(int64_t id, const String& name) {
+  if (IsMainThread())
+    CachesAsked()[id] = name;
+}
+void KeepCache(int64_t id, Cache* cache) {
+  if (IsMainThread())
+    if (auto node = CachesAsked().extract(id); !node.empty())
+      CacheNames().Set(cache, node.mapped());
+}
+void KeepFont(FontFace* font,
+              const String& source,
+              base::span<const uint8_t> data) {
+  if (!IsMainThread())
+    return;
+  auto* one = MakeGarbageCollected<FontOf>();
+  one->source = source;
+  one->lost = data.size() > kLargestFont;
+  if (!one->lost)
+    one->bytes = std::string(base::as_string_view(data));
+  FontSources().Set(font, one);
+}
+
 void KeepFeed(SourceBuffer* to,
               int kind,
               double offset,
@@ -3737,22 +3914,21 @@ bool Hushes(Node* node, const Event& event) {
     const bool begins =
         type == event_type_names::kPlay || type == event_type_names::kPlaying;
     const auto now = base::TimeTicks::Now();
-    if (one->settled.is_null() && media->getReadyState() >= one->ready &&
-        !media->seeking())
-      one->settled = now;
-
     if (type == event_type_names::kError && one->dead) {
       all.erase(at);
       return true;
     }
     if (type == event_type_names::kError ||
-        now - one->since > base::Seconds(10) ||
-        (!one->settled.is_null() &&
-         now - one->settled > base::Milliseconds(300))) {
+        now - one->since > base::Seconds(10)) {
       all.erase(at);
       return false;
     }
-    return again->contains(type.Utf8()) || (begins && one->plays);
+    if ((begins && !one->plays) || (type == event_type_names::kPause &&
+                                    one->plays && !one->settled.is_null())) {
+      all.erase(at);
+      return false;
+    }
+    return again->contains(type.Utf8()) || begins;
   }
   if (type != event_type_names::kLoad && type != event_type_names::kError)
     return false;

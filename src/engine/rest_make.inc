@@ -122,6 +122,8 @@ Wires& AllWires() {
   return *all;
 }
 ROB(PortOther, MessagePort, initially_entangled_port_)
+ROB(ValidOf, ValidityState, control_)
+ROB(SignalLate, AbortSignal, AbortTimeoutFired)
 ROB(PortOn, MessagePort, started_)
 ROB(PortPipe, MessagePort, connector_)
 ROB(LetterEnds, MessageEvent, channels_)
@@ -480,6 +482,13 @@ bool KeepKind(std::string_view kind, ScriptWrappable* native, Sack& o) {
       return false;
     o.W(static_cast<ScriptWrappable*>(
         static_cast<Node*>((one->*Get(StyleMapOf())).Get())));
+    return true;
+  }
+  if (kind == "ValidityState") {
+    ListedElement* its =
+        (static_cast<ValidityState*>(native)->*Get(ValidOf())).Get();
+    o.W(static_cast<ScriptWrappable*>(
+        static_cast<Node*>(&its->ToHTMLElement())));
     return true;
   }
   if (kind == "TextTrackList") {
@@ -1027,6 +1036,10 @@ ScriptWrappable* OpenKind(std::string_view kind,
   if (kind == "StylePropertyMapReadOnly")
     return ElementComputedStyleMap::computedStyleMap(
         *To<Element>(static_cast<Node*>(o.W())));
+  if (kind == "ValidityState") {
+    auto* its = ListedElement::From(*To<Element>(static_cast<Node*>(o.W())));
+    return its ? its->validity() : nullptr;
+  }
   if (kind == "TextTrackList")
     return static_cast<EventTarget*>(
         To<HTMLMediaElement>(static_cast<Node*>(o.W()))->textTracks());
@@ -1328,6 +1341,30 @@ ScriptWrappable* OpenKind(std::string_view kind,
   return entry;
 }
 
+struct FontOf final : GarbageCollected<FontOf> {
+  String source;
+  std::string bytes;
+  bool lost = false;
+  void Trace(Visitor*) const {}
+};
+using FontList = GCedHeapHashMap<WeakMember<FontFace>, Member<FontOf>>;
+using CacheList = GCedHeapHashMap<WeakMember<Cache>, String>;
+FontList& FontSources() {
+  static base::NoDestructor<Persistent<FontList>> all(
+      MakeGarbageCollected<FontList>());
+  return **all;
+}
+CacheList& CacheNames() {
+  static base::NoDestructor<Persistent<CacheList>> all(
+      MakeGarbageCollected<CacheList>());
+  return **all;
+}
+std::map<int64_t, String>& CachesAsked() {
+  static base::NoDestructor<std::map<int64_t, String>> all;
+  return *all;
+}
+constexpr size_t kLargestFont = 4 << 20;
+
 void DoCall(const v8::FunctionCallbackInfo<v8::Value>& info) {
   v8::Isolate* isolate = info.GetIsolate();
   v8::Local<v8::Context> context = isolate->GetCurrentContext();
@@ -1358,6 +1395,32 @@ void DoCall(const v8::FunctionCallbackInfo<v8::Value>& info) {
     }
     return info.GetReturnValue().Set(
         v8::Array::New(isolate, all.data(), all.size()));
+  }
+  if (kind == "late") {
+    WhenAwake(ConvertToBaseOnceCallback(CrossThreadBindOnce(
+        [](AbortSignal* signal) {
+          signal->GetExecutionContext()
+              ->GetTaskRunner(TaskType::kInternalDefault)
+              ->PostDelayedTask(
+                  FROM_HERE,
+                  BindOnce(
+                      [](AbortSignal* signal) {
+                        auto* window = DynamicTo<LocalDOMWindow>(
+                            signal->GetExecutionContext());
+                        auto* state =
+                            window && window->GetFrame()
+                                ? ToScriptStateForMainWorld(window->GetFrame())
+                                : nullptr;
+                        if (state && state->ContextIsValid() &&
+                            !signal->aborted())
+                          (signal->*Get(SignalLate()))(state);
+                      },
+                      WrapPersistent(signal)),
+                  base::Seconds(1));
+        },
+        WrapCrossThreadPersistent(
+            static_cast<AbortSignal*>(Behind(isolate, info[1]))))));
+    return info.GetReturnValue().Set(info[1]);
   }
   if (kind == "signal")
     return info.GetReturnValue().Set(static_cast<int>(
@@ -1625,6 +1688,42 @@ void DoCall(const v8::FunctionCallbackInfo<v8::Value>& info) {
     return its ? info.GetReturnValue().Set(
                      its->ToV8(ScriptState::ForCurrentRealm(isolate)))
                : info.GetReturnValue().SetNull();
+  }
+  if (kind == "cache") {
+    auto at = CacheNames().find(static_cast<Cache*>(Behind(isolate, info[1])));
+    if (at != CacheNames().end())
+      info.GetReturnValue().Set(V8String(isolate, at->value));
+    return;
+  }
+  if (kind == "font") {
+    auto* face = static_cast<FontFace*>(Behind(isolate, info[1]));
+    auto at = FontSources().find(face);
+    if (const StyleRuleFontFace* rule = (face->*Get(FaceRule())).value.Get()) {
+      if (const CSSValue* from =
+              rule->Properties().GetPropertyCSSValue(AtRuleDescriptorID::Src)) {
+        v8::Local<v8::Value> both[] = {v8::False(isolate),
+                                       V8String(isolate, from->CssText())};
+        info.GetReturnValue().Set(v8::Array::New(isolate, both, 2));
+      }
+      return;
+    }
+    if (at == FontSources().end() || at->value->lost)
+      return;
+    v8::Local<v8::Value> both[] = {
+        v8::Boolean::New(isolate, at->value->source.IsNull()),
+        V8String(isolate, at->value->source.IsNull()
+                              ? String(base::as_byte_span(at->value->bytes))
+                              : at->value->source)};
+    return info.GetReturnValue().Set(v8::Array::New(isolate, both, 2));
+  }
+  if (kind == "whose media") {
+    auto* one = static_cast<MediaList*>(Behind(isolate, info[1]));
+    auto* ours = ScriptState::ForCurrentRealm(isolate);
+    if (one->ParentStyleSheet())
+      info.GetReturnValue().Set(one->ParentStyleSheet()->ToV8(ours));
+    else if (one->ParentRule())
+      info.GetReturnValue().Set(one->ParentRule()->ToV8(ours));
+    return;
   }
   if (kind == "ruled")
     return info.GetReturnValue().Set(

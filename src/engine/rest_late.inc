@@ -342,7 +342,7 @@ void KeepLate(const Realm& realm,
         one->HasErrorToRethrow() ||
         (record->GetStatus() != v8::Module::kEvaluated &&
          record->GetStatus() != v8::Module::kInstantiated)) {
-      to.keeping.strange.Add();
+      to.keeping.strange.Soon();
     }
     Put(out, one->SourceUrl().GetString());
     Put(out, one->BaseUrl().GetString());

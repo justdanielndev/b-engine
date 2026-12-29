@@ -58,6 +58,16 @@ MediaSource* FilmOf(HTMLMediaElement* element) {
              : nullptr;
 }
 
+bool IsFeeding(HTMLMediaElement* element) {
+  MediaSource* source = FilmOf(element);
+  if (!source || source->IsClosed())
+    return false;
+  for (unsigned n = 0; n < source->sourceBuffers()->length(); ++n)
+    if (source->sourceBuffers()->item(n)->updating())
+      return true;
+  return false;
+}
+
 const char* FilmTrouble(HTMLMediaElement* element) {
   MediaSource* source = FilmOf(element);
   if (!source)

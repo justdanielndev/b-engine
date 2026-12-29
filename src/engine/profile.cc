@@ -759,6 +759,7 @@ Profile::Profile(bool secret)
     : secret_(secret),
       path_(Folder().Append(secret ? "Private" : "Default")),
       key_(path_, secret) {
+  BrowserContextDependencyManager::GetInstance()->MarkBrowserContextLive(this);
   Listen();
   SimpleKeyMap::GetInstance()->Associate(this, &key_);
   if (!secret) {

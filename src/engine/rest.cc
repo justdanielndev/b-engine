@@ -87,7 +87,7 @@ namespace {
 constexpr size_t kNonce = 12;
 constexpr size_t kMost = 256 << 20;
 constexpr int64_t kAll = 1 << 30;
-constexpr int64_t kFree = int64_t{4} << 30;
+constexpr int64_t kFree = int64_t{2} << 30;
 constexpr base::TimeDelta kWriting = base::Seconds(15);
 constexpr base::TimeDelta kLeaving = base::Seconds(6);
 constexpr size_t kAtOnce = 4;

@@ -3722,6 +3722,144 @@ REST = {
          '\n'
          '#include "engine/rest_inside.h"\n'),
     ],
+    'third_party/blink/public/mojom/blob/blob_url_store.mojom': [
+        ('  Revoke(url.mojom.Url url);\n',
+         '  Revoke(url.mojom.Url url);\n'
+         '\n'
+         '  [Sync] RegisterAgain(\n'
+         '      pending_remote<blink.mojom.Blob> blob,\n'
+         '      url.mojom.Url url) => (bool done);\n'),
+    ],
+    'storage/browser/blob/blob_url_store_impl.h': [
+        ('  void Revoke(const GURL& url) override;\n',
+         '  void RegisterAgain(mojo::PendingRemote<blink::mojom::Blob> b'
+         'lob,\n'
+         '                     const GURL& url,\n'
+         '                     RegisterAgainCallback callback) override;'
+         '\n'
+         '  void Revoke(const GURL& url) override;\n'),
+    ],
+    'storage/browser/blob/blob_url_store_impl.cc': [
+        ('void BlobURLStoreImpl::Revoke(const GURL& url) {\n',
+         'void BlobURLStoreImpl::RegisterAgain(\n'
+         '    mojo::PendingRemote<blink::mojom::Blob> blob,\n'
+         '    const GURL& url,\n'
+         '    RegisterAgainCallback callback) {\n'
+         '  if (!BlobUrlIsValid(url, "RegisterAgain")) {\n'
+         '    std::move(callback).Run(false);\n'
+         '    return;\n'
+         '  }\n'
+         '  const bool done =\n'
+         '      registry_ && !storage_key_.origin().opaque() &&\n'
+         '      registry_->AddUrlMapping(url, std::move(blob), storage_k'
+         'ey_,\n'
+         '                               renderer_origin_, render_proces'
+         's_host_id_);\n'
+         '  if (done) {\n'
+         '    urls_.insert(url);\n'
+         '  }\n'
+         '  std::move(callback).Run(done);\n'
+         '}\n'
+         '\n'
+         'void BlobURLStoreImpl::Revoke(const GURL& url) {\n'),
+    ],
+    'third_party/blink/renderer/core/fileapi/public_url_manager.h': [
+        ('  void Revoke(const KURL&);\n',
+         '  void Revoke(const KURL&);\n'
+         '  bool RegisterAgain(Blob*, const KURL&);\n'),
+    ],
+    'third_party/blink/renderer/core/fileapi/public_url_manager.cc': [
+        ('  mojo_urls_.insert(url.GetString());\n'
+         '  blob->CloneMojoBlob(std::move(blob_receiver));\n',
+         '  mojo_urls_.insert(url.GetString());\n'
+         '  blob->CloneMojoBlob(std::move(blob_receiver));\n'
+         '  if (RestsOn()) {\n'
+         '    KeepAddress(GetExecutionContext(), url.GetString(), blob);'
+         '\n'
+         '  }\n'),
+        ('void PublicURLManager::Revoke(const KURL& url) {\n',
+         'bool PublicURLManager::RegisterAgain(Blob* blob, const KURL& u'
+         'rl) {\n'
+         '  if (is_stopped_) {\n'
+         '    return false;\n'
+         '  }\n'
+         '  mojo::PendingRemote<mojom::blink::Blob> blob_remote;\n'
+         '  mojo::PendingReceiver<mojom::blink::Blob> blob_receiver =\n'
+         '      blob_remote.InitWithNewPipeAndPassReceiver();\n'
+         '  bool done = false;\n'
+         '  if (!GetBlobURLStore().RegisterAgain(std::move(blob_remote),'
+         ' url, &done) ||\n'
+         '      !done) {\n'
+         '    return false;\n'
+         '  }\n'
+         '  mojo_urls_.insert(url.GetString());\n'
+         '  blob->CloneMojoBlob(std::move(blob_receiver));\n'
+         '  return true;\n'
+         '}\n'
+         '\n'
+         'void PublicURLManager::Revoke(const KURL& url) {\n'),
+        ('  GetBlobURLStore().Revoke(url);\n'
+         '  mojo_urls_.erase(url.GetString());\n',
+         '  GetBlobURLStore().Revoke(url);\n'
+         '  mojo_urls_.erase(url.GetString());\n'
+         '  if (RestsOn()) {\n'
+         '    DropAddress(GetExecutionContext(), url.GetString());\n'
+         '  }\n'),
+        ('void PublicURLManager::ContextDestroyed() {\n',
+         'void PublicURLManager::ContextDestroyed() {\n'
+         '  if (RestsOn()) {\n'
+         '    DropAddress(GetExecutionContext(), String());\n'
+         '  }\n'),
+        ('#include "third_party/blink/renderer/core/fileapi/public_url_m'
+         'anager.h"\n',
+         '#include "third_party/blink/renderer/core/fileapi/public_url_m'
+         'anager.h"\n'
+         '\n'
+         '#include "engine/rest_inside.h"\n'),
+    ],
+    'third_party/blink/renderer/modules/cache_storage/cache_storage.cc': [
+        ('  cache_storage_remote_->Open(\n'
+         '      cache_name, trace_id,\n',
+         '  if (RestsOn()) {\n'
+         '    KeepCacheName(trace_id, cache_name);\n'
+         '  }\n'
+         '  cache_storage_remote_->Open(\n'
+         '      cache_name, trace_id,\n'),
+        ('    resolver->Resolve(MakeGarbageCollected<Cache>(\n'
+         '        fetcher, blob_client_list, std::move(result.value()),\n'
+         '        resolver->GetExecutionContext(), blink::TaskType::kMis'
+         'cPlatformAPI));\n',
+         '    auto* cache = MakeGarbageCollected<Cache>(\n'
+         '        fetcher, blob_client_list, std::move(result.value()),\n'
+         '        resolver->GetExecutionContext(), blink::TaskType::kMis'
+         'cPlatformAPI);\n'
+         '    if (RestsOn()) {\n'
+         '      KeepCache(trace_id, cache);\n'
+         '    }\n'
+         '    resolver->Resolve(cache);\n'),
+        ('#include "third_party/blink/renderer/modules/cache_storage/cac'
+         'he_storage.h"\n',
+         '#include "third_party/blink/renderer/modules/cache_storage/cac'
+         'he_storage.h"\n'
+         '\n'
+         '#include "engine/rest_inside.h"\n'),
+    ],
+    'third_party/blink/renderer/core/css/font_face.cc': [
+        ('  font_face->InitCSSFontFace(context, *src);\n',
+         '  font_face->InitCSSFontFace(context, *src);\n'
+         '  if (RestsOn()) {\n'
+         '    KeepFont(font_face, source, {});\n'
+         '  }\n'),
+        ('  font_face->InitCSSFontFace(context, data);\n',
+         '  font_face->InitCSSFontFace(context, data);\n'
+         '  if (RestsOn()) {\n'
+         '    KeepFont(font_face, String(), data);\n'
+         '  }\n'),
+        ('#include "third_party/blink/renderer/core/css/font_face.h"\n',
+         '#include "third_party/blink/renderer/core/css/font_face.h"\n'
+         '\n'
+         '#include "engine/rest_inside.h"\n'),
+    ],
     'content/public/common/content_descriptors.h': [
         ('  kPseudonymizationSaltDescriptor,\n',
          '  kPseudonymizationSaltDescriptor,\n'
