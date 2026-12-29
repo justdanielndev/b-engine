@@ -51,6 +51,9 @@ void Loaded(Isolate*, std::vector<std::pair<Local<Function>, Local<Value>>>*);
 void Load(Local<Function>, Local<Value>);
 Local<Value> MetaOf(Local<Module>);
 std::string WhoHolds(Isolate*, Local<Data>);
+std::vector<bool> HeldByKind(Isolate*,
+                             const std::vector<Local<Data>>&,
+                             std::string_view kind);
 void HoldingAt(Isolate*,
                const std::vector<Local<Data>>&,
                size_t,

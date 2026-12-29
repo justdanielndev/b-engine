@@ -25,6 +25,9 @@
 #include "engine/tab.h"
 
 namespace engine {
+
+bool& Asking();
+
 namespace {
 
 constexpr size_t kFileKey = 32;
@@ -76,10 +79,17 @@ void Drop(base::FunctionRef<bool(const Question&)> match, bool tell) {
     if (tell) {
       Host().dropped(request);
     }
-    if (question.answer) {
-      std::move(question.answer).Run(false, std::string(kLater));
+    base::OnceClosure over =
+        question.answer ? base::BindOnce(std::move(question.answer), false,
+                                         std::string(kLater))
+                        : base::BindOnce(std::move(question.reply),
+                                         std::vector<uint8_t>(),
+                                         std::vector<uint8_t>());
+    if (Asking()) {
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE, std::move(over));
     } else {
-      std::move(question.reply).Run({}, {});
+      std::move(over).Run();
     }
   }
 }
@@ -155,6 +165,19 @@ std::vector<uint8_t> Bytes(EngineText text) {
 
 EngineText Text(std::string_view text) {
   return {text.data(), text.size()};
+}
+
+bool IsMemory(std::string_view name) {
+  constexpr std::string_view kShape = "00000000_0000_0000_0000_000000000000";
+  if (name.size() != kShape.size()) {
+    return false;
+  }
+  for (size_t at = 0; at < name.size(); ++at) {
+    if (kShape[at] == '_' ? name[at] != '_' : !base::IsHexDigit(name[at])) {
+      return false;
+    }
+  }
+  return true;
 }
 
 std::string Joined(const std::vector<std::string>& parts) {

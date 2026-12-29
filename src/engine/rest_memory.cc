@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/container/flat_hash_set.h"
 #include "include/v8-cppgc.h"
 #include "src/api/api-inl.h"
 #include "src/base/numerics/safe_conversions.h"
@@ -184,7 +185,7 @@ std::vector<Local<Data>> HeldBesides(Isolate* raw,
   namespace i = internal;
   i::Isolate* isolate = reinterpret_cast<i::Isolate*>(raw);
   std::vector<Local<Data>> out;
-  std::unordered_set<i::Address> have;
+  absl::flat_hash_set<i::Address> have;
   std::vector<i::DirectHandle<i::Object>> found;
   {
     i::DisallowGarbageCollection no_gc;
@@ -452,6 +453,59 @@ void HoldingAt(Isolate* raw,
        out);
 }
 
+std::vector<bool> HeldByKind(Isolate* raw,
+                             const std::vector<Local<Data>>& these,
+                             std::string_view kind) {
+  std::vector<bool> out(these.size());
+  if (these.empty())
+    return out;
+  auto* isolate = reinterpret_cast<internal::Isolate*>(raw);
+  struct Slots final : internal::RootVisitor {
+    std::unordered_map<internal::Address, size_t> wanted;
+    std::unordered_map<uint64_t, size_t> at;
+    void VisitRootPointers(internal::Root,
+                           const char*,
+                           internal::FullObjectSlot from,
+                           internal::FullObjectSlot to) final {
+      for (auto one = from; one < to; ++one)
+        if (auto found = wanted.find((*one).ptr()); found != wanted.end())
+          at[one.address()] = found->second;
+    }
+  } slots;
+  for (size_t n = 0; n < these.size(); ++n)
+    slots.wanted[(*Utils::OpenDirectHandle(*these[n])).ptr()] = n;
+  isolate->traced_handles()->Iterate(&slots);
+  struct Look final : private cppgc::internal::HeapVisitor<Look> {
+    friend class cppgc::internal::HeapVisitor<Look>;
+    const std::unordered_map<uint64_t, size_t>& at;
+    std::string_view kind;
+    std::vector<bool>* out;
+    Look(cppgc::internal::HeapBase& heap,
+         const std::unordered_map<uint64_t, size_t>& a,
+         std::string_view k,
+         std::vector<bool>* to)
+        : at(a), kind(k), out(to) {
+      heap.sweeper().FinishIfRunning();
+      heap.object_allocator().ResetLinearAllocationBuffers();
+      Traverse(heap.raw_heap());
+    }
+    bool VisitHeapObjectHeader(cppgc::internal::HeapObjectHeader& header) {
+      if (header.IsFree() || header.IsLargeObject() ||
+          !std::string_view(header.GetName().value).starts_with(kind))
+        return true;
+      const auto* words =
+          reinterpret_cast<const uint64_t*>(header.ObjectStart());
+      for (size_t n = 0; n < header.ObjectSize() / 8; ++n)
+        if (auto found = at.find(words[n]); found != at.end())
+          (*out)[found->second] = true;
+      return true;
+    }
+  };
+  Look(*internal::CppHeap::From(isolate->heap()->cpp_heap()), slots.at, kind,
+       &out);
+  return out;
+}
+
 std::string WhoHolds(Isolate* raw, Local<Data> one) {
   auto* isolate = reinterpret_cast<internal::Isolate*>(raw);
   auto& heap = *internal::CppHeap::From(isolate->heap()->cpp_heap());
@@ -542,7 +596,7 @@ Local<Value> MetaOf(Local<Module> one) {
 
 namespace {
 struct Walking final : internal::ObjectVisitor {
-  std::unordered_set<internal::Address> seen;
+  absl::flat_hash_set<internal::Address> seen;
   std::vector<internal::Address> todo;
   void Meet(internal::Tagged<internal::HeapObject> one) {
     if (internal::IsAnyHole(one) || internal::IsWasmNull(one))
@@ -667,7 +721,7 @@ void Refill(Local<Object> one, Local<Object> from) {
 
 std::vector<Local<Data>> Without(const std::vector<Local<Data>>& these,
                                  const std::vector<Local<Data>>& those) {
-  std::unordered_set<internal::Address> have;
+  absl::flat_hash_set<internal::Address> have;
   std::vector<Local<Data>> out;
   for (auto one : those)
     have.insert((*Utils::OpenDirectHandle(*one)).ptr());
@@ -685,7 +739,6 @@ bool Cleaning(Isolate* raw) {
 std::vector<const void*> Direct(Isolate* raw) {
   namespace i = internal;
   static_assert(sizeof(CFunction) == 2 * sizeof(void*));
-  i::DisallowGarbageCollection still;
   std::vector<const void*> all;
   auto look = [&](i::Tagged<i::HeapObject> o) {
     if (!i::IsFunctionTemplateInfo(o))
@@ -762,6 +815,7 @@ StartupData WriteMemory(
     int more) {
   namespace i = internal;
   i::Isolate* isolate = reinterpret_cast<i::Isolate*>(raw);
+
   isolate->AbortConcurrentOptimization(i::BlockingBehavior::kBlock);
   isolate->enable_serializer();
   isolate->baseline_batch_compiler()->set_enabled(false);
@@ -797,6 +851,7 @@ StartupData WriteMemory(
     }
     isolate->heap()->SetSerializedGlobalProxySizes(*sizes);
   }
+
   isolate->descriptor_lookup_cache()->Clear();
   isolate->heap()->CollectAllAvailableGarbage(
       i::GarbageCollectionReason::kSnapshotCreator);
@@ -900,12 +955,30 @@ StartupData WriteMemory(
         if (d->HasCompiledCode())
           i::TrustedCast<i::IrRegExpData>(d)
               ->DiscardCompiledCodeForSerialization();
+      } else if (i::IsJSFunction(o)) {
+        auto f = i::Cast<i::JSFunction>(o);
+        f->CompleteInobjectSlackTrackingIfActive(isolate);
+        if (i::IsScript(f->shared()->script()) &&
+            i::Cast<i::Script>(f->shared()->script())->type() ==
+                i::Script::Type::kExtension)
+          continue;
+        if (f->CanDiscardCompiled(isolate))
+          f->UpdateCode(isolate, *BUILTIN_CODE(isolate, CompileLazy));
+        if (!i::IsUndefined(f->raw_feedback_cell()->value()))
+          f->raw_feedback_cell()->set_value(
+              i::ReadOnlyRoots(isolate).undefined_value());
       } else if (i::IsMap(o) && !i::HeapLayout::InReadOnlySpace(o))
         i::Cast<i::Map>(o)->set_dependent_code(
             i::DependentCode::empty_dependent_code(i::ReadOnlyRoots(isolate)));
     }
   }
-  i::Snapshot::ClearReconstructableDataForSerialization(isolate, false);
+
+  isolate->heap()->SetJSToWasmWrappers(
+      isolate->heap()->empty_protected_weak_fixed_array());
+  isolate->heap()->SetFunctionsMarkedForManualOptimization(
+      i::ReadOnlyRoots(isolate).undefined_value());
+  isolate->heap()->SetFunctionsMarkedForDisabledEagerInlining(
+      i::ReadOnlyRoots(isolate).undefined_value());
 
   i::SafepointScope safe(isolate, isolate->has_shared_space()
                                       ? i::SafepointKind::kGlobal
@@ -931,7 +1004,10 @@ StartupData WriteMemory(
     how |= i::Snapshot::kAllowActiveIsolateForTesting;
   if (more & 4)
     how |= i::Snapshot::kReconstructReadOnlyAndSharedObjectCachesForTesting;
-  return i::Snapshot::Create(isolate, &all, calls, safe, no_gc, how);
+
+  StartupData out = i::Snapshot::Create(isolate, &all, calls, safe, no_gc, how);
+
+  return out;
 }
 
 }

@@ -49,6 +49,10 @@ void WhenWoken(base::OnceCallback<void(bool)> done);
 
 bool IsWaking(LocalDOMWindow* window);
 bool WakingNow();
+bool StillWaking();
+void WhenAwake(base::OnceClosure then);
+void OnTheWay(int more);
+void OnTheWayTo(LocalDOMWindow*, int more);
 v8::StartupData* WakeMemory();
 void OpenPage(LocalDOMWindow* window);
 void OpenTemplates(v8::Isolate* isolate);

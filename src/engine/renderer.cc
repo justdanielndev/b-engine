@@ -614,8 +614,8 @@ class Suggestions : public content::RenderFrameObserver,
   bool filling_ = false;
   blink::WebInputElement input_;
   mojo::Remote<mojom::Fields> fields_;
-  base::WeakPtrFactory<Suggestions> weak_{this};
   base::OneShotTimer looking_;
+  base::WeakPtrFactory<Suggestions> weak_{this};
 };
 
 void Wants(const blink::WebString& name) {

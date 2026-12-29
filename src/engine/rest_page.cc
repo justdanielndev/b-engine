@@ -49,6 +49,8 @@
 #include "third_party/blink/renderer/bindings/core/v8/v8_abort_signal.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_core.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_blob.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_message_port.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_worker.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_context_snapshot.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_create_html_callback.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_create_script_callback.h"
@@ -295,6 +297,7 @@
 #include "third_party/blink/renderer/core/dom/pseudo_element.h"
 #include "third_party/blink/renderer/core/svg/svg_image_element.h"
 #include "third_party/blink/renderer/core/html/html_script_element.h"
+#include "third_party/blink/renderer/core/svg/svg_script_element.h"
 #include "third_party/blink/renderer/core/html/html_image_element.h"
 #include "third_party/blink/renderer/core/animation/element_animations.h"
 #include "third_party/blink/renderer/core/animation/css/css_animations.h"
@@ -450,7 +453,9 @@ base::OnceCallback<void(std::string, bool)>& Wanting() {
   static base::NoDestructor<base::OnceCallback<void(std::string, bool)>> done;
   return *done;
 }
+void LetWorkersGo();
 void Finish(std::string all) {
+  LetWorkersGo();
   if (Wanting())
     std::move(Wanting()).Run(std::move(all), g_spent);
 }
@@ -899,7 +904,10 @@ struct Tree {
       Put(out, element->namespaceURI());
       Put(out, element->prefix());
       Put(out, element->localName());
-      auto* script = ScriptLoaderFromElement(element);
+      auto* script =
+          IsA<HTMLScriptElement>(*element) || IsA<SVGScriptElement>(*element)
+              ? ScriptLoaderFromElement(element)
+              : nullptr;
       out.WriteBool(script && script->AlreadyStarted());
       const auto attributes = element->Attributes();
       out.WriteInt(attributes.size());
@@ -914,8 +922,9 @@ struct Tree {
       auto* area = DynamicTo<HTMLTextAreaElement>(element);
       out.WriteInt(input ? 1 : area ? 2 : 0);
       if (input &&
-          input->FormControlType() ==
-              mojom::blink::FormControlType::kInputPassword &&
+          (input->FormControlType() ==
+               mojom::blink::FormControlType::kInputPassword ||
+           input->HasBeenPasswordField()) &&
           !input->Value().empty())
         strange.Add();
       if (input) {
@@ -1237,7 +1246,11 @@ Node* ReadNode(Document& document, base::PickleIterator& in, Node* given) {
     Element* element = document.CreateElement(
         QualifiedName(AtomicString(prefix), AtomicString(name),
                       AtomicString(space)),
-        CreateElementFlags().SetAlreadyStarted(started), g_null_atom, nullptr);
+        (space == html_names::xhtmlNamespaceURI && name == "input"
+             ? CreateElementFlags::ByParser(&document)
+             : CreateElementFlags())
+            .SetAlreadyStarted(started),
+        g_null_atom, nullptr);
     node = element;
     nodes[at] = node;
     if (auto* frame = DynamicTo<HTMLFrameElementBase>(element))
@@ -1264,7 +1277,7 @@ Node* ReadNode(Document& document, base::PickleIterator& in, Node* given) {
         if (one.GetName() == html_names::kSrcAttr &&
             ProtocolIsJavaScript(one.Value().GetString().StripWhiteSpace()))
           LoadThis()[frame] = "about:blank";
-    if (count)
+    if (count || IsA<HTMLInputElement>(element))
       element->ParserSetAttributes(attributes);
     CHECK(Take(in, value));
     if (!value.empty())
@@ -1301,6 +1314,8 @@ Node* ReadNode(Document& document, base::PickleIterator& in, Node* given) {
     const int children = TakeInt(in);
     for (int n = 0; n < children; ++n)
       element->AppendChild(ReadNode(document, in, nullptr));
+    if (IsA<HTMLInputElement>(element))
+      element->FinishParsingChildren();
     if (state.ValueSize())
       if (auto* control = ListedElement::From(*element))
         control->RestoreFormControlState(state);
@@ -1547,10 +1562,143 @@ void LetGo() {
   page.twins.clear();
 }
 
+std::vector<base::OnceClosure>& Later() {
+  static thread_local base::NoDestructor<std::vector<base::OnceClosure>> all;
+  return *all;
+}
+void Awake() {
+  auto all = std::exchange(Later(), {});
+  for (auto& one : all)
+    std::move(one).Run();
+}
+}
+bool StillWaking() {
+  return RestsOn() && (IsMainThread() || t_saved) &&
+         ((Saved().blob && !Saved().finished) || !Later().empty());
+}
+void WhenAwake(base::OnceClosure then) {
+  Later().push_back(std::move(then));
+}
+namespace {
+std::atomic<int> g_way{0};
+}
+void OnTheWay(int more) {
+  g_way += more;
+}
+namespace {
+using Letters = GCedHeapHashMap<WeakMember<LocalDOMWindow>, int>;
+Letters& Sent() {
+  static base::NoDestructor<Persistent<Letters>> all(
+      MakeGarbageCollected<Letters>());
+  return **all;
+}
+}
+void OnTheWayTo(LocalDOMWindow* window, int more) {
+  Sent().insert(window, 0).stored_value->value += more;
+}
+namespace {
+
+GCedHeapVector<Member<MessagePort>>& Ports() {
+  static base::NoDestructor<Persistent<GCedHeapVector<Member<MessagePort>>>>
+      all(MakeGarbageCollected<GCedHeapVector<Member<MessagePort>>>());
+  return **all;
+}
+
+struct Halt : base::RefCountedThreadSafe<Halt> {
+  explicit Halt(WorkerThread* its) : thread(its) {}
+  raw_ptr<WorkerThread, DisableDanglingPtrDetection> thread;
+  WorkerKept* kept = nullptr;
+  base::WaitableEvent stands, goes;
+
+ private:
+  friend class base::RefCountedThreadSafe<Halt>;
+  ~Halt() = default;
+};
+void Stand(WorkerThread* thread, scoped_refptr<Halt> halt) {
+  halt->stands.Signal();
+  halt->goes.Wait();
+  if (halt->kept)
+    KeepInside(thread, halt->kept);
+}
+std::vector<scoped_refptr<Halt>>& Halts() {
+  static base::NoDestructor<std::vector<scoped_refptr<Halt>>> all;
+  return *all;
+}
+base::TimeTicks g_held;
+void LetWorkersGo() {
+  for (auto& one : Halts())
+    one->goes.Signal();
+  Halts().clear();
+}
+GCedHeapVector<Member<DedicatedWorker>>& Workers() {
+  static base::NoDestructor<Persistent<GCedHeapVector<Member<DedicatedWorker>>>>
+      all(MakeGarbageCollected<GCedHeapVector<Member<DedicatedWorker>>>());
+  return **all;
+}
+WorkerThread* ThreadFor(DedicatedWorker* one) {
+  auto* proxy = (one->*Get(ProxyOf())).Get();
+  return proxy ? (static_cast<ThreadedMessagingProxyBase*>(proxy)
+                      ->*Get(ThreadOf()))()
+               : nullptr;
+}
+bool HoldWorkers() {
+  g_held = base::TimeTicks::Now();
+  for (DedicatedWorker* one : Workers()) {
+    WorkerThread* thread = ThreadFor(one);
+    if (!thread)
+      return false;
+    auto halt = base::MakeRefCounted<Halt>(thread);
+    Halts().push_back(halt);
+    PostCrossThreadTask(
+        *thread->GetTaskRunner(TaskType::kInternalDefault), FROM_HERE,
+        CrossThreadBindOnce(&Stand, CrossThreadUnretained(thread), halt));
+  }
+  for (auto& one : Halts())
+    if (!one->stands.TimedWait(base::Milliseconds(600)))
+      return false;
+  return true;
+}
+base::TimeTicks g_asked;
+bool Expects() {
+  if (g_way > 0 && !WorkerThread::WorkerThreadCount())
+    g_way = 0;
+  if (g_way > 0)
+    return true;
+  for (const auto& one : Sent())
+    if (one.key && one.key->GetFrame() && one.value > 0)
+      return true;
+  for (MessagePort* port : Ports())
+    if (const auto& pipe = port->*Get(PortPipe());
+        pipe && pipe->is_valid() &&
+        pipe->handle().QuerySignalsState().readable())
+      return true;
+  return false;
+}
+
+}
+void KeepPage(LocalDOMWindow*);
+namespace {
 void KeepNow(LocalDOMWindow* window) {
   LocalFrame* frame = window->GetFrame();
   if (!frame)
     return Finish({});
+  if (!Halts().empty() && Halts().size() != Workers().size())
+    LetWorkersGo();
+  if (Halts().empty() && !Workers().empty() && !Expects() && !HoldWorkers()) {
+    return Finish({});
+  }
+  if (Expects()) {
+    if (base::TimeTicks::Now() - g_held > base::Milliseconds(60))
+      LetWorkersGo();
+    if (base::TimeTicks::Now() - g_asked > base::Milliseconds(1500)) {
+      return Finish({});
+    }
+    window->GetTaskRunner(TaskType::kInternalDefault)
+        ->PostDelayedTask(FROM_HERE,
+                          BindOnce(&KeepPage, WrapPersistent(window)),
+                          base::Milliseconds(10));
+    return;
+  }
   v8::Isolate* isolate = window->GetIsolate();
   auto* mine = V8PerIsolateData::From(isolate);
   const base::TimeTicks begun = base::TimeTicks::Now();
@@ -1561,6 +1709,7 @@ void KeepNow(LocalDOMWindow* window) {
   base::Pickle out;
   v8::StartupData blob;
   base::TimeTicks listed;
+
   std::vector<std::string> parts_out;
 
   {
@@ -1585,6 +1734,7 @@ void KeepNow(LocalDOMWindow* window) {
     std::vector<v8::Local<v8::Object>> alive;
     std::vector<std::pair<std::string, v8::Local<v8::Object>>> formats;
     v8::Alive(isolate, &alive, &keeping.strange.count, &formats);
+
     const auto held = v8::HeldBesides(isolate, {});
     for (auto one : alive) {
       v8::Local<v8::Context> its;
@@ -1824,6 +1974,7 @@ void KeepNow(LocalDOMWindow* window) {
     if (v8::Cleaning(isolate))
       keeping.strange.Add();
     std::vector<const void*> stores, every;
+
     v8::Alike(isolate, MakeGarbageCollected<EventTargetData>(), &stores);
     v8::HavingAt(
         isolate, stores,
@@ -1891,6 +2042,7 @@ void KeepNow(LocalDOMWindow* window) {
       return root->IsDocumentFragment() &&
              To<DocumentFragment>(root)->IsTemplateContent();
     });
+
     Tree tree;
     tree.out.WriteInt(papers.size());
     for (Document* one : papers) {
@@ -2022,6 +2174,7 @@ void KeepNow(LocalDOMWindow* window) {
         if (realms[r].singles[n])
           keeping.ids[realms[r].singles[n]] = kSingle + (r << 5) + n;
     }
+    std::map<int, std::map<const void*, int>> owners;
     for (auto [one, of] : others) {
       const int realm = realms[of].gone ? 0 : of;
       if (keeping.ids.contains(one))
@@ -2029,9 +2182,23 @@ void KeepNow(LocalDOMWindow* window) {
       const int kind = KindOf(ToWrapperTypeInfo(one)->interface_name);
       int at = -1;
       if (kind >= 0)
-        for (size_t n = 0; n < tree.nodes.size() && at < 0; ++n)
-          if (OwnedOf(tree.nodes[n], kind) == one)
-            at = n;
+        for (Node* node : NodesOf(one, ToWrapperTypeInfo(one)))
+          if (node)
+            if (auto its =
+                    keeping.ids.find(static_cast<ScriptWrappable*>(node));
+                its != keeping.ids.end() && its->second < kSingle &&
+                OwnedOf(node, kind) == one)
+              at = its->second;
+      if (kind >= 0 && at < 0 && kind != kClassList && kind != kChildren &&
+          kind != kChildNodes && kind != kAttributes) {
+        auto& all = owners[kind];
+        if (all.empty())
+          for (size_t n = 0; n < tree.nodes.size(); ++n)
+            if (ScriptWrappable* its = OwnedOf(tree.nodes[n], kind))
+              all.emplace(its, n);
+        if (auto found = all.find(one); found != all.end())
+          at = found->second;
+      }
       if (at < 0) {
         keeping.ids[one] = kMade + (realm << 16) + realms[realm].made.size();
         realms[realm].made.push_back(one);
@@ -2053,6 +2220,7 @@ void KeepNow(LocalDOMWindow* window) {
         workers.push_back(
             static_cast<DedicatedWorker*>(static_cast<EventTarget*>(one)));
     WorkersOf() = workers;
+
     const auto awaited = Awaited(isolate, realms[0].state);
     g_credentials =
         std::ranges::count(awaited, "CredentialsContainer.get", &Asked::name);
@@ -2217,6 +2385,7 @@ void KeepNow(LocalDOMWindow* window) {
           listen(static_cast<EventTarget*>(realms[r].made[n]),
                  kMade + (r << 16) + n);
     }
+
     LateOut late{keeping, {}, values, {}};
     for (auto& realm : realms) {
       if (realm.gone)
@@ -2228,8 +2397,10 @@ void KeepNow(LocalDOMWindow* window) {
       const double zoom = realm.window->GetFrame()->LayoutZoomFactor();
       late.out.WriteDouble(at.x() / zoom);
       late.out.WriteDouble(at.y() / zoom);
+      late.out.WriteBool(realm.window->GetFrame()->HasStickyUserActivation());
     }
     late.out.WriteBool(window->document()->hidden());
+
     std::vector<std::tuple<int, int, int>> follow;
     std::vector<std::pair<int, int>> dropped;
     std::vector<v8::Local<v8::Data>> answered;
@@ -2355,6 +2526,7 @@ void KeepNow(LocalDOMWindow* window) {
           keeping.strange.Add();
         }
     }
+
     out.WriteInt(values.size());
     out.WriteInt(loaded_at);
     out.WriteInt(loaded.size());
@@ -2384,7 +2556,19 @@ void KeepNow(LocalDOMWindow* window) {
     known.insert(known.end(), wrappers.begin(), wrappers.end());
     known.insert(known.end(), answered.begin(), answered.end());
     int own = 0;
-    for (auto one : v8::Without(held, known)) {
+    const auto left = v8::Without(held, known);
+
+    std::vector<v8::Local<v8::Data>> lists;
+    for (auto one : left)
+      if (one->IsValue() && one.As<v8::Value>()->IsArray())
+        lists.push_back(one);
+    const auto given = v8::HeldByKind(isolate, lists, "FrozenArray");
+
+    size_t list = 0;
+    for (auto one : left) {
+      const bool frozen =
+          one->IsValue() && one.As<v8::Value>()->IsArray() && given[list++];
+
       if (v8::OfScript(one)) {
         ++own;
         continue;
@@ -2420,8 +2604,7 @@ void KeepNow(LocalDOMWindow* window) {
           ++own;
           continue;
         }
-        if (o->IsArray() &&
-            v8::WhoHolds(isolate, one).starts_with("FrozenArray")) {
+        if (frozen) {
           ++own;
           continue;
         }
@@ -2473,32 +2656,32 @@ void KeepNow(LocalDOMWindow* window) {
       keeping.strange.Add();
     }
     listed = base::TimeTicks::Now();
+
     if (!keeping.strange.empty()) {
       return Finish({});
     }
     parts_out.resize(1);
     g_spent = true;
     for (auto* one : workers) {
-      auto* proxy = (one->*Get(ProxyOf())).Get();
-      WorkerThread* thread =
-          proxy ? (static_cast<ThreadedMessagingProxyBase*>(proxy)
-                       ->*Get(ThreadOf()))()
-                : nullptr;
+      WorkerThread* thread = ThreadFor(one);
       auto* kept = new WorkerKept;
-      if (!thread)
+      auto halt = std::ranges::find_if(
+          Halts(), [&](auto& its) { return its->thread == thread; });
+      if (!thread || halt == Halts().end())
         keeping.strange.Add();
       else {
-        PostCrossThreadTask(
-            *thread->GetTaskRunner(TaskType::kInternalDefault), FROM_HERE,
-            CrossThreadBindOnce(&KeepInside, CrossThreadUnretained(thread),
-                                CrossThreadUnretained(kept)));
+        (*halt)->kept = kept;
+        (*halt)->goes.Signal();
         if (!kept->done.TimedWait(base::Seconds(4)))
           keeping.strange.Add();
-        else
+        else {
           keeping.strange.Take(kept->strange);
+          parts_out.push_back(std::move(kept->bytes));
+        }
       }
-      parts_out.push_back(std::move(kept->bytes));
     }
+    if (Expects())
+      keeping.strange.Add();
     if (!keeping.strange.empty()) {
       return Finish({});
     }
@@ -2507,6 +2690,7 @@ void KeepNow(LocalDOMWindow* window) {
       v8::Hollow(one);
     for (auto& [call, data] : all_loaded)
       v8::Load(call, v8::Local<v8::Value>());
+
     std::vector<v8::Global<v8::Context>> worlds;
     worlds.emplace_back(isolate, context);
     blob = v8::WriteMemory(
@@ -2516,6 +2700,7 @@ void KeepNow(LocalDOMWindow* window) {
          v8::SerializeAPIWrapperCallback(KeepWrapper, &keeping)},
         7);
   }
+
   if (v8::LeftBehind())
     keeping.strange.Add();
   if (!keeping.strange.empty()) {
@@ -2556,6 +2741,20 @@ void KeepPage(LocalDOMWindow* window) {
   int strange = 0;
   std::vector<std::pair<std::string, v8::Local<v8::Object>>> formats;
   v8::Alive(isolate, &alive, &strange, &formats);
+  Read().clear();
+  Ports().clear();
+  Workers().clear();
+  for (auto one : alive)
+    if (ScriptWrappable* native = Behind(isolate, one)) {
+      if (IsKind(native, V8MessagePort::GetWrapperTypeInfo()))
+        Ports().push_back(
+            static_cast<MessagePort*>(static_cast<EventTarget*>(native)));
+      if (IsKind(native, V8Worker::GetWrapperTypeInfo()) &&
+          !Workers().Contains(
+              static_cast<DedicatedWorker*>(static_cast<EventTarget*>(native))))
+        Workers().push_back(
+            static_cast<DedicatedWorker*>(static_cast<EventTarget*>(native)));
+    }
   v8::LocalVector<v8::Value> list(isolate);
   std::vector<const void*> blobs;
   for (auto one : alive)
@@ -2602,6 +2801,12 @@ bool IsWaking(LocalDOMWindow* window) {
   if (!Saved().blob || !window || Saved().finished)
     return false;
   const std::string url = window->Url().GetString().Utf8();
+  if (!Saved().done && window->GetFrame() &&
+      window->GetFrame()->IsMainFrame() &&
+      window->Url().ProtocolIsInHttpFamily() && url != Saved().url) {
+    Saved().finished = true;
+    return false;
+  }
   if (Saved().done && window->Url().GetString() == "about:srcdoc")
     return true;
   return url == Saved().url ||
@@ -2611,9 +2816,10 @@ bool IsWaking(LocalDOMWindow* window) {
 bool WakingNow() {
   return IsMainThread() && Saved().blob && Saved().opening >= 0;
 }
+
 v8::StartupData* WakeMemory() {
   thread_local v8::StartupData data;
-  if (!Saved().blob)
+  if ((!IsMainThread() && !t_saved) || !Saved().blob)
     return nullptr;
   data = {Saved().blob, Saved().size};
   return &data;
@@ -3135,8 +3341,11 @@ void OpenRest() {
         call->IsFunction() && call != values[at])
       if (auto data = v8::DataOf(call.As<v8::Function>()); !data.IsEmpty()) {
         v8::Load(values[at].As<v8::Function>(), data);
-        if (!over)
+        if (!over) {
+          v8::MicrotasksScope quiet(its,
+                                    v8::MicrotasksScope::kDoNotRunMicrotasks);
           std::ignore = chrome.As<v8::Object>()->Set(its, name, values[at]);
+        }
       }
   }
   if (page.formats_count) {
@@ -3228,7 +3437,10 @@ void OpenRest() {
     OpenLate(states[r], window, in, values);
     CHECK(OpenTimers(states[r], window, in, values));
     double x, y;
-    CHECK(in.ReadDouble(&x) && in.ReadDouble(&y));
+    bool touched;
+    CHECK(in.ReadDouble(&x) && in.ReadDouble(&y) && in.ReadBool(&touched));
+    if (touched)
+      window->GetFrame()->SetStickyUserActivationState();
     window->document()->UpdateStyleAndLayout(DocumentUpdateReason::kUnknown);
     window->GetFrame()->View()->LayoutViewport()->SetScrollOffset(
         ScrollOffset(x * window->GetFrame()->LayoutZoomFactor(),
@@ -3311,6 +3523,10 @@ void OpenRest() {
       }
 
   page.finished = true;
+  if (!Later().empty())
+    page.windows->at(0)
+        ->GetTaskRunner(TaskType::kInternalDefault)
+        ->PostTask(FROM_HERE, BindOnce(&Awake));
   page.windows->at(0)
       ->GetTaskRunner(TaskType::kInternalDefault)
       ->PostDelayedTask(FROM_HERE, BindOnce(&LetGo), base::Seconds(2));
@@ -3355,6 +3571,7 @@ void RestPage(WebLocalFrame* frame,
   if (!its || !its->IsMainFrame() || Wanting())
     return std::move(done).Run({}, false);
   Wanting() = std::move(done);
+  g_asked = base::TimeTicks::Now();
   LocalDOMWindow* window = its->DomWindow();
 
   for (Frame* one = its; one; one = one->Tree().TraverseNext(its))

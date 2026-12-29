@@ -671,6 +671,9 @@ Action TabsDuplicate(Call& call) {
   if (!contents) {
     return call.Fail(Missing(call.Number(0)));
   }
+  if (contents->GetPictureInPictureOptions()) {
+    return call.Fail(kRefused);
+  }
   const EngineTab tab = Tab::Adopt(contents->Clone());
   const EngineOpening how = {EngineInFront, call.user_gesture(), 0, 0, 0, 0};
   if (!Host().opened(Tab::IdOf(contents), tab, &how) || !Tab::Find(tab)) {

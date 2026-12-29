@@ -151,7 +151,6 @@ constexpr int kWorld = content::ISOLATED_WORLD_ID_CONTENT_END + 1;
 constexpr size_t kMostPlaces = 512;
 constexpr uint64_t kTabs = uint64_t{1} << 30;
 constexpr size_t kMostPages = 50;
-constexpr size_t kLongestMemory = 64;
 constexpr int32_t kTimes = 3;
 constexpr base::TimeDelta kPatience = base::Milliseconds(450);
 constexpr base::TimeDelta kLongestShot = base::Milliseconds(60);
@@ -570,10 +569,7 @@ EngineTab Tab::Reopen(const content::StoragePartitionConfig& space,
   }
   content::SessionStorageNamespaceHandleMap memories;
   const std::string* memory = read->FindString("memory");
-  if (memory && !memory->empty() && memory->size() <= kLongestMemory &&
-      std::ranges::all_of(*memory, [](char c) {
-        return base::IsAsciiAlphaNumeric(c) || c == '_' || c == '-';
-      })) {
+  if (memory && IsMemory(*memory)) {
     memories[space] = context->GetStoragePartition(space)
                           ->GetDOMStorageContext()
                           ->RecreateSessionStorage(*memory);
@@ -939,11 +935,12 @@ void Tab::Do(EngineAction action) {
   }
 }
 
-void Tab::Unload(bool rests) {
-  if (contents_->WasDiscarded()) {
+void Tab::Unload(Rested how) {
+  if (contents_->WasDiscarded() || how == Rested::kGone ||
+      (how == Rested::kNot && Busy())) {
     return;
   }
-  if (rests) {
+  if (how == Rested::kOver) {
     EndRest(contents_.get());
   } else {
     contents_->Discard(base::BindOnce(

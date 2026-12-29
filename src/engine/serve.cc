@@ -190,7 +190,7 @@ class Served : public network::mojom::URLLoader {
     producer_->Write(
         std::make_unique<mojo::StringDataSource>(
             current_, mojo::StringDataSource::AsyncWritingMode::
-                          STRING_STAYS_VALID_UNTIL_COMPLETION),
+                          STRING_MAY_BE_INVALIDATED_BEFORE_COMPLETION),
         base::BindOnce(&Served::Written, base::Unretained(this)));
   }
 

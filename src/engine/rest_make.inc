@@ -123,6 +123,7 @@ Wires& AllWires() {
 }
 ROB(PortOther, MessagePort, initially_entangled_port_)
 ROB(PortOn, MessagePort, started_)
+ROB(PortPipe, MessagePort, connector_)
 ROB(PortOff, MessagePort, closed_)
 
 struct Sack {
@@ -1642,6 +1643,12 @@ void DoCall(const v8::FunctionCallbackInfo<v8::Value>& info) {
     return info.GetReturnValue().Set(std::max(
         0, static_cast<int>((signal->*Get(StopCalls())).size()) - ears -
                TasksStoppedBy(signal) - (g_credentials ? 1 : 0)));
+  }
+  if (kind == "start") {
+    auto* port = static_cast<MessagePort*>(
+        static_cast<EventTarget*>(Behind(isolate, info[1])));
+    return WhenAwake(BindOnce([](MessagePort* port) { port->start(); },
+                              WrapPersistent(port)));
   }
   if (kind == "started")
     return info.GetReturnValue().Set(

@@ -32,6 +32,7 @@
 
 namespace engine {
 
+enum class Rested;
 class Visited;
 
 class Picking;
@@ -117,7 +118,7 @@ class Tab : public content::WebContentsDelegate,
   std::string copied_;
 
   bool Busy();
-  void Unload(bool rests);
+  void Unload(Rested how);
   void DropShot();
   Visited* Visits();
   std::string History();

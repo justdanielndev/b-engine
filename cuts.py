@@ -3109,6 +3109,32 @@ REST = {
          '          "modules/v8/v8_context_snapshot_impl.cc",\n'),
     ],
     'third_party/blink/renderer/core/frame/local_dom_window.cc': [
+        ('  SourceLocation* location = CaptureSourceLocation(source);\n'
+         '  GetTaskRunner(TaskType::kPostedMessage)\n',
+         '  SourceLocation* location = CaptureSourceLocation(source);\n'
+         '  if (RestsOn()) {\n'
+         '    OnTheWayTo(this, 1);\n'
+         '  }\n'
+         '  GetTaskRunner(TaskType::kPostedMessage)\n'),
+        ('    scheduler::TaskAttributionInfo* task_state) {\n'
+         '  probe::AsyncTask async_task(this, event->async_task_context('
+         '));\n',
+         '    scheduler::TaskAttributionInfo* task_state) {\n'
+         '  if (StillWaking()) {\n'
+         '    WhenAwake(blink::BindOnce(\n'
+         '        &LocalDOMWindow::DispatchPostMessage, WrapPersistent(t'
+         'his),\n'
+         '        WrapPersistent(event), std::move(intended_target_origi'
+         'n),\n'
+         '        WrapPersistent(location), source_agent_cluster_id,\n'
+         '        WrapPersistent(task_state)));\n'
+         '    return;\n'
+         '  }\n'
+         '  if (RestsOn()) {\n'
+         '    OnTheWayTo(this, -1);\n'
+         '  }\n'
+         '  probe::AsyncTask async_task(this, event->async_task_context('
+         '));\n'),
         ('                                                  EventTarget*'
          ' target) {\n'
          '#if DCHECK_IS_ON()\n',
@@ -3559,6 +3585,16 @@ REST = {
          '#include "engine/rest_lent.h"\n'),
     ],
     'content/browser/renderer_host/render_frame_host_manager.cc': [
+        ('  return weak_factory_.GetWeakPtr();\n'
+         '}\n',
+         '  return weak_factory_.GetWeakPtr();\n'
+         '}\n'
+         '\n'
+         '}\n'
+         '\n'
+         '#include "engine/rest_going.inc"\n'
+         '\n'
+         'namespace content {\n'),
         ('  if (!new_instance->GetOrCreateProcess(process_allocation_con'
          'text)->Init()) {\n'
          '    return false;\n'
@@ -3578,6 +3614,112 @@ REST = {
          'ger.h"\n'
          '\n'
          '#include "engine/rest_lent.h"\n'),
+    ],
+    'content/browser/service_worker/service_worker_controllee_request_handler.cc': [
+        ('    service_worker_client_->AddServiceWorkerToUpdate(active_ve'
+         'rsion);\n'
+         '  }\n',
+         '    service_worker_client_->AddServiceWorkerToUpdate(active_ve'
+         'rsion);\n'
+         '  }\n'
+         '  if (engine::Answering()) {\n'
+         '    if (auto answer = engine::Answering()(\n'
+         '            service_worker_client_->GetFrameTreeNodeId(),\n'
+         '            service_worker_client_->url())) {\n'
+         '      std::move(loader_callback_)\n'
+         '          .Run(NavigationLoaderInterceptor::Result(\n'
+         '              base::MakeRefCounted<network::SingleRequestURLLo'
+         'aderFactory>(\n'
+         '                  std::move(answer)),\n'
+         '              SubresourceLoaderParams()));\n'
+         '      return;\n'
+         '    }\n'
+         '  }\n'),
+        ('#include "content/browser/service_worker/service_worker_contro'
+         'llee_request_handler.h"\n',
+         '#include "content/browser/service_worker/service_worker_contro'
+         'llee_request_handler.h"\n'
+         '\n'
+         '#include "engine/rest_lent.h"\n'),
+    ],
+    'third_party/blink/renderer/core/workers/dedicated_worker_messaging_proxy.cc': [
+        ('    queued_early_tasks_.push_back(TaskInfo{.message = std::mov'
+         'e(message)});\n'
+         '    return;\n'
+         '  }\n',
+         '    queued_early_tasks_.push_back(TaskInfo{.message = std::mov'
+         'e(message)});\n'
+         '    return;\n'
+         '  }\n'
+         '  if (RestsOn()) {\n'
+         '    OnTheWay(1);\n'
+         '  }\n'),
+        ('    if (task.message) {\n',
+         '    if (task.message) {\n'
+         '      if (RestsOn()) {\n'
+         '        OnTheWay(1);\n'
+         '      }\n'),
+        ('  DCHECK(IsParentContextThread());\n'
+         '  if (!worker_object_ || AskedToTerminate())\n'
+         '    return;\n'
+         '\n'
+         '  ThreadDebugger* debugger =\n',
+         '  DCHECK(IsParentContextThread());\n'
+         '  if (StillWaking()) {\n'
+         '    WhenAwake(BindOnce(&DedicatedWorkerMessagingProxy::PostMes'
+         'sageToWorkerObject,\n'
+         '                       WrapPersistent(this), std::move(message'
+         ')));\n'
+         '    return;\n'
+         '  }\n'
+         '  if (RestsOn()) {\n'
+         '    OnTheWay(-1);\n'
+         '  }\n'
+         '  if (!worker_object_ || AskedToTerminate())\n'
+         '    return;\n'
+         '\n'
+         '  ThreadDebugger* debugger =\n'),
+        ('#include "third_party/blink/renderer/core/workers/dedicated_wo'
+         'rker_messaging_proxy.h"\n',
+         '#include "third_party/blink/renderer/core/workers/dedicated_wo'
+         'rker_messaging_proxy.h"\n'
+         '\n'
+         '#include "engine/rest_inside.h"\n'),
+    ],
+    'third_party/blink/renderer/core/workers/dedicated_worker_object_proxy.cc': [
+        ('    BlinkTransferableMessage message) {\n'
+         '  PostCrossThreadTask(\n',
+         '    BlinkTransferableMessage message) {\n'
+         '  if (RestsOn()) {\n'
+         '    OnTheWay(1);\n'
+         '  }\n'
+         '  PostCrossThreadTask(\n'),
+        ('      ->ReceiveMessage(std::move(message));\n',
+         '      ->ReceiveMessage(std::move(message));\n'
+         '  if (RestsOn()) {\n'
+         '    OnTheWay(-1);\n'
+         '  }\n'),
+        ('#include "third_party/blink/renderer/core/workers/dedicated_wo'
+         'rker_object_proxy.h"\n',
+         '#include "third_party/blink/renderer/core/workers/dedicated_wo'
+         'rker_object_proxy.h"\n'
+         '\n'
+         '#include "engine/rest_inside.h"\n'),
+    ],
+    'third_party/blink/renderer/modules/eventsource/event_source.cc': [
+        ('void EventSource::Connect() {\n',
+         'void EventSource::Connect() {\n'
+         '  if (StillWaking()) {\n'
+         '    connect_timer_.StartOneShot(base::Milliseconds(10), FROM_H'
+         'ERE);\n'
+         '    return;\n'
+         '  }\n'),
+        ('#include "third_party/blink/renderer/modules/eventsource/event'
+         '_source.h"\n',
+         '#include "third_party/blink/renderer/modules/eventsource/event'
+         '_source.h"\n'
+         '\n'
+         '#include "engine/rest_inside.h"\n'),
     ],
     'content/public/common/content_descriptors.h': [
         ('  kPseudonymizationSaltDescriptor,\n',

@@ -347,7 +347,9 @@ class Decoder : public media::VideoDecoder {
       hidden_ = true;
     }
     media::VideoDecoderConfig wanted = config;
-    wanted.SetIsEncrypted(hidden_);
+    if (wanted.is_encrypted() != hidden_) {
+      wanted.SetIsEncrypted(hidden_);
+    }
     inner_->Initialize(
         wanted, low_delay, nullptr, std::move(init),
         hidden_ ? base::BindRepeating(&Hide, output) : output, waiting);

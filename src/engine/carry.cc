@@ -272,12 +272,12 @@ void Unpack(content::WebContents* contents,
           part.pairs.emplace_back(Decoded((*both)[0]), Decoded((*both)[1]));
           size += part.pairs.back().first.size() +
                   part.pairs.back().second.size();
-          count++;
         }
       }
       if (size > 2 * kMostStored) {
         break;
       }
+      count += part.pairs.size();
       stored.push_back(std::move(part));
     }
   }

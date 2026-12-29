@@ -293,7 +293,10 @@ Action GetFrame(Call& call) {
       IsCovering(frame) || !IsPlain(frame->GetLastCommittedURL())) {
     return call.Give(base::Value());
   }
-  return call.Give(base::Value(Known(frame)));
+  base::DictValue value = Known(frame);
+  value.Remove("frameId");
+  value.Remove("processId");
+  return call.Give(base::Value(std::move(value)));
 }
 
 Action GetAllFrames(Call& call) {

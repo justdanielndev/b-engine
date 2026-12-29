@@ -44,8 +44,14 @@ void KeepTimers(ExecutionContext* window,
   auto& coordinator = DOMTimerCoordinator::From(*window);
   auto& all = coordinator.*Get(TimersAll());
   Vector<int> ids;
-  for (const auto& one : all)
-    ids.push_back(one.key);
+  for (const auto& one : all) {
+    V8Function* function =
+        (one.value->*Get(TimerAction()))->*Get(ActionFunction());
+    ScriptState* its =
+        function ? function->CallbackRelevantScriptState() : nullptr;
+    if (!IsMainThread() || !its || its->World().IsMainWorld())
+      ids.push_back(one.key);
+  }
   std::ranges::sort(ids);
   out.WriteInt(coordinator.*Get(TimersLast()));
   out.WriteInt(ids.size());
@@ -99,6 +105,7 @@ bool OpenTimers(ScriptState* state,
         return false;
       arguments.push_back(ScriptValue(state->GetIsolate(), values[at]));
     }
+
     ScheduledAction* action =
         function >= 0
             ? MakeGarbageCollected<ScheduledAction>(

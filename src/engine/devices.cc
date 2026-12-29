@@ -112,8 +112,14 @@ class Picker {
   }
 
   static void Refresh(std::string_view kind) {
+    std::vector<base::WeakPtr<Picker>> all;
     for (Picker* one : All()) {
       if (one->kind_ == kind) {
+        all.push_back(one->weak_.GetWeakPtr());
+      }
+    }
+    for (const base::WeakPtr<Picker>& one : all) {
+      if (one) {
         one->Show();
       }
     }

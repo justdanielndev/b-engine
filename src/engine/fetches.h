@@ -40,6 +40,7 @@ class Fetches : public content::BackgroundFetchDelegate {
  private:
   void Fail(const std::string& job, const std::string& id, const GURL& url);
 
+  base::WeakPtr<Client> client_;
   std::map<std::string, base::WeakPtr<Client>> jobs_;
   base::WeakPtrFactory<Fetches> weak_{this};
 };

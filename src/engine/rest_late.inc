@@ -760,6 +760,14 @@ void Bind(v8::Isolate* isolate, int id, ScriptWrappable* native) {
   if (id < 0 || at == Saved().waiting.end())
     return;
   v8::Local<v8::Object> holder = at->second.Get(isolate);
+
+  if (!ToWrapperTypeInfo(native)
+           ->GetV8ClassTemplate(isolate, DOMWrapperWorld::Current(isolate))
+           .As<v8::FunctionTemplate>()
+           ->HasInstance(holder)) {
+    g_broken = true;
+    return;
+  }
   V8DOMWrapper::SetNativeInfo(isolate, holder, native);
   Fasten(isolate, native, holder);
   for (auto& twin : Saved().twins[id])

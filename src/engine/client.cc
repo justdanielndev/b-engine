@@ -151,7 +151,6 @@ base::FilePath Web() {
 }
 
 constexpr base::TimeDelta kEnding = base::Seconds(1);
-constexpr size_t kLongestMemory = 64;
 constexpr char kForgets[] = "Forgets";
 
 Client* g_client = nullptr;
@@ -416,10 +415,7 @@ void Client::Sweep(std::string_view kept) {
         content::DOMStorageContext* storage =
             partition->GetDOMStorageContext();
         for (const std::string& name : names) {
-          if (name.size() <= kLongestMemory &&
-              std::ranges::all_of(name, [](char c) {
-                return base::IsAsciiAlphaNumeric(c) || c == '_' || c == '-';
-              })) {
+          if (IsMemory(name)) {
             held->push_back(storage->RecreateSessionStorage(name));
             held->back()->SetShouldPersist(true);
           }
@@ -1061,7 +1057,7 @@ bool Client::ShouldUseSpareRenderProcessHost(
     content::BrowserContext* context,
     const GURL& site,
     std::optional<SpareProcessRefusedByEmbedderReason>& refused) {
-  if (IsOwn(site) || Fresh::Get().StaleSpare() || LendsRest()) {
+  if (IsOwn(site) || Fresh::Get().StaleSpare() || ChoosesRest()) {
     refused = SpareProcessRefusedByEmbedderReason::DefaultDisabled;
     return false;
   }
@@ -1088,7 +1084,7 @@ bool Client::IsSuitableHost(content::RenderProcessHost* host,
 }
 
 bool Client::MayReuseHost(content::RenderProcessHost* host) {
-  return !LendsRest() && !Fresh::Get().Stale(host) &&
+  return !ChoosesRest() && !IsTaken(host) && !Fresh::Get().Stale(host) &&
          AddonClient::MayReuseHost(host);
 }
 

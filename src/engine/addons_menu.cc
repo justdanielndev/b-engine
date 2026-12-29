@@ -349,6 +349,9 @@ bool Fits(const base::DictValue& item,
   }
   bool fits = false;
   for (const base::Value& each : *item.FindList("contexts")) {
+    if (!each.is_string()) {
+      continue;
+    }
     const std::string& context = each.GetString();
     fits |= here.contains(context) ||
             (context == "all" && !here.contains("tab") && params);

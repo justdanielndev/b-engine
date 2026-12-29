@@ -20,14 +20,18 @@ class WebContents;
 
 namespace engine {
 
+enum class Rested { kNot, kOver, kGone };
+
 bool AllowRests(bool on);
 void MarkRests(content::RenderProcessHost* process, base::CommandLine* line);
-bool LendsRest();
+bool ChoosesRest();
+bool IsTaken(content::RenderProcessHost* process);
 bool WantsOther(content::RenderProcessHost* process);
 void WriteRest(content::WebContents* contents,
-               base::OnceCallback<void(bool ended)> done);
+               base::OnceCallback<void(Rested)> done);
 void WriteRests(std::vector<content::WebContents*> all, base::OnceClosure done);
 void SweepRests(const std::vector<std::string>& names);
+void ForgetRests(const std::string& domain);
 void EndRest(content::WebContents* contents);
 bool Resting(content::WebContents* contents);
 void LendRest(content::RenderProcessHost* process);

@@ -89,6 +89,17 @@ void KeepInside(WorkerThread* thread, WorkerKept* kept) {
         keeping.ids[native] = kMade + realm.made.size();
         realm.made.push_back(native);
       }
+      if (std::string_view name = kind->interface_name;
+          name == "XMLHttpRequest" || name == "XMLHttpRequestUpload" ||
+          name == "WebSocket")
+        strange.Add();
+      else if (name == "MessagePort")
+        if (const auto& pipe =
+                static_cast<MessagePort*>(static_cast<EventTarget*>(native))
+                    ->*Get(PortPipe());
+            pipe && pipe->is_valid() &&
+            pipe->handle().QuerySignalsState().readable())
+          strange.Add();
     }
 
     std::vector<const void*> stores, every;
@@ -381,6 +392,10 @@ void FinishWorker(WorkerGlobalScope* global) {
   if (!page.waiting.empty())
     g_broken = true;
 
+  page.finished = true;
+  if (!Later().empty())
+    global->GetTaskRunner(TaskType::kInternalDefault)
+        ->PostTask(FROM_HERE, BindOnce(&Awake));
   NextWorker().state = 3;
 }
 

@@ -35,6 +35,7 @@ class Client : public AddonClient,
                public network::mojom::CookieEncryptionProvider {
  public:
   static Client* Get();
+  bool keeps_session() const { return keep_session_; }
   bool keep_shot() const { return keep_shot_; }
 
   Client();

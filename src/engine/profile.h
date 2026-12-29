@@ -224,6 +224,7 @@ class Profile : public content::BrowserContext {
   std::unique_ptr<PrefService> prefs_;
   SimpleFactoryKey key_;
   Downloads downloads_;
+  bool loads_ = false;
   Permissions permissions_{secret_};
   Notices notices_;
   Trust trust_;

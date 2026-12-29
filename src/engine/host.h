@@ -41,6 +41,7 @@ std::string_view View(EngineText text);
 std::vector<uint8_t> Bytes(EngineText text);
 EngineText Text(std::string_view text);
 std::string Joined(const std::vector<std::string>& parts);
+bool IsMemory(std::string_view name);
 
 EngineRequest NextRequest();
 EngineRequest Ask(EngineTab tab,

@@ -29,6 +29,7 @@ void Fetches::GetIconDisplaySize(GetIconDisplaySizeCallback callback) {
 void Fetches::CreateDownloadJob(
     base::WeakPtr<Client> client,
     std::unique_ptr<content::BackgroundFetchDescription> wish) {
+  client_ = client;
   jobs_[wish->job_unique_id] = std::move(client);
 }
 
@@ -74,9 +75,8 @@ void Fetches::MarkJobComplete(const std::string& job) {
 void Fetches::UpdateUI(const std::string& job,
                        const std::optional<std::string>& title,
                        const std::optional<SkBitmap>& icon) {
-  auto found = jobs_.find(job);
-  if (found != jobs_.end() && found->second) {
-    found->second->OnUIUpdated(job);
+  if (client_) {
+    client_->OnUIUpdated(job);
   }
 }
 

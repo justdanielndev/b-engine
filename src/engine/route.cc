@@ -190,8 +190,7 @@ class Names : public content::NavigationThrottle,
 
   ThrottleCheckResult WillProcessResponse() override {
     content::NavigationHandle* handle = navigation_handle();
-    slow_.Stop();
-    probes_.reset();
+    Reset();
     const net::HttpResponseHeaders* headers = handle->GetResponseHeaders();
     const net::IPAddress address = handle->GetSocketAddress().address();
     const std::string host = handle->GetURL().GetHost();
@@ -222,8 +221,7 @@ class Names : public content::NavigationThrottle,
     content::NavigationHandle* handle = navigation_handle();
     const GURL& url = handle->GetURL();
     const int error = handle->GetNetErrorCode();
-    slow_.Stop();
-    probes_.reset();
+    Reset();
     faked_ = net::IsCertificateError(error);
     if (faked_ && Routes::Get().IsHonest(url.GetHost())) {
       return PROCEED;
@@ -324,9 +322,18 @@ class Names : public content::NavigationThrottle,
                handle->GetWebContents()->GetBrowserContext()->IsOffTheRecord());
   }
 
-  void Watch() {
+  void Reset() {
     slow_.Stop();
+    late_.Stop();
     probes_.reset();
+    client_.reset();
+    resolver_.reset();
+    weak_.InvalidateWeakPtrs();
+    silent_ = false;
+  }
+
+  void Watch() {
+    Reset();
     if (May() &&
         !Routes::Get().Knows(navigation_handle()->GetURL().GetHost())) {
       slow_.Start(FROM_HERE, kSlow,

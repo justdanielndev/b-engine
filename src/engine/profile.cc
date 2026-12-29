@@ -28,6 +28,7 @@
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/browsing_data_filter_builder.h"
 #include "content/public/browser/browsing_data_remover.h"
+#include "content/public/browser/download_manager.h"
 #include "content/public/browser/download_item_utils.h"
 #include "content/public/browser/global_routing_id.h"
 #include "content/public/browser/notification_database_data.h"
@@ -48,6 +49,7 @@
 #include "engine/devices.h"
 #include "engine/files.h"
 #include "engine/host.h"
+#include "engine/rest.h"
 #include "engine/roads.h"
 #include "engine/salts.h"
 #include "engine/tab.h"
@@ -780,6 +782,9 @@ Profile::~Profile() {
   Addons::Stop(this);
   SimpleKeyMap::GetInstance()->Dissociate(this);
   ShutdownStoragePartitions();
+  if (loads_) {
+    GetDownloadManager()->Shutdown();
+  }
 }
 
 std::unique_ptr<content::ZoomLevelDelegate> Profile::CreateZoomLevelDelegate(
@@ -805,6 +810,7 @@ bool Profile::IsOffTheRecord() {
 }
 
 content::DownloadManagerDelegate* Profile::GetDownloadManagerDelegate() {
+  loads_ = true;
   return &downloads_;
 }
 
@@ -1023,6 +1029,7 @@ void EngineClear(EngineText site, bool data, bool cache, double seconds) {
                               : base::Time();
   engine::ForgetRoads(domain, from);
   if (data) {
+    engine::ForgetRests(domain);
     engine::ForgetSalts(domain, from);
   }
   Remover* remover = profile->GetBrowsingDataRemover();
