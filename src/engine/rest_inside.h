@@ -79,6 +79,7 @@ void KeepFeed(SourceBuffer*,
               int mode,
               base::span<const uint8_t> data,
               const String& type);
+bool HoldsDrawing(LocalDOMWindow* window);
 void SeeInserted(Node& root);
 void Scrolled(Node* node);
 void KeepAddress(ExecutionContext* of, const String& url, Blob* blob);

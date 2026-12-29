@@ -3154,11 +3154,23 @@ void OpenRest();
 
 void OpenOthers();
 
+bool g_undressed = false;
+void HoldDrawing(LocalDOMWindow* window, bool on) {
+  if (!window || !window->GetFrame() || !window->GetFrame()->View())
+    return;
+  g_undressed = on;
+  if (on)
+    window->GetFrame()->View()->SetLifecycleUpdatesThrottledForTesting(true);
+  else
+    window->GetFrame()->View()->BeginLifecycleUpdates();
+}
+
 void WhenDressed(bool fonts) {
   auto& page = Saved();
   bool waits = false;
   if (page.finished)
     return;
+
   for (int r = 0; r < static_cast<int>(page.windows->size()); ++r)
     if (page.owners[r] != -2 && !page.windows->at(r)->GetFrame()) {
       page.finished = true;
@@ -3167,8 +3179,19 @@ void WhenDressed(bool fonts) {
           ->PostTask(FROM_HERE, BindOnce(&LetGo));
       return Woken(false);
     }
-  if (page.dressing.is_null())
+  if (page.dressing.is_null()) {
     page.dressing = base::TimeTicks::Now();
+    if (fonts) {
+      OpenGiven();
+      for (int r = 0; r < page.realms; ++r)
+        if (page.owners[r] != -2)
+          page.windows->at(r)->document()->UpdateStyleAndLayout(
+              DocumentUpdateReason::kUnknown);
+      for (int r = 0; r < page.realms; ++r)
+        if (page.owners[r] != -2)
+          HoldDrawing(page.windows->at(r), false);
+    }
+  }
   if (!fonts)
     for (Node* node : *page.nodes)
       if (auto* link = DynamicTo<HTMLLinkElement>(node);
@@ -3188,6 +3211,9 @@ void WhenDressed(bool fonts) {
             V8FontFaceSetLoadStatus::Enum::kLoading)
           waits = true;
       }
+  if (fonts && g_calm > 0 &&
+      base::TimeTicks::Now() - page.dressing < base::Milliseconds(120))
+    waits = true;
   if (waits &&
       base::TimeTicks::Now() - page.dressing < base::Milliseconds(1200)) {
     page.windows->at(0)
@@ -3337,6 +3363,7 @@ void OpenPapers() {
 
       page.tries = 0;
       page.windows->push_back(frame->DomWindow());
+      HoldDrawing(frame->DomWindow(), true);
       document = frame->GetDocument();
       if (!page.written[n].empty())
         document->SetURL(KURL(String::FromUtf8(page.written[n])));
@@ -3395,6 +3422,7 @@ void OpenPage(LocalDOMWindow* window) {
   page.windows = MakeGarbageCollected<GCedHeapVector<Member<LocalDOMWindow>>>();
   page.hold = MakeGarbageCollected<GCedHeapVector<Member<ScriptWrappable>>>();
   page.windows->push_back(window);
+  HoldDrawing(window, true);
   auto& paint = PaintTiming::From(*window->document()).*Get(Painted());
   paint.first_paint_ = paint.first_paint_presentation_ =
       paint.first_image_paint_ = paint.first_image_paint_presentation_ =
@@ -3431,7 +3459,6 @@ void OpenRest() {
   page.made_others = base::TimeTicks::Now();
   v8::Isolate* isolate = page.windows->at(0)->GetIsolate();
   v8::HandleScope scope(isolate);
-  OpenGiven();
   for (int r = 0; r < page.realms; ++r)
     if (page.owners[r] == -2) {
       (static_cast<ScriptWrappable*>(
@@ -3894,6 +3921,10 @@ void RestPage(WebLocalFrame* frame,
   AwaitEnd(window, 0);
 }
 
+bool HoldsDrawing(LocalDOMWindow* window) {
+  return g_undressed && IsMainThread() && Saved().windows &&
+         Saved().windows->Contains(window);
+}
 void SeeInserted(Node& root) {
   if (!IsMainThread() || !DOMWrapperWorld::NonMainWorldsExistInMainThread())
     return;

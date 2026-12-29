@@ -1346,6 +1346,8 @@ ScriptWrappable* OpenKind(std::string_view kind,
   return entry;
 }
 
+int g_calm = 0;
+
 struct FontOf final : GarbageCollected<FontOf> {
   String source;
   std::string bytes;
@@ -1732,6 +1734,10 @@ void DoCall(const v8::FunctionCallbackInfo<v8::Value>& info) {
       info.GetReturnValue().Set(one->ParentStyleSheet()->ToV8(ours));
     else if (one->ParentRule())
       info.GetReturnValue().Set(one->ParentRule()->ToV8(ours));
+    return;
+  }
+  if (kind == "calm") {
+    g_calm += info[1]->Int32Value(context).FromMaybe(0);
     return;
   }
   if (kind == "ruled")

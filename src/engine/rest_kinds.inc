@@ -70,11 +70,11 @@ const channels=[], pairs=new Map;
 const pair=p=>{if(pairs.has(p))return pairs.get(p);const o=Do('peer',p);const n=channels.length;channels.push(1);pairs.set(p,[n,1]);if(o)pairs.set(o,[n,2]);return pairs.get(p)};
 const asked=new Map, stores=new Map, base=(n,v)=>new Promise((r,j)=>{const q=indexedDB.open(n,v);q.onupgradeneeded=()=>q.transaction.abort();q.onsuccess=()=>{asked.set(q.result,q);q.onsuccess=q.onerror=q.onupgradeneeded=null;r(q.result)};q.onerror=()=>j(q.error)});
 const bytes=s=>Uint8Array.from(s,c=>c.charCodeAt(0)), brush=['fillStyle','strokeStyle','globalAlpha','globalCompositeOperation','lineWidth','lineCap','lineJoin','miterLimit','lineDashOffset','font','textAlign','textBaseline','direction','imageSmoothingEnabled','imageSmoothingQuality','shadowBlur','shadowColor','shadowOffsetX','shadowOffsetY','filter','letterSpacing','wordSpacing','fontKerning','fontStretch','fontVariantCaps','textRendering'];
-const endless=v=>v===Infinity?'inf':v, ending=v=>v==='inf'?Infinity:v, calm=[];
+const endless=v=>v===Infinity?'inf':v, ending=v=>v==='inf'?Infinity:v;
 const moveKeep=a=>{const e=a.effect;if(a.timeline!==D.timeline||e&&!(e instanceof KeyframeEffect))no();const t=e&&e.getTiming();if(t){t.iterations=endless(t.iterations)}
  return[e&&[one(e.target),e.pseudoElement,e.getKeyframes().map(({computedOffset,...f})=>f),t,e.composite],a.id,a.currentTime,a.playbackRate,a.playState]};
 const moveOpen=([e,id,at,rate,state],G)=>{let x=null;if(e){const[t,pseudoElement,frames,how,composite]=e;how.iterations=ending(how.iterations);x=new KeyframeEffect(t===null?null:G(t),frames,{...how,composite,pseudoElement})}const a=new Animation(x,D.timeline);a.id=id;a.playbackRate=rate;if(state=='idle')return a;
- if(state=='finished')calm.push(new Promise(r=>a.addEventListener('finish',r,{once:true})));if(state=='paused')a.pause();else a.play();if(at!==null)a.currentTime=at;return a};
+ if(state=='finished'){Do('calm',1);a.addEventListener('finish',()=>Do('calm',-1),{once:true})}   if(state=='paused')a.pause();else a.play();if(at!==null)a.currentTime=at;return a};
 const cueParts=['startTime','endTime','text','id','pauseOnExit','vertical','snapToLines','line','lineAlign','position','positionAlign','size','align'], cueKeep=c=>c instanceof VTTCue&&!c.region?cueParts.map(k=>endless(c[k])):no(), cueOpen=d=>{const c=new VTTCue(d[0],ending(d[1]),d[2]);cueParts.forEach((k,i)=>{if(i>2&&c[k]!==d[i])c[k]=ending(d[i])});return c};
 const trackKeep=t=>{if(t.mode=='disabled'&&Do('cues',t))no();return[one(Do('player',t)),t.kind,t.label,t.language,t.mode,[...t.cues||[]].map(cueKeep)]};
 const trackOpen=([v,kind,label,language,mode,cues],G)=>{const t=G(v).addTextTrack(kind,label,language);t.mode=mode;for(const c of cues)t.addCue(cueOpen(c));return t};
@@ -125,7 +125,7 @@ return{
   const G=id=>id<MADE||id>=MADE+65536?get(id):build(id-MADE), build=n=>{if(n in made)return made[n];const x=list[n];if(!x)return made[n]=null;const[k,d]=x;if(k=='.track')for(let i=0;i<n;i++)if(list[i]&&list[i][0]=='.track')build(i);if(d=='*'&&later.has(k))return made[n]=null;
    return made[n]=k===''?once[d]():k=='MessagePort'?port(d,G):collections.has(k)?(d[0][0]<18?G(d[1][0])[d[0][2]]:G(d[1][0])[d[0][0]==23?'getElementsByClassName':'getElementsByTagName'](d[0][2])):k=='.style'?down(d,G).then(r=>r.style):k=='.remote'?G(d).remote:k=='.svg'?G(d[1][0])[d[0][1]=='class'?'className':d[0][1]]:/^CSS\w*Rule$/.test(k)?down(d,G):k=='DOMTokenList'?G(d[1][0])[tokens[d[0][1]]]:cpp.has(k)?Do(k,null,d[0],d[1].map(G)):kinds[k]?kinds[k][1](d,G):eventOpen(k,d,G)};
   for(let n=0;n<list.length;n++)if(list[n]&&/^(FontFace|FontFaceSet|VTTCue|TextTrackCueList|CSS\w*Rule|CSSRuleList|CSSStyleSheet|MediaList|\.style)$/.test(list[n][0]))try{const p=build(n);if(p instanceof Promise)p.catch(()=>0)}catch(e){delete made[n]}
-  const out=[];for(let n=0;n<list.length;n++)try{out.push(await build(n))}catch(e){Do('say','not made again: '+(list[n]&&list[n][0])+' '+e);out.push(null)}if(calm.length)await Promise.race([Promise.all(calm),new Promise(r=>setTimeout(r,80))]);for(const v of Do('feeds'))try{await feed(v)}catch(e){Do('say','film not fed: '+e)}return out;
+  const out=[];for(let n=0;n<list.length;n++)try{out.push(await build(n))}catch(e){Do('say','not made again: '+(list[n]&&list[n][0])+' '+e);out.push(null)}for(const v of Do('feeds'))try{await feed(v)}catch(e){Do('say','film not fed: '+e)}return out;
  }};
 }
 )js";

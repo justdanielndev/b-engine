@@ -3842,6 +3842,44 @@ REST = {
          '\n'
          '#include "engine/rest_inside.h"\n'),
     ],
+    'third_party/blink/renderer/core/frame/local_frame_view.cc': [
+        ('void LocalFrameView::BeginLifecycleUpdates() {\n',
+         'void LocalFrameView::BeginLifecycleUpdates() {\n'
+         '  if (RestsOn() && HoldsDrawing(GetFrame().DomWindow())) {\n'
+         '    return;\n'
+         '  }\n'),
+        ('#include "third_party/blink/renderer/core/frame/local_frame_vi'
+         'ew.h"\n',
+         '#include "third_party/blink/renderer/core/frame/local_frame_vi'
+         'ew.h"\n'
+         '\n'
+         '#include "engine/rest_inside.h"\n'),
+    ],
+    'third_party/blink/renderer/core/animation/css/css_animations.cc': [
+        ('  if (animating_element.GetDocument().FinishingOrIsPrinting())'
+         ' {\n'
+         '    return;\n'
+         '  }\n'
+         '\n'
+         '  ElementAnimations* element_animations =\n',
+         '  if (animating_element.GetDocument().FinishingOrIsPrinting())'
+         ' {\n'
+         '    return;\n'
+         '  }\n'
+         '  if (RestsOn() &&\n'
+         '      HoldsDrawing(animating_element.GetDocument().domWindow()'
+         ')) {\n'
+         '    return;\n'
+         '  }\n'
+         '\n'
+         '  ElementAnimations* element_animations =\n'),
+        ('#include "third_party/blink/renderer/core/animation/css/css_an'
+         'imations.h"\n',
+         '#include "third_party/blink/renderer/core/animation/css/css_an'
+         'imations.h"\n'
+         '\n'
+         '#include "engine/rest_inside.h"\n'),
+    ],
     'third_party/blink/renderer/core/dom/container_node.cc': [
         ('    NodeVector& post_insertion_notification_targets) {\n'
          '  const bool is_state_preserving_atomic_insert =\n',
