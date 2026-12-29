@@ -9,13 +9,15 @@ enum Bit {
   kWritable,
   kKinds,
   kClock,
-  kPoints
+  kPoints,
+  kCame
 };
 ROB(OutputFirst, HTMLOutputElement, default_value_)
 ROB(OutputPlain, HTMLOutputElement, is_default_value_mode_)
 ROB(FieldSays, ListedElement, custom_validation_message_)
 ROB(PointAt, Element, SetElementArrayAttribute)
 ROB(SmilWhile, SVGSMILElement, interval_)
+ROB(StepNumber, NavigationHistoryEntry, document_sequence_number_)
 std::optional<double> BeganAt(const SVGSMILElement& one) {
   const SMILInterval& now = one.*Get(SmilWhile());
   return now.IsResolved() ? std::optional(now.begin.InSecondsF())
@@ -53,6 +55,23 @@ void KeepBits(const std::vector<Node*>& nodes,
     if (auto* document = DynamicTo<Document>(nodes[n])) {
       if (document->InDesignMode())
         bit(kWritable, n);
+      if (auto* window = document->domWindow())
+        if (auto* came = window->navigation()->activation();
+            came && came->entry()) {
+          bit(kCame, n);
+          out.WriteInt(static_cast<int>(came->navigationType().AsEnum()));
+          NavigationHistoryEntry* from = came->from();
+          out.WriteBool(from);
+          if (from) {
+            Put(out, from->key());
+            Put(out, from->id());
+            Put(out, from->url().GetString());
+            out.WriteInt64(from->*Get(StepNumber()));
+            Put(out, from->GetSerializedState()
+                         ? from->GetSerializedState()->ToWireString()
+                         : String());
+          }
+        }
       if (auto* registry = document->GetPropertyRegistry()) {
         std::vector<std::pair<AtomicString, const PropertyRegistration*>> all;
         for (auto one : *registry)
@@ -294,6 +313,26 @@ void OpenBits(base::PickleIterator& in) {
       case kWritable:
         To<Document>(one)->setDesignMode("on");
         break;
+      case kCame: {
+        const auto way = static_cast<V8NavigationType::Enum>(TakeInt(in));
+        NavigationHistoryEntry* from = nullptr;
+        auto* window = To<Document>(one)->domWindow();
+        if (yes()) {
+          const String key = text(), id = text(), url = text();
+          int64_t step;
+          CHECK(in.ReadInt64(&step));
+          const String state = text();
+          if (window &&
+              !(from = window->navigation()->GetExistingEntryFor(key, id)))
+            from = MakeGarbageCollected<NavigationHistoryEntry>(
+                window, key, id, KURL(url), step,
+                state.IsNull() ? nullptr
+                               : SerializedScriptValue::Create(state));
+        }
+        if (window)
+          if (auto* came = window->navigation()->activation())
+            came->Update(window->navigation()->currentEntry(), from, way);
+      } break;
       case kKinds:
         for (int m = TakeInt(in); m > 0; --m) {
           auto* kind = PropertyDefinition::Create();

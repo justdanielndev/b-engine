@@ -180,6 +180,9 @@
 #include "third_party/blink/renderer/core/frame/dom_visual_viewport.h"
 #include "third_party/blink/renderer/core/frame/history.h"
 #include "third_party/blink/renderer/core/frame/local_dom_window.h"
+#include "third_party/blink/renderer/core/navigation_api/navigation_activation.h"
+#include "third_party/blink/renderer/core/navigation_api/navigation_api.h"
+#include "third_party/blink/renderer/core/navigation_api/navigation_history_entry.h"
 #include "third_party/blink/renderer/core/frame/local_frame.h"
 #include "third_party/blink/renderer/core/frame/local_frame_view.h"
 #include "third_party/blink/renderer/core/frame/location.h"
@@ -984,12 +987,6 @@ struct Tree {
       auto* input = DynamicTo<HTMLInputElement>(element);
       auto* area = DynamicTo<HTMLTextAreaElement>(element);
       out.WriteInt(input ? 1 : area ? 2 : 0);
-      if (input &&
-          (input->FormControlType() ==
-               mojom::blink::FormControlType::kInputPassword ||
-           input->HasBeenPasswordField()) &&
-          !input->Value().empty())
-        strange.Add();
       if (input) {
         Put(out, input->Value());
         out.WriteBool(input->Checked());
@@ -997,6 +994,12 @@ struct Tree {
       }
       if (area)
         Put(out, area->Value());
+      if (auto* own = input
+                          ? static_cast<HTMLFormControlElementWithState*>(input)
+                          : area)
+        out.WriteInt(own->UserHasEditedTheField() |
+                     own->UserHasEditedTheFieldAndBlurred() << 1 |
+                     (input && input->HasBeenPasswordField()) << 2);
       const ScrollOffset at =
           element->GetLayoutBox() &&
                   element->GetLayoutBox()->GetScrollableArea()
@@ -1383,6 +1386,7 @@ Node* ReadNode(Document& document, base::PickleIterator& in, Node* given) {
     bool half = false;
     if (form == 1)
       CHECK(in.ReadBool(&checked) && in.ReadBool(&half));
+    const int hand = form ? TakeInt(in) : 0;
     double top, left;
     bool shadow, lid;
     CHECK(in.ReadDouble(&top) && in.ReadDouble(&left));
@@ -1429,6 +1433,18 @@ Node* ReadNode(Document& document, base::PickleIterator& in, Node* given) {
     if (auto* area = DynamicTo<HTMLTextAreaElement>(element);
         area && area->Value() != value)
       area->SetValue(value);
+    if (hand) {
+      if (auto* input = DynamicTo<HTMLInputElement>(element); input && hand & 4)
+        input->MaybeSetHasBeenPasswordField();
+      auto* own = IsA<HTMLInputElement>(element)
+                      ? static_cast<HTMLFormControlElementWithState*>(
+                            To<HTMLInputElement>(element))
+                      : To<HTMLTextAreaElement>(element);
+      if (hand & 1)
+        own->SetUserHasEditedTheField();
+      if (hand & 2)
+        own->SetUserHasEditedTheFieldAndBlurred();
+    }
     return node;
   }
   if (type == Node::kTextNode || type == Node::kCommentNode ||
@@ -1879,6 +1895,31 @@ void KeepNow(LocalDOMWindow* window) {
     std::vector<std::pair<std::string, v8::Local<v8::Object>>> formats;
     v8::Alive(isolate, &alive, &keeping.strange.count, &formats);
 
+    const base::TimeTicks page_began =
+        window->document()->GetStartTime().start_time();
+    auto before = [&](LocalDOMWindow* one) {
+      return one && one != window && !one->GetFrame() && one->document() &&
+             one->document()->GetStartTime().start_time() < page_began;
+    };
+    auto of_before = [&](v8::Local<v8::Object> one) {
+      if (one->IsApiWrapper() &&
+          ToWrapperTypeInfo(one) == V8Window::GetWrapperTypeInfo())
+        if (ScriptWrappable* native = ToAnyScriptWrappable(isolate, one))
+          if (auto* its =
+                  DynamicTo<LocalDOMWindow>(static_cast<DOMWindow*>(native)))
+            return before(its);
+      v8::Local<v8::Context> its;
+      ScriptState* state = one->GetCreationContext(isolate).ToLocal(&its)
+                               ? ScriptState::MaybeFrom(isolate, its)
+                               : nullptr;
+      return state &&
+             before(DynamicTo<LocalDOMWindow>(
+                 (static_cast<ScriptStateImpl*>(state)->*Get(StateFor()))
+                     .Get()));
+    };
+    std::erase_if(alive, of_before);
+    std::erase_if(formats, [&](auto& one) { return of_before(one.second); });
+
     const auto held = v8::HeldBesides(isolate, {});
     for (auto one : alive) {
       v8::Local<v8::Context> its;
@@ -1892,7 +1933,7 @@ void KeepNow(LocalDOMWindow* window) {
         continue;
       auto* old = DynamicTo<LocalDOMWindow>(
           (static_cast<ScriptStateImpl*>(state)->*Get(StateFor())).Get());
-      if (!old || old->GetFrame() || !old->document())
+      if (!old || old->GetFrame() || !old->document() || before(old))
         continue;
 
       realms.push_back({old, state, {}, {}, true});
@@ -1986,7 +2027,7 @@ void KeepNow(LocalDOMWindow* window) {
       if (Document* paper = paper_of(&node->GetDocument());
           std::ranges::find(papers, paper) == papers.end()) {
         if (paper->domWindow())
-          keeping.strange.Add();
+          keeping.strange.Soon();
         papers.push_back(paper);
       }
       if (node->isConnected())
@@ -2061,7 +2102,7 @@ void KeepNow(LocalDOMWindow* window) {
               return static_cast<ScriptWrappable*>(its->DomWindow()) == native;
             })) {
           if (static_cast<DOMWindow*>(native)->GetFrame())
-            keeping.strange.Add();
+            keeping.strange.Soon();
           else if (!keeping.ids.contains(native)) {
             gone_windows.push_back(static_cast<DOMWindow*>(native));
             keeping.ids[native] = kLost + lost;
@@ -2069,7 +2110,7 @@ void KeepNow(LocalDOMWindow* window) {
           }
         }
       } else if (realm < 0) {
-        keeping.strange.Add();
+        keeping.strange.Soon();
       } else if (!seen[native]) {
         seen[native] = true;
         others.emplace_back(native, realm);
@@ -2760,6 +2801,10 @@ void KeepNow(LocalDOMWindow* window) {
       }
       if (one->IsValue() && one.As<v8::Value>()->IsObject()) {
         auto o = one.As<v8::Object>();
+        if (of_before(o)) {
+          ++own;
+          continue;
+        }
         v8::Local<v8::Context> world;
         if (const int r = o->GetCreationContext(isolate).ToLocal(&world)
                               ? realm_of(world)
@@ -2921,6 +2966,22 @@ void KeepNow(LocalDOMWindow* window) {
 void KeepPage(LocalDOMWindow* window) {
   if (!window->GetFrame())
     return Finish({});
+
+  if (base::TimeTicks::Now() - g_asked < kPatient &&
+      std::ranges::any_of(
+          Page::OrdinaryPages(),
+          [&](Page* one) {
+            auto* main = DynamicTo<LocalFrame>(one->MainFrame());
+            return one != window->GetFrame()->GetPage() && main &&
+                   main->DomWindow() &&
+                   main->DomWindow()->Url().ProtocolIsInHttpFamily();
+          })) {
+    window->GetTaskRunner(TaskType::kInternalDefault)
+        ->PostDelayedTask(FROM_HERE,
+                          BindOnce(&KeepPage, WrapPersistent(window)),
+                          base::Milliseconds(10));
+    return;
+  }
   v8::Isolate* isolate = window->GetIsolate();
   LetGo();
   v8::Sweep(isolate);
@@ -2957,6 +3018,8 @@ void KeepPage(LocalDOMWindow* window) {
             !OtherEnd((port->*Get(PortWire())).id()).is_empty())
           Ports().push_back(port);
       if (IsKind(native, V8Worker::GetWrapperTypeInfo()) &&
+          static_cast<DedicatedWorker*>(static_cast<EventTarget*>(native))
+              ->GetExecutionContext() &&
           !Workers().Contains(
               static_cast<DedicatedWorker*>(static_cast<EventTarget*>(native))))
         Workers().push_back(

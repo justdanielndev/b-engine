@@ -113,6 +113,7 @@ struct Page {
   std::string address;
   std::string lock;
   std::string signs;
+  bool posted = false;
   base::Time when;
   Heads heads;
   base::ReadOnlySharedMemoryRegion memory;
@@ -171,6 +172,7 @@ bool Save(const base::FilePath& file,
           const std::string& address,
           const std::string& lock,
           const std::string& signs,
+          bool posted,
           const Heads& heads,
           base::ReadOnlySharedMemoryRegion memory) {
   base::ReadOnlySharedMemoryMapping place = memory.Map();
@@ -190,6 +192,7 @@ bool Save(const base::FilePath& file,
   head.WriteString(address);
   head.WriteString(lock);
   head.WriteString(signs);
+  head.WriteBool(posted);
   head.WriteInt64(
       base::Time::Now().ToDeltaSinceWindowsEpoch().InMicroseconds());
   head.WriteInt(static_cast<int>(heads.size()));
@@ -242,8 +245,8 @@ std::optional<Page> Fetch(const base::FilePath& file,
   int count = 0;
   int64_t when = 0;
   if (!in.ReadString(&page.address) || !in.ReadString(&page.lock) ||
-      !in.ReadString(&page.signs) || !in.ReadInt64(&when) ||
-      !in.ReadInt(&count) || count < 0)
+      !in.ReadString(&page.signs) || !in.ReadBool(&page.posted) ||
+      !in.ReadInt64(&when) || !in.ReadInt(&count) || count < 0)
     return std::nullopt;
   page.when = base::Time::FromDeltaSinceWindowsEpoch(base::Microseconds(when));
   for (int n = 0; n < count; ++n) {
@@ -460,6 +463,10 @@ class Rest : public content::WebContentsObserver,
                                                ->GetLastResponseHead()
                                                ->headers.get();
     minds_ = asks->HasHeaderValue("cache-control", "no-store");
+    posted_ = web_contents()
+                  ->GetController()
+                  .GetLastCommittedEntry()
+                  ->GetHasPostData();
     Heads heads;
     content::RenderProcessHost* process =
         web_contents()->GetPrimaryMainFrame()->GetProcess();
@@ -526,6 +533,7 @@ class Rest : public content::WebContentsObserver,
     if (!Wakes() || committed_)
       return;
     const bool same =
+        ToStep() &&
         GoingTo(web_contents()->GetPrimaryMainFrame()) == page_->address &&
         LockOf(process) == page_->lock;
 
@@ -537,7 +545,7 @@ class Rest : public content::WebContentsObserver,
   }
 
   network::mojom::URLResponseHeadPtr Head(const GURL& url, bool main) const {
-    if (!Wakes() || (main && committed_))
+    if (!Wakes() || (main && (committed_ || !ToStep())))
       return nullptr;
     const auto at = std::ranges::find_if(page_->heads, [&](const auto& one) {
       return GURL(one.first).EqualsIgnoringRef(url);
@@ -547,6 +555,13 @@ class Rest : public content::WebContentsObserver,
 
  private:
   friend class content::WebContentsUserData<Rest>;
+
+  bool ToStep() const {
+    const content::NavigationEntry* to =
+        web_contents()->GetController().GetPendingEntry();
+    return to && to->GetUniqueID() == step_;
+  }
+
   enum class Looking { kNot, kNow, kDone };
 
   explicit Rest(content::WebContents* contents)
@@ -574,7 +589,6 @@ class Rest : public content::WebContentsObserver,
         no(!entry || entry->IsInitialEntry() ||
            entry->GetPageType() != content::PAGE_TYPE_NORMAL ||
            !frame->GetLastCommittedURL().SchemeIsHTTPOrHTTPS()) ||
-        no(entry->GetHasPostData()) ||
         no(!contents->GetPrimaryMainFrame()->IsDOMContentLoaded() ||
            contents->GetController().GetPendingEntry() || Moves(frame)) ||
         no(!contents->GetInnerWebContents().empty() ||
@@ -637,7 +651,7 @@ class Rest : public content::WebContentsObserver,
         base::BindOnce(
             &Save, Place().Append(file_), KeyBytes(), address,
             LockOf(web_contents()->GetPrimaryMainFrame()->GetProcess()), signs,
-            std::move(heads), std::move(memory)),
+            posted_, std::move(heads), std::move(memory)),
         base::BindOnce(&Rest::Wrote, weak_.GetWeakPtr()));
   }
 
@@ -708,7 +722,9 @@ class Rest : public content::WebContentsObserver,
     content::NavigationController& history = web_contents()->GetController();
     content::NavigationEntry* entry = history.GetLastCommittedEntry();
     if (page && history.NeedsReload() && entry &&
-        entry->GetURL().spec() == page->address) {
+        entry->GetURL().spec() == page->address &&
+        entry->GetHasPostData() == page->posted) {
+      step_ = entry->GetUniqueID();
       page_ = std::move(page);
       state_ = entry->GetPageState();
       ++g_lending;
@@ -822,7 +838,11 @@ class Rest : public content::WebContentsObserver,
     if (handle->IsErrorPage() || handle->GetURL().spec() != page_->address ||
         !lent_.contains(
             handle->GetRenderFrameHost()->GetProcess()->GetDeprecatedID())) {
-      if (handle->GetURL().spec() != page_->address && !handle->IsErrorPage())
+      const content::NavigationEntry* at =
+          web_contents()->GetController().GetLastCommittedEntry();
+      if (!handle->IsErrorPage() &&
+          (handle->GetURL().spec() != page_->address ||
+           (at && at->GetUniqueID() != step_)))
         return Drop();
       base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
           FROM_HERE, base::BindOnce(&Rest::Fail, weak_.GetWeakPtr()));
@@ -852,6 +872,8 @@ class Rest : public content::WebContentsObserver,
   bool committed_ = false;
   bool writing_ = false;
   bool spent_ = false;
+  bool posted_ = false;
+  int step_ = 0;
   bool minds_ = false;
   bool leaves_ = false;
   Looking looked_ = Looking::kNot;
