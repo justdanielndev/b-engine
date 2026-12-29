@@ -2436,6 +2436,29 @@ void WebRequestEventRouter::ResolvePendingTarget(
          '  return configs_out;', '  return configs_out;'),
     ],
     'device/fido/BUILD.gn': [('      "//components/trusted_vault",\n', '')],
+    'device/fido/fido_discovery_factory.h': [
+        ('  virtual bool IsTestOverride();\n',
+         '  virtual bool IsTestOverride();\n'
+         '  void set_phone_later() { phone_later_ = true; }\n'
+         '  bool phone_later() const { return phone_later_; }\n'),
+        (' private:\n', ' private:\n  bool phone_later_ = false;\n'),
+    ],
+    'device/fido/fido_request_handler_base.cc': [
+        ('  transport_availability_info_.available_transports = '
+         'available_transports;\n',
+         '  if (fido_discovery_factory->phone_later()) {\n'
+         '    available_transports.Remove(FidoTransportProtocol::kHybrid);\n'
+         '  }\n'
+         '  transport_availability_info_.available_transports = '
+         'available_transports;\n'),
+    ],
+    'cc/input/scroll_elasticity_helper.cc': [
+        ('    constrained_delta.set_y(0);\n  }\n  return constrained_delta;\n',
+         '    constrained_delta.set_y(0);\n  }\n'
+         '  if (IsRoot(element_id) && constrained_delta.y() < 0) {\n'
+         '    constrained_delta.set_y(0);\n  }\n'
+         '  return constrained_delta;\n'),
+    ],
     'services/network/network_service.cc': [
         ('#include "base/task/thread_pool.h"\n',
          '#include "base/task/thread_pool.h"\n'

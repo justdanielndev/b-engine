@@ -108,6 +108,7 @@ class Passkey : public content::AuthenticatorRequestClientDelegate {
   void FinishCollectToken() override;
 
   void Heard(device::cablev2::Event event);
+  void Phone();
   void Tell(EnginePasskeyState state);
   void Cancel();
   void Chosen(std::vector<device::DiscoverableCredentialMetadata> found,
@@ -122,11 +123,13 @@ class Passkey : public content::AuthenticatorRequestClientDelegate {
   std::string name_;
   const bool secret_;
   bool make_ = false;
+  bool phone_ = false;
   UIPresentation presentation_ = UIPresentation::kModal;
   EngineRequest question_ = 0;
   EngineRequest second_ = 0;
   base::OnceClosure cancel_;
   base::OnceClosure not_found_;
+  base::RepeatingClosure again_;
   device::FidoRequestHandlerBase::RequestCallback request_;
   base::WeakPtr<ChipAuthenticator> chip_;
   base::RepeatingCallback<

@@ -7,6 +7,7 @@
 #include "base/functional/bind.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/sequenced_task_runner.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/global_routing_id.h"
 #include "content/public/browser/render_frame_host.h"
@@ -40,6 +41,8 @@ EngineTab TabOf(content::GlobalRenderFrameHostId id) {
   return frame ? Tab::IdOf(content::WebContents::FromRenderFrameHost(frame))
                : 0;
 }
+
+constexpr char kPhone[] = "phone";
 
 std::string Listed(std::string name) {
   std::erase(name, '\0');
@@ -165,6 +168,7 @@ void Passkey::RegisterActionCallbacks(
         bluetooth_ask) {
   cancel_ = std::move(cancel);
   not_found_ = std::move(not_found);
+  again_ = std::move(start_over);
   request_ = std::move(request);
   bluetooth_ask_ = std::move(bluetooth_ask);
 }
@@ -183,6 +187,12 @@ void Passkey::ConfigureDiscoveries(
   make_ = type == device::FidoRequestType::kMakeCredential;
   name_ = std::string(user.value_or(std::string_view()));
   if (!factory || presentation_ != UIPresentation::kModal) {
+    return;
+  }
+  phone_ = phone_ || !Chip::Get().on();
+  if (!phone_) {
+    code_ = kPhone;
+    factory->set_phone_later();
     return;
   }
   std::array<uint8_t, device::cablev2::kQRKeySize> key;
@@ -231,15 +241,20 @@ void Passkey::OnTransportAvailabilityEnumerated(
           device::AuthenticatorAttachment::kCrossPlatform) {
     names = Listed(name_.empty() ? site_ : name_);
   }
-  const bool phone = info.available_transports.Has(
-      device::FidoTransportProtocol::kHybrid);
+  if (presentation_ == UIPresentation::kModal && !phone_ && names.empty()) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&Passkey::Phone, weak_.GetWeakPtr()));
+    return;
+  }
+  const bool phone = !phone_ || info.available_transports.Has(
+                                    device::FidoTransportProtocol::kHybrid);
   const std::string detail = std::string(make_ ? "make" : "use") +
                              std::string(1, '\0') + (phone ? code_ : "") +
                              names;
   question_ = Ask(tab_.Run(), EngineAskPasskey, site_, detail,
                   base::BindOnce(&Passkey::Chosen, weak_.GetWeakPtr(),
                                  std::move(found)));
-  if (!phone) {
+  if (!phone || !phone_) {
     return;
   }
   if (info.ble_status == BleStatus::kPendingPermissionRequest &&
@@ -256,6 +271,11 @@ void Passkey::Chosen(
     bool yes,
     const std::string& text) {
   question_ = 0;
+  if (yes && !phone_ && text == kPhone &&
+      presentation_ == UIPresentation::kModal) {
+    Phone();
+    return;
+  }
   size_t picked = 0;
   if (yes && chip_ && request_ && base::StringToSizeT(text, &picked) &&
       (make_ ? picked == 0 : picked < found.size())) {
@@ -300,6 +320,14 @@ void Passkey::Tell(EnginePasskeyState state) {
   if (question_) {
     Host().passkey(question_, state);
   }
+}
+
+void Passkey::Phone() {
+  if (phone_ || !again_) {
+    return;
+  }
+  phone_ = true;
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, again_);
 }
 
 void Passkey::Cancel() {
