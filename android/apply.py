@@ -37,6 +37,13 @@ def once(text, old, new, name):
     return text.replace(old, new)
 
 
+def changed():
+    cuts = runpy.run_path(os.path.join(ENGINE, 'cuts.py'))
+    edits = runpy.run_path(os.path.join(HERE, 'edits.py'))
+    return {n for n in cuts['CUTS'] if not MAC.search(n) and
+            n not in SKIP} | {n for n, _, _ in edits['PATCHES']}
+
+
 def google(source, pristine):
     cuts = runpy.run_path(os.path.join(ENGINE, 'cuts.py'))
     edits = runpy.run_path(os.path.join(HERE, 'edits.py'))

@@ -49,7 +49,7 @@ def main():
     with open(os.path.join(top, 'CHROMIUM_VERSION')) as f:
         version = f.read().strip()
     with gzip.open(os.path.join(HERE, 'files.txt.gz'), 'rt') as f:
-        wanted = set(f.read().splitlines())
+        wanted = set(f.read().splitlines()) | apply.changed()
     with open(os.path.join(HERE, 'tools.txt')) as f:
         tools = set(f.read().split())
     os.makedirs(mac.WORK, exist_ok=True)
