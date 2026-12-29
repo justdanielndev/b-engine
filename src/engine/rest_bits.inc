@@ -17,7 +17,6 @@ ROB(OutputPlain, HTMLOutputElement, is_default_value_mode_)
 ROB(FieldSays, ListedElement, custom_validation_message_)
 ROB(PointAt, Element, SetElementArrayAttribute)
 ROB(SmilWhile, SVGSMILElement, interval_)
-ROB(StepNumber, NavigationHistoryEntry, document_sequence_number_)
 std::optional<double> BeganAt(const SVGSMILElement& one) {
   const SMILInterval& now = one.*Get(SmilWhile());
   return now.IsResolved() ? std::optional(now.begin.InSecondsF())
@@ -60,16 +59,17 @@ void KeepBits(const std::vector<Node*>& nodes,
             came && came->entry()) {
           bit(kCame, n);
           out.WriteInt(static_cast<int>(came->navigationType().AsEnum()));
-          NavigationHistoryEntry* from = came->from();
-          out.WriteBool(from);
-          if (from) {
-            Put(out, from->key());
-            Put(out, from->id());
-            Put(out, from->url().GetString());
-            out.WriteInt64(from->*Get(StepNumber()));
-            Put(out, from->GetSerializedState()
-                         ? from->GetSerializedState()->ToWireString()
-                         : String());
+          for (NavigationHistoryEntry* one : {came->entry(), came->from()}) {
+            out.WriteBool(one);
+            if (one) {
+              Put(out, one->key());
+              Put(out, one->id());
+              Put(out, one->url().GetString());
+              out.WriteInt64(one->*Get(StepNumber()));
+              Put(out, one->GetSerializedState()
+                           ? one->GetSerializedState()->ToWireString()
+                           : String());
+            }
           }
         }
       if (auto* registry = document->GetPropertyRegistry()) {
@@ -315,23 +315,30 @@ void OpenBits(base::PickleIterator& in) {
         break;
       case kCame: {
         const auto way = static_cast<V8NavigationType::Enum>(TakeInt(in));
-        NavigationHistoryEntry* from = nullptr;
         auto* window = To<Document>(one)->domWindow();
-        if (yes()) {
+        auto step_of = [&]() -> NavigationHistoryEntry* {
+          if (!yes())
+            return nullptr;
           const String key = text(), id = text(), url = text();
           int64_t step;
           CHECK(in.ReadInt64(&step));
           const String state = text();
-          if (window &&
-              !(from = window->navigation()->GetExistingEntryFor(key, id)))
-            from = MakeGarbageCollected<NavigationHistoryEntry>(
-                window, key, id, KURL(url), step,
-                state.IsNull() ? nullptr
+          if (!window)
+            return nullptr;
+          NavigationHistoryEntry* had =
+              window->navigation()->GetExistingEntryFor(key, id);
+          return had ? had
+                     : MakeGarbageCollected<NavigationHistoryEntry>(
+                           window, key, id, KURL(url), step,
+                           state.IsNull()
+                               ? nullptr
                                : SerializedScriptValue::Create(state));
-        }
+        };
+        NavigationHistoryEntry* entry = step_of();
+        NavigationHistoryEntry* from = step_of();
         if (window)
           if (auto* came = window->navigation()->activation())
-            came->Update(window->navigation()->currentEntry(), from, way);
+            came->Update(entry, from, way);
       } break;
       case kKinds:
         for (int m = TakeInt(in); m > 0; --m) {

@@ -3015,6 +3015,106 @@ namespace blink {
     'content/browser/browser_main_loop.cc': [
         ('    RegisterContentWebUIConfigs();\n', ''),
     ],
+    'third_party/blink/renderer/core/layout/ink_overflow.cc': [
+        ('#include "third_party/blink/renderer/core/layout/ink_overflow.h"\n',
+         '#include "third_party/blink/renderer/core/layout/ink_overflow.h"\n'
+         '\n'
+         '#include "engine/lines.h"\n'),
+        ('          decoration_info.ComputeUnderlineLineData(decoration,\n'
+         '                                                   '
+         'decoration_offset)));\n',
+         '          decoration_info.ComputeUnderlineLineData(decoration,\n'
+         '                                                   '
+         'decoration_offset)));\n'
+         '      if (RoomyLines() && style.IsHorizontalWritingMode() &&\n'
+         '          style.TextDecorationSkipInk() !=\n'
+         '              ETextDecorationSkipInk::kNone) {\n'
+         '        gfx::RectF below = accumulated_bound;\n'
+         '        below.set_height(\n'
+         '            below.height() +\n'
+         '            RoomBelow(*style.GetFont(), '
+         'decoration_info.ComputeUnderlineLineData(\n'
+         '                                            decoration,\n'
+         '                                            decoration_offset)\n'
+         '                                            .Thickness()));\n'
+         '        accumulated_bound.Union(below);\n'
+         '      }\n'),
+    ],
+    'third_party/blink/renderer/core/paint/text_decoration_painter.cc': [
+        ('  phase_ = phase;\n  UpdateDecorationInfo(',
+         '  phase_ = phase;\n'
+         '  const LayoutObject* text = text_item.GetLayoutObject();\n'
+         '  const bool own =\n'
+         '      text && text->Parent() &&\n'
+         '      EnumHasFlags(text->Parent()->Style().'
+         'GetTextDecorationLine(),\n'
+         '                   TextDecorationLine::kUnderline);\n'
+         '  text_painter_.LineEnds(own && !text->PreviousSibling(),\n'
+         '                         own && !text->NextSibling());\n'
+         '  UpdateDecorationInfo('),
+        ('                decoration_info.ComputeUnderlineLineData(decoration,\n'
+         '                                                         '
+         'decoration_offset);\n',
+         '                decoration_info.ComputeUnderlineLineData(decoration,\n'
+         '                                                         '
+         'decoration_offset);\n'
+         '            if (!decoration.HasOverline() &&\n'
+         '                style_.IsHorizontalWritingMode() &&\n'
+         '                text_painter_.PaintRoomyLine(\n'
+         '                    geometry, decoration_info.BaselineForInkSkip(),\n'
+         '                    fragment_paint_info, skip_ink,\n'
+         '                    LineColorForPhase(decoration_info, decoration, '
+         'phase),\n'
+         '                    auto_dark_mode)) {\n'
+         '              continue;\n'
+         '            }\n'),
+    ],
+    'third_party/blink/renderer/core/paint/text_painter.cc': [
+        ('#include "third_party/blink/renderer/core/paint/text_painter.h"\n',
+         '#include "third_party/blink/renderer/core/paint/text_painter.h"\n'
+         '\n'
+         '#include "engine/lines.h"\n'),
+        ('void TextPainter::ClipDecorationLine(\n',
+         'bool TextPainter::PaintRoomyLine(\n'
+         '    const DecorationGeometry& geometry,\n'
+         '    float text_baseline,\n'
+         '    const TextFragmentPaintInfo& fragment_paint_info,\n'
+         '    ETextDecorationSkipInk skip_ink,\n'
+         '    const Color& line_color,\n'
+         '    const AutoDarkMode& auto_dark_mode) {\n'
+         '  if (!RoomyLines() || skip_ink == ETextDecorationSkipInk::kNone ||\n'
+         '      svg_text_paint_state_.has_value() ||\n'
+         '      fragment_paint_info.from >= fragment_paint_info.to ||\n'
+         '      !fragment_paint_info.shape_result) {\n'
+         '    return false;\n'
+         '  }\n'
+         '  return DrawRoomyLine(\n'
+         '      graphics_context_, font_, fragment_paint_info, geometry,\n'
+         '      gfx::PointF(text_origin_), text_baseline,\n'
+         '      skip_ink == ETextDecorationSkipInk::kAll\n'
+         '          ? Font::InkSkipCjkHandling::kIncludeCjk\n'
+         '          : Font::InkSkipCjkHandling::kExcludeCjk,\n'
+         '      begins_, ends_, line_color, auto_dark_mode);\n'
+         '}\n'
+         '\n'
+         'void TextPainter::ClipDecorationLine(\n'),
+    ],
+    'third_party/blink/renderer/core/paint/text_painter.h': [
+        ('  void PaintDecorationLine(const DecorationGeometry& geometry,\n',
+         '  void LineEnds(bool begins, bool ends) {\n'
+         '    begins_ = begins;\n'
+         '    ends_ = ends;\n'
+         '  }\n'
+         '  bool PaintRoomyLine(const DecorationGeometry& geometry,\n'
+         '                      float text_baseline,\n'
+         '                      const TextFragmentPaintInfo&,\n'
+         '                      ETextDecorationSkipInk,\n'
+         '                      const Color& line_color,\n'
+         '                      const AutoDarkMode&);\n'
+         '  bool begins_ = false;\n'
+         '  bool ends_ = false;\n'
+         '  void PaintDecorationLine(const DecorationGeometry& geometry,\n'),
+    ],
 }
 
 REST = {

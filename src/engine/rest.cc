@@ -731,6 +731,10 @@ class Rest : public content::WebContentsObserver,
     }
 
     sleeps_ = false;
+
+    if (!history.NeedsReload() && !history.GetPendingEntry() &&
+        !web_contents()->GetPrimaryMainFrame()->IsRenderFrameLive())
+      history.SetNeedsReload();
     history.LoadIfNecessary();
     if (Wakes() && !history.GetPendingEntry() &&
         GoingTo(web_contents()->GetPrimaryMainFrame()).empty())

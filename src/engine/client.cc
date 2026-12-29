@@ -1133,6 +1133,9 @@ void Client::AppendExtraCommandLineSwitches(base::CommandLine* line,
   if (HidesFonts()) {
     line->AppendSwitch("plain-fonts");
   }
+  if (plain_lines_) {
+    line->AppendSwitch("plain-lines");
+  }
   const bool secret = host && host->GetBrowserContext()->IsOffTheRecord();
   if (disguise_ || secret) {
     static base::NoDestructor<std::map<std::string, std::string>> seeds;
@@ -1304,6 +1307,12 @@ void Client::Set(EngineSetting setting, bool on) {
     case EngineHideFonts:
       if (HidesFonts() != on) {
         HideFonts(on);
+        Renew();
+      }
+      return;
+    case EnginePlainLines:
+      if (plain_lines_ != on) {
+        plain_lines_ = on;
         Renew();
       }
       return;

@@ -1,4 +1,5 @@
 ROB(EntryName, PerformanceEntry, name_)
+ROB(StepNumber, NavigationHistoryEntry, document_sequence_number_)
 ROB(EntryStart, PerformanceEntry, start_time_)
 ROB(TracksOf, HTMLMediaElement, text_tracks_)
 ROB(CuesOf, TextTrack, cues_)
@@ -255,6 +256,24 @@ String Bytes(base::span<const uint8_t> all) {
 bool KeepKind(std::string_view kind, ScriptWrappable* native, Sack& o) {
   if (kind == "TrustedHTML") {
     o.S(static_cast<TrustedHTML*>(native)->toString());
+    return true;
+  }
+  if (kind == "NavigationHistoryEntry") {
+    auto* one =
+        static_cast<NavigationHistoryEntry*>(static_cast<EventTarget*>(native));
+    o.S(one->key());
+    o.S(one->id());
+    o.S(one->url().GetString());
+    o.N(one->*Get(StepNumber()));
+    o.N(!!one->GetSerializedState());
+    o.S(one->GetSerializedState() ? one->GetSerializedState()->ToWireString()
+                                  : g_empty_string);
+    return true;
+  }
+  if (kind == "PerformanceTimingConfidence") {
+    auto* one = static_cast<PerformanceTimingConfidence*>(native);
+    o.N(one->randomizedTriggerRate());
+    o.N(static_cast<int>(one->value().AsEnum()));
     return true;
   }
   if (kind == "TrustedScript") {
@@ -1014,6 +1033,30 @@ ScriptWrappable* OpenKind(std::string_view kind,
       one->Add(from, o.N());
     }
     return one;
+  }
+  if (kind == "NavigationHistoryEntry") {
+    const String key = o.S(), id = o.S(), url = o.S();
+    const int64_t step = static_cast<int64_t>(o.N());
+    const bool has = o.N();
+    const String state = o.S();
+    NavigationHistoryEntry* one =
+        window->navigation()->GetExistingEntryFor(key, id);
+    if (auto* came = window->navigation()->activation(); !one && came)
+      for (NavigationHistoryEntry* its : {came->entry(), came->from()})
+        if (its && its->key() == key && its->id() == id)
+          one = its;
+    return static_cast<EventTarget*>(
+        one ? one
+            : MakeGarbageCollected<NavigationHistoryEntry>(
+                  window, key, id, KURL(url), step,
+                  has ? SerializedScriptValue::Create(state) : nullptr));
+  }
+  if (kind == "PerformanceTimingConfidence") {
+    const double rate = o.N();
+    return MakeGarbageCollected<PerformanceTimingConfidence>(
+        rate, V8PerformanceTimingConfidenceValue(
+                  static_cast<V8PerformanceTimingConfidenceValue::Enum>(
+                      static_cast<int>(o.N()))));
   }
   if (kind == "IdleDeadline")
     return MakeGarbageCollected<IdleDeadline>(

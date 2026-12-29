@@ -328,6 +328,7 @@ class Client : public AddonClient,
   bool tidy_links_ = false;
   bool no_autoplay_ = false;
   bool still_ = false;
+  bool plain_lines_ = false;
   bool disguise_ = false;
   bool keep_shot_ = false;
   std::set<int> own_;
