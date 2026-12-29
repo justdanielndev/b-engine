@@ -920,6 +920,36 @@ struct LateOut;
 void KeepLate(const Realm&, const std::vector<Node*>&, LateOut&);
 void KeepParts(const std::vector<Node*>&, Keeping&, base::Pickle&);
 
+using GuestSet = GCedHeapHashSet<WeakMember<Node>>;
+GuestSet& Guests() {
+  static base::NoDestructor<Persistent<GuestSet>> all(
+      MakeGarbageCollected<GuestSet>());
+  return **all;
+}
+bool IsGuest(Node* node) {
+  auto* element = DynamicTo<Element>(node);
+  if (!element || Guests().empty() || !Guests().Contains(node))
+    return false;
+
+  auto* parent = element->parentElement();
+  const String name = element->localName();
+  const bool outside = parent &&
+                       (parent->HasTagName(html_names::kBodyTag) ||
+                        parent->HasTagName(html_names::kHTMLTag) ||
+                        parent->HasTagName(html_names::kHeadTag)) &&
+                       (name == "div" || name == "style" || name == "link" ||
+                        name == "script" || name == "iframe");
+  if (!outside &&
+      !(element->GetShadowRoot() && !element->GetShadowRoot()->IsUserAgent()) &&
+      !name.contains('-'))
+    return false;
+  for (Node& one : NodeTraversal::InclusiveDescendantsOf(*element))
+    if (!(static_cast<ScriptWrappable*>(&one)->*Get(Wrapper())).IsEmpty()) {
+      return false;
+    }
+  return true;
+}
+
 struct Tree {
   std::vector<Node*> nodes;
   base::Pickle out;
@@ -1039,10 +1069,11 @@ struct Tree {
     }
     int count = 0;
     for (Node* child = node->firstChild(); child; child = child->nextSibling())
-      ++count;
+      count += !IsGuest(child);
     out.WriteInt(count);
     for (Node* child = node->firstChild(); child; child = child->nextSibling())
-      Write(child);
+      if (!IsGuest(child))
+        Write(child);
   }
 };
 
@@ -2452,6 +2483,10 @@ void KeepNow(LocalDOMWindow* window) {
           auto* handler = DynamicTo<JSEventHandler>(call);
           if (!listener && !handler)
             continue;
+          if (!(listener ? listener->GetWorldForInspector()
+                         : handler->GetWorldForInspector())
+                   .IsMainWorld())
+            continue;
           int kind = listener ? 0 : 1;
           v8::Local<v8::Value> value;
           if (handler && handler->IsEventHandlerForContentAttribute()) {
@@ -2806,6 +2841,16 @@ void KeepNow(LocalDOMWindow* window) {
       keeping.strange.Soon();
     }
     listed = base::TimeTicks::Now();
+
+    for (auto& one : values)
+      if (!one.IsEmpty() && one->IsValue() && one.As<v8::Value>()->IsObject()) {
+        v8::Local<v8::Context> its;
+        if (!one.As<v8::Object>()->GetCreationContext(isolate).ToLocal(&its))
+          continue;
+        if (ScriptState* state = ScriptState::MaybeFrom(isolate, its);
+            state && !state->World().IsMainWorld())
+          keeping.strange.Add();
+      }
 
     if (!keeping.strange.empty() && keeping.strange.passes() &&
         base::TimeTicks::Now() - g_asked < kPatient) {
@@ -3849,6 +3894,20 @@ void RestPage(WebLocalFrame* frame,
   AwaitEnd(window, 0);
 }
 
+void SeeInserted(Node& root) {
+  if (!IsMainThread() || !DOMWrapperWorld::NonMainWorldsExistInMainThread())
+    return;
+  v8::Isolate* isolate = v8::Isolate::TryGetCurrent();
+  if (!isolate || !isolate->InContext())
+    return;
+  v8::HandleScope scope(isolate);
+  ScriptState* state =
+      ScriptState::MaybeFrom(isolate, isolate->GetCurrentContext());
+  if (state && state->World().IsIsolatedWorld())
+    Guests().insert(&root);
+  else if (!Guests().empty())
+    Guests().erase(&root);
+}
 void Scrolled(Node* node) {
   if (node && !g_placing && IsMainThread() && Saved().finished &&
       base::TimeTicks::Now() - g_awake < base::Seconds(5))

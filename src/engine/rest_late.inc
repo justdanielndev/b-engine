@@ -389,12 +389,22 @@ void KeepLate(const Realm& realm,
   to.Id(static_cast<ScriptWrappable*>((performance->*Get(TimedPaint())).Get()));
   to.Id(static_cast<ScriptWrappable*>((performance->*Get(TimedWords())).Get()));
 
+  auto pages = [&](v8::Local<v8::Object> call) {
+    v8::Local<v8::Context> its;
+    if (call.IsEmpty() || !call->GetCreationContext(isolate).ToLocal(&its))
+      return true;
+    ScriptState* of = ScriptState::MaybeFrom(isolate, its);
+    return !of || of->World().IsMainWorld();
+  };
+
   auto& frames = document.GetScriptedAnimationController().*Get(FrameCalls());
   out.WriteInt(frames.*Get(FrameNext()));
   std::vector<V8FrameCallback*> calls;
   for (auto& one : frames.*Get(FrameList()))
     if (!one->IsCancelled())
-      calls.push_back(static_cast<V8FrameCallback*>(one.Get()));
+      if (auto* call = static_cast<V8FrameCallback*>(one.Get());
+          pages((call->*Get(FrameCall()))->CallbackObject()))
+        calls.push_back(call);
   out.WriteInt(calls.size());
   for (auto* one : calls) {
     out.WriteInt(one->Id());
@@ -403,6 +413,7 @@ void KeepLate(const Realm& realm,
   }
   std::vector<std::pair<int, v8::Local<v8::Object>>> tasks;
   out.WriteInt(KeepIdle(window, tasks));
+  std::erase_if(tasks, [&](const auto& one) { return !pages(one.second); });
   std::ranges::sort(tasks, {}, &std::pair<int, v8::Local<v8::Object>>::first);
   out.WriteInt(tasks.size());
   for (auto& [id, call] : tasks) {
@@ -414,7 +425,7 @@ void KeepLate(const Realm& realm,
   std::vector<MutationObserver*> watchers;
   auto watch = [&](MutationObserver* one) {
     if (std::ranges::find(watchers, one) == watchers.end() &&
-        !WatchCall(one).IsEmpty())
+        !WatchCall(one).IsEmpty() && pages(WatchCall(one)))
       watchers.push_back(one);
   };
   for (Node* node : nodes)
@@ -446,7 +457,11 @@ void KeepLate(const Realm& realm,
 
   std::vector<IntersectionObserver*> seers;
   auto see = [&](IntersectionObserver* one) {
-    if (std::ranges::find(seers, one) == seers.end() && OfPage(one, state))
+    if (std::ranges::find(seers, one) == seers.end() && OfPage(one, state) &&
+        pages((static_cast<V8IntersectionObserverDelegate*>(
+                   (one->*Get(SeeDelegate())).Get())
+                   ->*Get(SeeCall()))
+                  ->CallbackObject()))
       seers.push_back(one);
   };
   if (auto* all = document.GetIntersectionObserverController()) {
@@ -491,7 +506,9 @@ void KeepLate(const Realm& realm,
 
   std::vector<ResizeObserver*> sizers;
   auto size = [&](ResizeObserver* one) {
-    if (std::ranges::find(sizers, one) == sizers.end() && one->*Get(SizeCall()))
+    if (std::ranges::find(sizers, one) == sizers.end() &&
+        one->*Get(SizeCall()) &&
+        pages((one->*Get(SizeCall()))->CallbackObject()))
       sizers.push_back(one);
   };
   if (auto* all = ResizeObserverController::FromIfExists(*window))
@@ -526,6 +543,9 @@ void KeepLate(const Realm& realm,
     if (IsKind(one, V8PerformanceObserver::GetWrapperTypeInfo()) &&
         std::ranges::find(timers, one) == timers.end())
       timers.push_back(static_cast<PerformanceObserver*>(one));
+  std::erase_if(timers, [&](PerformanceObserver* one) {
+    return !pages((one->*Get(TimeCall()))->CallbackObject());
+  });
   out.WriteInt(timers.size());
   for (auto* one : timers) {
     to.Id(one);
@@ -544,6 +564,9 @@ void KeepLate(const Realm& realm,
     if (IsKind(one, V8ReportingObserver::GetWrapperTypeInfo()) &&
         std::ranges::find(told, one) == told.end())
       told.push_back(static_cast<ReportingObserver*>(one));
+  std::erase_if(told, [&](ReportingObserver* one) {
+    return !pages((one->*Get(ToldCall()))->CallbackObject());
+  });
   out.WriteInt(told.size());
   for (auto* one : told) {
     to.Id(one);
@@ -663,7 +686,10 @@ void KeepLate(const Realm& realm,
   }
   KeepStreams(made, state, to);
 
-  const auto tasks_ = KeepTasks(window);
+  auto tasks_ = KeepTasks(window);
+  std::erase_if(tasks_, [&](const auto& one) {
+    return one.call->IsObject() && !pages(one.call.template As<v8::Object>());
+  });
   out.WriteInt(tasks_.size());
   for (const auto& one : tasks_) {
     to.Value(one.call);

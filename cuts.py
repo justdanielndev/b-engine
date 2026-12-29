@@ -3842,6 +3842,45 @@ REST = {
          '\n'
          '#include "engine/rest_inside.h"\n'),
     ],
+    'third_party/blink/renderer/core/dom/container_node.cc': [
+        ('    NodeVector& post_insertion_notification_targets) {\n'
+         '  const bool is_state_preserving_atomic_insert =\n',
+         '    NodeVector& post_insertion_notification_targets) {\n'
+         '  if (RestsOn()) {\n'
+         '    SeeInserted(root);\n'
+         '  }\n'
+         '  const bool is_state_preserving_atomic_insert =\n'),
+        ('#include "third_party/blink/renderer/core/dom/container_node.h'
+         '"\n',
+         '#include "third_party/blink/renderer/core/dom/container_node.h'
+         '"\n'
+         '\n'
+         '#include "engine/rest_inside.h"\n'),
+    ],
+    'extensions/renderer/script_injection_manager.cc': [
+        ('void ScriptInjectionManager::RFOHelper::RunIdle() {\n',
+         'void ScriptInjectionManager::RFOHelper::RunIdle() {\n'
+         '  if (blink::StillWaking()) {\n'
+         '    blink::WhenAwake(base::BindOnce(&ScriptInjectionManager::R'
+         'FOHelper::RunIdle,\n'
+         '                                    weak_factory_.GetWeakPtr()'
+         '));\n'
+         '    return;\n'
+         '  }\n'),
+        ('  manager_->StartInjectScripts(render_frame(), run_location);\n',
+         '  if (blink::StillWaking()) {\n'
+         '    blink::WhenAwake(base::BindOnce(\n'
+         '        &ScriptInjectionManager::RFOHelper::StartInjectScripts'
+         ',\n'
+         '        weak_factory_.GetWeakPtr(), run_location));\n'
+         '    return;\n'
+         '  }\n'
+         '  manager_->StartInjectScripts(render_frame(), run_location);\n'),
+        ('#include "extensions/renderer/script_injection_manager.h"\n',
+         '#include "extensions/renderer/script_injection_manager.h"\n'
+         '\n'
+         '#include "engine/rest_inside.h"\n'),
+    ],
     'third_party/blink/renderer/modules/cache_storage/cache_storage.cc': [
         ('  cache_storage_remote_->Open(\n'
          '      cache_name, trace_id,\n',
