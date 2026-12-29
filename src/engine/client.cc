@@ -1353,10 +1353,11 @@ void Client::AllowCookies(const GURL& site, bool allow) {
 
 void Client::AllowStorage(content::RenderFrameHost* frame,
                           const url::Origin& site,
-                          const url::Origin& page) {
+                          const url::Origin& page,
+                          base::OnceClosure done) {
   content::StoragePartition* partition = frame->GetStoragePartition();
   storage_[NameOf(frame->GetBrowserContext(), partition)].emplace(site, page);
-  SendStorage(frame->GetBrowserContext(), partition);
+  SendStorage(frame->GetBrowserContext(), partition, std::move(done));
 }
 
 bool Client::LendsCookies(const url::Origin& site,
@@ -1383,14 +1384,15 @@ void Client::DropStorage(Permissions* whose, std::string_view host) {
               std::erase_if(mine->second, [&](const auto& one) {
                 return one.first.host() == host;
               })) {
-            SendStorage(profile, partition);
+            SendStorage(profile, partition, base::DoNothing());
           }
         });
   }
 }
 
 void Client::SendStorage(content::BrowserContext* context,
-                         content::StoragePartition* partition) {
+                         content::StoragePartition* partition,
+                         base::OnceClosure done) {
   const auto& mine = storage_[NameOf(context, partition)];
   ContentSettingsForOneType list;
   for (const auto& [one, top] : mine) {
@@ -1401,7 +1403,7 @@ void Client::SendStorage(content::BrowserContext* context,
         content_settings::ProviderType::kNone, false);
   }
   partition->GetCookieManagerForBrowserProcess()->SetContentSettings(
-      ContentSettingsType::STORAGE_ACCESS, list, base::DoNothing());
+      ContentSettingsType::STORAGE_ACCESS, list, std::move(done));
 }
 
 void Client::AllowPopups(const std::string& host, bool allow) {

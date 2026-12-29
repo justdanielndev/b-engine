@@ -76,6 +76,11 @@ void KeepBits(const std::vector<Node*>& nodes,
       continue;
     if (auto* field = ListedElement::From(*element);
         field && field->CustomError()) {
+      if (auto* own = DynamicTo<HTMLElement>(element);
+          own && own->IsFormAssociatedCustomElement()) {
+        keeping.strange.Add();
+        continue;
+      }
       bit(kRefuses, n);
       Put(out, field->*Get(FieldSays()));
     }
@@ -131,6 +136,7 @@ void KeepBits(const std::vector<Node*>& nodes,
         picture->TimeContainer()->HasAnimations()) {
       bit(kClock, n);
       out.WriteDouble(picture->getCurrentTime());
+      out.WriteBool(picture->animationsPaused());
       std::vector<std::pair<int, double>> begun;
       for (SVGSMILElement& one :
            Traversal<SVGSMILElement>::DescendantsOf(*picture))
@@ -178,6 +184,7 @@ void SetSheet(Element* element,
 
 void SetClock(SVGSVGElement* picture,
               double now,
+              bool stands,
               GCedHeapVector<Member<SVGSMILElement>>* begun,
               std::vector<double> from,
               base::TimeTicks since,
@@ -188,9 +195,11 @@ void SetClock(SVGSVGElement* picture,
   if (!StillWaking() && picture->TimeContainer()->IsStarted()) {
     if (since.is_null())
       since = base::TimeTicks::Now();
-    const double wanted = now + (base::TimeTicks::Now() - since).InSecondsF();
+    const double wanted =
+        stands ? now : now + (base::TimeTicks::Now() - since).InSecondsF();
 
-    bool moved = std::abs(picture->getCurrentTime() - wanted) > .3;
+    bool moved =
+        std::abs(picture->getCurrentTime() - wanted) > (stands ? .01 : .3);
     std::vector<size_t> order(from.size());
     std::iota(order.begin(), order.end(), 0);
     std::ranges::sort(order, {}, [&](size_t n) { return from[n]; });
@@ -203,6 +212,8 @@ void SetClock(SVGSVGElement* picture,
       }
     if (moved)
       picture->setCurrentTime(wanted);
+    if (stands && !picture->animationsPaused())
+      picture->pauseAnimations();
     if (base::TimeTicks::Now() - since > base::Milliseconds(600))
       return;
     next = 100;
@@ -212,7 +223,7 @@ void SetClock(SVGSVGElement* picture,
         .GetTaskRunner(TaskType::kInternalDefault)
         ->PostDelayedTask(
             FROM_HERE,
-            blink::BindOnce(&SetClock, WrapWeakPersistent(picture), now,
+            blink::BindOnce(&SetClock, WrapWeakPersistent(picture), now, stands,
                             WrapPersistent(begun), std::move(from), since,
                             tries + 1),
             base::Milliseconds(next));
@@ -243,9 +254,12 @@ void OpenBits(base::PickleIterator& in) {
     Node* one = node(TakeInt(in));
     CHECK(one);
     switch (what) {
-      case kRefuses:
-        ListedElement::From(*To<Element>(one))->setCustomValidity(text());
+      case kRefuses: {
+        const String says = text();
+        if (auto* field = ListedElement::From(*To<Element>(one)))
+          field->setCustomValidity(says);
         break;
+      }
       case kNoChoice:
         To<HTMLSelectElement>(one)->setSelectedIndex(-1);
         break;
@@ -298,6 +312,7 @@ void OpenBits(base::PickleIterator& in) {
             MakeGarbageCollected<GCedHeapVector<Member<SVGSMILElement>>>();
         std::vector<double> from;
         const double now = number();
+        const bool stands = yes();
         for (int m = TakeInt(in); m > 0; --m) {
           auto* moves = DynamicTo<SVGSMILElement>(node(TakeInt(in)));
           const double its = number();
@@ -306,7 +321,8 @@ void OpenBits(base::PickleIterator& in) {
             from.push_back(its);
           }
         }
-        SetClock(To<SVGSVGElement>(one), now, begun, std::move(from), {}, 0);
+        SetClock(To<SVGSVGElement>(one), now, stands, begun, std::move(from),
+                 {}, 0);
         break;
       }
       case kPoints: {

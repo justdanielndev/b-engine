@@ -947,8 +947,10 @@ struct Tree {
         Put(out, one.Value());
       }
       Put(out, element->nonce());
-      out.WriteBool(element->IsStyledElement() && element->InlineStyle() &&
-                    element->InlineStyle()->PropertyCount());
+      Put(out, element->IsStyledElement() && element->InlineStyle() &&
+                       element->InlineStyle()->PropertyCount()
+                   ? element->InlineStyle()->AsText()
+                   : String());
       auto* input = DynamicTo<HTMLInputElement>(element);
       auto* area = DynamicTo<HTMLTextAreaElement>(element);
       out.WriteInt(input ? 1 : area ? 2 : 0);
@@ -1269,6 +1271,17 @@ void Fasten(v8::Isolate* isolate,
 #include "engine/rest_place.inc"
 #include "engine/rest_late.inc"
 
+bool MayStyle(Document& document, Element* element, const String& text) {
+  auto* context = document.GetExecutionContext();
+  auto* rules =
+      context ? context->GetContentSecurityPolicyForCurrentWorld() : nullptr;
+  return !rules ||
+         rules->AllowInline(ContentSecurityPolicy::InlineType::kStyleAttribute,
+                            element, text, String(), document.Url().GetString(),
+                            TextPosition::BelowRangePosition(),
+                            ReportingDisposition::kSuppressReporting);
+}
+
 Node* ReadNode(Document& document, base::PickleIterator& in, Node* given) {
   auto& nodes = *Saved().nodes;
   const wtf_size_t at = nodes.size();
@@ -1314,18 +1327,24 @@ Node* ReadNode(Document& document, base::PickleIterator& in, Node* given) {
         if (one.GetName() == html_names::kSrcAttr &&
             ProtocolIsJavaScript(one.Value().GetString().StripWhiteSpace()))
           LoadThis()[frame] = "about:blank";
+    String mark, style;
+    CHECK(Take(in, mark) && Take(in, style));
+    const auto styled =
+        std::ranges::find_if(attributes, [](const Attribute& one) {
+          return one.GetName() == html_names::kStyleAttr;
+        });
+    if (!style.IsNull() && styled != attributes.end() &&
+        !MayStyle(document, element, styled->Value()))
+      attributes.erase(styled);
     if (count || IsA<HTMLInputElement>(element))
       element->ParserSetAttributes(attributes);
-    CHECK(Take(in, value));
+    if (!style.IsNull() &&
+        !(element->InlineStyle() && element->InlineStyle()->AsText() == style))
+      element->style()->setCSSText(document.GetExecutionContext(), style,
+                                   IGNORE_EXCEPTION);
+    value = mark;
     if (!value.empty())
       element->setNonce(AtomicString(value));
-    bool styled;
-    CHECK(in.ReadBool(&styled));
-    if (styled &&
-        !(element->InlineStyle() && element->InlineStyle()->PropertyCount()))
-      element->style()->setCSSText(
-          document.GetExecutionContext(),
-          element->FastGetAttribute(html_names::kStyleAttr), IGNORE_EXCEPTION);
     const int form = TakeInt(in);
     bool checked = false;
     if (form)
@@ -1598,6 +1617,7 @@ struct WorkerKept {
 };
 void KeepInside(WorkerThread*, WorkerKept*);
 
+base::TimeTicks g_awake;
 void LetGo() {
   auto& page = Saved();
   if (!page.done)
@@ -2908,6 +2928,9 @@ void KeepPage(LocalDOMWindow* window) {
       blobs.push_back(native);
       list.push_back(native->ToV8(ours));
     }
+  if (AddressesSize() > kLargestAddress) {
+    return Finish({});
+  }
   for (auto& [of, mine] : Addresses())
     for (auto& [url, blob] : *mine)
       if (ScriptWrappable* native = blob.Get();
@@ -2956,6 +2979,10 @@ bool IsWaking(LocalDOMWindow* window) {
     Saved().finished = true;
     return false;
   }
+  if (Saved().done && window->GetFrame() && window->GetFrame()->IsMainFrame() &&
+      Saved().windows && !Saved().windows->empty() &&
+      window != Saved().windows->at(0))
+    return false;
   if (Saved().done && window->Url().GetString() == "about:srcdoc")
     return true;
   return url == Saved().url ||
@@ -3085,6 +3112,16 @@ void OpenOthers();
 void WhenDressed(bool fonts) {
   auto& page = Saved();
   bool waits = false;
+  if (page.finished)
+    return;
+  for (int r = 0; r < static_cast<int>(page.windows->size()); ++r)
+    if (page.owners[r] != -2 && !page.windows->at(r)->GetFrame()) {
+      page.finished = true;
+      page.windows->at(0)
+          ->GetTaskRunner(TaskType::kInternalDefault)
+          ->PostTask(FROM_HERE, BindOnce(&LetGo));
+      return Woken(false);
+    }
   if (page.dressing.is_null())
     page.dressing = base::TimeTicks::Now();
   if (!fonts)
@@ -3640,14 +3677,18 @@ void OpenRest() {
     if (touched)
       window->GetFrame()->SetStickyUserActivationState();
     window->document()->UpdateStyleAndLayout(DocumentUpdateReason::kUnknown);
-    places->windows.push_back(window);
+    places->nodes.push_back(window->document());
     places->at.push_back(
         ScrollOffset(x * window->GetFrame()->LayoutZoomFactor(),
                      y * window->GetFrame()->LayoutZoomFactor()));
   }
   for (const auto& one : page.scrolled) {
-    places->elements.push_back(To<Element>(page.nodes->at(one.id).Get()));
-    places->inside.push_back(ScrollOffset(one.left, one.top));
+    Node* node = page.nodes->at(one.id).Get();
+    if (!node->GetDocument().GetFrame())
+      continue;
+    const double zoom = node->GetDocument().GetFrame()->LayoutZoomFactor();
+    places->nodes.push_back(node);
+    places->at.push_back(ScrollOffset(one.left * zoom, one.top * zoom));
   }
   HoldPlaces(places);
   {
@@ -3750,6 +3791,7 @@ void OpenRest() {
       }
 
   page.finished = true;
+  g_awake = base::TimeTicks::Now();
   if (!Later().empty())
     page.windows->at(0)
         ->GetTaskRunner(TaskType::kInternalDefault)
@@ -3807,6 +3849,11 @@ void RestPage(WebLocalFrame* frame,
   AwaitEnd(window, 0);
 }
 
+void Scrolled(Node* node) {
+  if (node && !g_placing && IsMainThread() && Saved().finished &&
+      base::TimeTicks::Now() - g_awake < base::Seconds(5))
+    Moved().insert(node);
+}
 void KeepAddress(ExecutionContext* of, const String& url, Blob* blob) {
   if (!IsMainThread()) {
     AddressesHere().insert(url.Utf8());
@@ -3923,8 +3970,12 @@ bool Hushes(Node* node, const Event& event) {
       all.erase(at);
       return false;
     }
-    if ((begins && !one->plays) || (type == event_type_names::kPause &&
-                                    one->plays && !one->settled.is_null())) {
+    const bool set = type == event_type_names::kVolumechange ||
+                     type == event_type_names::kRatechange;
+    if (set && !StillWaking() && now - g_awake > base::Milliseconds(500))
+      return false;
+    if ((begins && !one->plays) ||
+        (type == event_type_names::kPause && !StillWaking())) {
       all.erase(at);
       return false;
     }

@@ -2,6 +2,7 @@
 #define ENGINE_REST_LENT_H_
 
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 
@@ -41,6 +42,11 @@ using Replies = content::URLLoaderRequestInterceptor::RequestHandler (*)(
 inline Replies& Answering() {
   static Replies answer = nullptr;
   return answer;
+}
+
+inline std::set<int>& Given() {
+  static base::NoDestructor<std::set<int>> all;
+  return *all;
 }
 
 std::string LockOf(content::RenderProcessHost* process);

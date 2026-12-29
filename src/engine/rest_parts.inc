@@ -225,7 +225,10 @@ void HushOver(HTMLMediaElement* media) {
     return;
   HushOf* one = at->value;
   const auto now = base::TimeTicks::Now();
-  if (StillWaking() || media->getReadyState() < one->ready || media->seeking())
+  const bool rests = media->paused() && !media->HasMediaSource() &&
+                     media->getNetworkState() == HTMLMediaElement::kNetworkIdle;
+  if (StillWaking() || (media->getReadyState() < one->ready && !rests) ||
+      media->seeking())
     one->settled = {};
   else if (one->settled.is_null())
     one->settled = now;

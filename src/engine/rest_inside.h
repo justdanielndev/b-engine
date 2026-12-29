@@ -79,6 +79,7 @@ void KeepFeed(SourceBuffer*,
               int mode,
               base::span<const uint8_t> data,
               const String& type);
+void Scrolled(Node* node);
 void KeepAddress(ExecutionContext* of, const String& url, Blob* blob);
 void DropAddress(ExecutionContext* of, const String& url);
 void KeepCacheName(int64_t id, const String& name);

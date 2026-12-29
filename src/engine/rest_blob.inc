@@ -10,9 +10,16 @@ std::set<std::string>& AddressesHere() {
   thread_local base::NoDestructor<std::set<std::string>> all;
   return *all;
 }
-constexpr size_t kLargestAddress = 48 << 20;
 
 String RulesOf(CSSStyleSheet* sheet);
+constexpr uint64_t kLargestAddress = 48 << 20;
+uint64_t AddressesSize() {
+  uint64_t all = 0;
+  for (auto& one : Addresses())
+    for (auto& [url, blob] : *one.value)
+      all += blob->size();
+  return all;
+}
 bool IsLiveAddress(const String& url) {
   return std::ranges::any_of(
       Addresses(), [&](const auto& one) { return one.value->Contains(url); });
@@ -33,6 +40,9 @@ void KeepAddresses(const std::vector<Node*>& nodes,
     LocalDOMWindow* window = papers[n]->domWindow();
     if (!window)
       continue;
+    if (window->GetSecurityOrigin()->IsOpaque() &&
+        Addresses().Contains(window) && !Addresses().at(window)->empty())
+      keeping.strange.Add();
     auto at = Addresses().find(window);
     const AddressMap* mine =
         at == Addresses().end() ? nullptr : at->value.Get();
@@ -49,10 +59,15 @@ void KeepAddresses(const std::vector<Node*>& nodes,
       }
     if (papers[n]->Fetcher())
       for (auto& [url, resource] : papers[n]->Fetcher()->AllResources()) {
-        if (!resource || !url.starts_with("blob:") ||
-            (mine && mine->Contains(url)) || !resource->IsLoaded() ||
-            resource->ErrorOccurred())
+        if (!resource || !url.starts_with("blob:") || !resource->IsLoaded() ||
+            resource->ErrorOccurred() ||
+            std::ranges::any_of(all,
+                                [&](const One& one) { return one.url == url; }))
           continue;
+        if (IsLiveAddress(url)) {
+          keeping.strange.Add();
+          continue;
+        }
         auto bytes = resource->ResourceBuffer();
         if (!bytes)
           continue;
@@ -69,7 +84,7 @@ void KeepAddresses(const std::vector<Node*>& nodes,
     if (!sheet)
       continue;
     const String url = link->Href().GetString();
-    if (!url.starts_with("blob:") ||
+    if (!url.starts_with("blob:") || IsLiveAddress(url) ||
         std::ranges::any_of(all,
                             [&](const One& one) { return one.url == url; }))
       continue;
@@ -127,8 +142,11 @@ bool OpenAddressesOf(int paper, LocalDOMWindow* window) {
     auto* blob = MakeGarbageCollected<Blob>(
         BlobDataHandle::Create(std::move(data), bytes.size()));
     at.bytes = String();
-    if (!window->GetPublicURLManager().RegisterAgain(blob, KURL(at.url)))
-      return false;
+    if (!window->GetPublicURLManager().RegisterAgain(blob, KURL(at.url))) {
+      if (at.live)
+        return false;
+      continue;
+    }
     if (at.live)
       KeepAddress(window, at.url, blob);
     else

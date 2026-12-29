@@ -53,6 +53,7 @@
 #include "engine/roads.h"
 #include "engine/salts.h"
 #include "engine/tab.h"
+#include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "mojo/public/cpp/bindings/self_owned_receiver.h"
 #include "net/base/filename_util.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
@@ -195,6 +196,7 @@ void Permissions::RequestPermissionsFromCurrentDocument(
          bool yes, const std::string& text) {
         std::vector<PermissionResult> results;
         bool changed = false;
+        bool lend = false;
         for (PermissionType type : types) {
           PermissionStatus status = PermissionStatus::DENIED;
           if (self) {
@@ -207,11 +209,7 @@ void Permissions::RequestPermissionsFromCurrentDocument(
               }
               status = yes ? PermissionStatus::GRANTED
                            : PermissionStatus::DENIED;
-              if (yes && type == PermissionType::STORAGE_ACCESS_GRANT) {
-                if (auto* one = content::RenderFrameHost::FromID(id)) {
-                  Client::Get()->AllowStorage(one, requester, embedder);
-                }
-              }
+              lend |= yes && type == PermissionType::STORAGE_ACCESS_GRANT;
             }
           }
           results.emplace_back(status);
@@ -219,7 +217,15 @@ void Permissions::RequestPermissionsFromCurrentDocument(
         if (changed) {
           self->Announce();
         }
-        std::move(callback).Run(results);
+        auto* one = lend ? content::RenderFrameHost::FromID(id) : nullptr;
+        if (!one) {
+          std::move(callback).Run(results);
+          return;
+        }
+        Client::Get()->AllowStorage(
+            one, requester, embedder,
+            mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                base::BindOnce(std::move(callback), std::move(results))));
       },
       weak_.GetWeakPtr(), types, requester, embedder, space,
       frame->GetGlobalId(), ask,

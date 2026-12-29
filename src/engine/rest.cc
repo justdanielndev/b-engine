@@ -106,10 +106,6 @@ std::set<int>& Written() {
   static base::NoDestructor<std::set<int>> all;
   return *all;
 }
-std::set<int>& Given() {
-  static base::NoDestructor<std::set<int>> all;
-  return *all;
-}
 
 using Heads = std::map<std::string, std::vector<uint8_t>>;
 
@@ -540,8 +536,8 @@ class Rest : public content::WebContentsObserver,
     Lend(process->GetDeprecatedID(), page_->memory.Duplicate());
   }
 
-  network::mojom::URLResponseHeadPtr Head(const GURL& url) const {
-    if (!Wakes())
+  network::mojom::URLResponseHeadPtr Head(const GURL& url, bool main) const {
+    if (!Wakes() || (main && committed_))
       return nullptr;
     const auto at = std::ranges::find_if(page_->heads, [&](const auto& one) {
       return GURL(one.first).EqualsIgnoringRef(url);
@@ -877,7 +873,11 @@ content::URLLoaderRequestInterceptor::RequestHandler AnswerFor(
   content::WebContents* contents =
       g_lending ? content::WebContents::FromFrameTreeNodeId(frame) : nullptr;
   Rest* rest = contents ? Rest::FromWebContents(contents) : nullptr;
-  network::mojom::URLResponseHeadPtr head = rest ? rest->Head(url) : nullptr;
+  network::mojom::URLResponseHeadPtr head =
+      rest ? rest->Head(
+                 url,
+                 contents->GetPrimaryMainFrame()->GetFrameTreeNodeId() == frame)
+           : nullptr;
   return head ? base::BindOnce(&Reply, std::move(head))
               : content::URLLoaderRequestInterceptor::RequestHandler();
 }
@@ -893,7 +893,8 @@ class Answers : public content::URLLoaderRequestInterceptor {
                          LoaderCallback done) override {
     Rest* rest = contents_ ? Rest::FromWebContents(contents_.get()) : nullptr;
     network::mojom::URLResponseHeadPtr head =
-        rest ? rest->Head(request.url) : nullptr;
+        rest ? rest->Head(request.url, request.is_outermost_main_frame)
+             : nullptr;
     std::move(done).Run(head ? base::BindOnce(&Reply, std::move(head))
                              : RequestHandler());
   }

@@ -55,7 +55,7 @@ const kinds={
  MediaMetadata:[o=>({title:o.title,artist:o.artist,album:o.album,artwork:[...o.artwork]}),d=>new MediaMetadata(d)],
  ImageData:[o=>[o.width,o.height,[...o.data]],([w,h,d])=>new ImageData(new Uint8ClampedArray(d),w,h)],
  PerformanceMark:[o=>[o.name,o.startTime,JSON.stringify(o.detail)===undefined?no():o.detail],([n,startTime,detail])=>new PerformanceMark(n,{startTime,detail})], Path2D:[no,no], Option:[no,no],  BroadcastChannel:[o=>o.name,n=>new BroadcastChannel(n)],
- VTTCue:[o=>o.track?[whose(o.track),[...o.track.cues].indexOf(o),o instanceof VTTCue&&!o.region?cueKeep(o):0]:cueKeep(o),async(d,G)=>{if(!Array.isArray(d[0]))return cueOpen(d);let why;try{const c=(await cuesOf(d[0],G)).cues[d[1]];if(c&&(!d[2]||c.text==d[2][2]))return c}catch(e){why=e}if(!d[2])throw why||Error('another text');const c=cueOpen(d[2]),e=await G(d[0][0]);(d[0][1]?e.track:e).addCue(c);return c}],
+ VTTCue:[o=>o.track?[whose(o.track),placeIn(o.track.cues,o),o instanceof VTTCue&&!o.region?cueKeep(o):0]:cueKeep(o),async(d,G)=>{if(!Array.isArray(d[0]))return cueOpen(d);let why;try{const c=(await cuesOf(d[0],G)).cues[d[1]];if(c&&(!d[2]||c.text==d[2][2]))return c}catch(e){why=e}if(!d[2])throw why||Error('another text');const c=cueOpen(d[2]),e=await G(d[0][0]);(d[0][1]?e.track:e).addCue(c);return c}],
  MediaList:[o=>{const p=Do('whose media',o);return p instanceof CSSStyleSheet?[0,sheet(p)]:[1,way(p)]},async([k,d],G)=>k?(await down(d,G)).media:(await sheetOf(d,G)).media],
  TextTrackCueList:[o=>{const x=cueLists.get(o);return x?[whose(x[0]),x[1]]:no()},async([t,n],G)=>{const x=await cuesOf(t,G).catch(async()=>(await G(t[0])).track);return(n?x.activeCues:x.cues)||no()}],
  Animation:[o=>MADE+extra.get(o),(n,G)=>G(n)], '.move':[no,(d,G)=>moveOpen(d,G)], '.track':[no,(d,G)=>trackOpen(d,G)], '.same':[no,(n,G)=>G(n)],
@@ -63,7 +63,8 @@ const kinds={
 const collections=new Set(['HTMLCollection','HTMLFormControlsCollection','HTMLOptionsCollection']);
 const tokens={class:'classList',rel:'relList',sandbox:'sandbox',part:'part',for:'htmlFor',sizes:'sizes',blocking:'blocking'};
 const sheet=s=>s.ownerNode?['o',one(s.ownerNode)]:['s',one(s)], sheetOf=async([h,n],G)=>{const o=G(n);if(h=='s')return o;for(let i=0;i<80&&!o.sheet;i++)await new Promise(r=>setTimeout(r,25));return o.sheet};
-const way=r=>{const p=[];for(;;){const up=r.parentRule||r.parentStyleSheet,n=up?[...up.cssRules].indexOf(r):-1;if(n<0)throw 0;p.unshift(n);if(!r.parentRule)return[sheet(up),p];r=up}}, down=async([s,p],G)=>{let r=await sheetOf(s,G);for(const n of p)r=r.cssRules[n];return r};
+const lined=new Map, placeIn=(list,o)=>{let m=lined.get(list);if(!m){lined.set(list,m=new Map);let n=0;for(const x of list)m.set(x,n++)}return m.has(o)?m.get(o):-1};
+const way=r=>{const p=[];for(;;){const up=r.parentRule||r.parentStyleSheet,n=up?placeIn(up.cssRules,r):-1;if(n<0)throw 0;p.unshift(n);if(!r.parentRule)return[sheet(up),p];r=up}}, down=async([s,p],G)=>{let r=await sheetOf(s,G);for(const n of p)r=r.cssRules[n];return r};
 const cpp=new Set(['OffscreenCanvas','Report','CSPViolationReportBody','PermissionsPolicyViolationReportBody','InterventionReportBody','DeprecationReportBody','PresentationRequest','PresentationAvailability','KeyboardLayoutMap','TimeRanges','PerformanceElementTiming','IdleDeadline','WakeLockSentinel','StylePropertyMapReadOnly','PerformanceEventTiming','TextTrackList','TextTrack','ValidityState','RadioNodeList','TrustedHTML','TrustedScript','TrustedScriptURL','NodeList','CSSStyleDeclaration','CSSStyleProperties','MutationRecord','LayoutShiftAttribution','PerformancePaintTiming','VisibilityStateEntry','LargestContentfulPaint','LayoutShift','PerformanceLongTaskTiming','TaskAttributionTiming','PerformanceMeasure','PerformanceScriptTiming','PerformanceLongAnimationFrameTiming','PerformanceResourceTiming','PerformanceNavigationTiming','XMLHttpRequest','PerformanceServerTiming','ResizeObserverSize','ResizeObserverEntry','IntersectionObserverEntry','WebSocket','CryptoKey','FetchLaterResult','ElementInternals']);
 const channels=[], pairs=new Map;
 const pair=p=>{if(pairs.has(p))return pairs.get(p);const o=Do('peer',p);const n=channels.length;channels.push(1);pairs.set(p,[n,1]);if(o)pairs.set(o,[n,2]);return pairs.get(p)};
@@ -80,7 +81,7 @@ const trackOpen=([v,kind,label,language,mode,cues],G)=>{const t=G(v).addTextTrac
 let faceTable, faceTime=-1e9; const facesNow=()=>{const now=performance.now();if(now-faceTime>20){const all=[...D.fonts];faceTable=new Map;for(const x of all)if(Do('ruled',x)){const k=kindOf(x),l=faceTable.get(k);l?l.push(x):faceTable.set(k,[x])}faceTime=performance.now()}return faceTable};
 const plainly=f=>/^".*"$/.test(f)?f.slice(1,-1).replace(/\\(.)/g,'$1'):f;
 const kindOf=x=>[x.family,x.weight,x.style,x.stretch,x.unicodeRange].join('|');
-const faces=['style','weight','stretch','unicodeRange','featureSettings','variationSettings','display','ascentOverride','descentOverride','lineGapOverride'];
+const faces=['style','weight','stretch','unicodeRange','featureSettings','variationSettings','display','ascentOverride','descentOverride','lineGapOverride','sizeAdjust','variant'].filter(k=>k in FontFace.prototype);
 const texts=new Map, loaded=e=>{if(!texts.has(e))texts.set(e,(async()=>{for(let i=0;i<300&&e.readyState<2;i++)await new Promise(r=>setTimeout(r,5));return e.readyState==2})());return texts.get(e).then(ok=>{if(!ok)throw Error('the text never came');return e.track})};
 const knobs=new Map, dead=o=>o.context instanceof OfflineAudioContext&&o.context.state=='closed'?true:no();
 let extra=new Map, cueLists=new Map; const whose=t=>extra.has(t)?[MADE+extra.get(t)]:[one(Do('track',t)),1], cuesOf=async([n,own],G)=>own?loaded(await G(n)):G(n);
@@ -98,6 +99,7 @@ return{
  formats:list=>JSON.stringify(list.map(([k,o])=>{if(k=='Locale')return[k,Intl.Locale.prototype.toString.call(o)];const r=Intl[k].prototype.resolvedOptions.call(o);delete r.pluralCategories;if(r.hourCycle)delete r.hour12;return[k,r.locale,r]})),
  reformat:text=>JSON.parse(text).map(([k,l,r])=>{try{return k=='Locale'?new Intl.Locale(l):new Intl[k](l,r)}catch(e){return null}}),
  keep(list){
+  lined.clear();
   for(const[k,o]of list)try{if(k=='URL')params.set(o.searchParams,o);else if(/^CSS\w*Rule$|^CSSStyleSheet$/.test(k)&&o.cssRules)lists.set(o.cssRules,o);else if(k=='CSSAnimation'||k=='Animation')movers.set(o.effect,o);else if(k=='TextTrack'){if(o.cues){cueLists.set(o.cues,[o,0]);cueLists.set(o.activeCues,[o,1])}}else if(k=='XMLHttpRequest')uploads.set(o.upload,o);else if(W.AudioNode&&o instanceof AudioNode)for(let p=Object.getPrototypeOf(o);p&&p!==AudioNode.prototype;p=Object.getPrototypeOf(p))for(const n of Object.getOwnPropertyNames(p)){if(n!='constructor'&&o[n]instanceof AudioParam)knobs.set(o[n],[o,n])}else if(k=='AbortController'||k=='TaskController')signals.set(o.signal,o);else if(k=='MessageChannel'){ports.set(o.port1,[o,1]);ports.set(o.port2,[o,2])}}catch{}
   const more=[], add=(o,k,f)=>{let d=null;try{d=[k,f(o)]}catch(e){Do('why',k+' '+(e&&e.stack||e))}extra.set(o,list.length+more.length);more.push(d)};extra=new Map;
   for(const a of Do('moves'))if(a.playState!='idle'&&(a.playState!='finished'||a.replaceState!='removed'&&a.effect&&/^(both|forwards)$/.test(a.effect.getTiming().fill)))add(a,'.move',moveKeep);for(const[k,o]of list)if(k=='Animation'&&!extra.has(o))add(o,'.move',moveKeep);for(const t of Do('added tracks'))add(t,'.track',trackKeep);
@@ -116,7 +118,7 @@ return{
    if(cpp.has(k)){const x=Do(k,o);return x&&[k,x]}
    if(kinds[k])return[k,kinds[k][0](o)];
    if(k.endsWith('Event')&&W[k])return[k,eventKeep(o)];
-  }catch(e){if(e)Do('why',k+' '+(e.stack||e));else Do('why',k)}return null}).concat(more));
+  }catch(e){if(e)Do('why',k+' '+(e.stack||e));else Do('why',k)}return null}).concat(more),(lined.clear(),undefined));
  },
  async open(text){
   const list=JSON.parse(text), made=[];

@@ -3750,7 +3750,14 @@ REST = {
          '    return;\n'
          '  }\n'
          '  const bool done =\n'
-         '      registry_ && !storage_key_.origin().opaque() &&\n'
+         '      registry_ && engine::Given().contains(render_process_hos'
+         't_id_) &&\n'
+         '      !renderer_origin_.opaque() && !storage_key_.origin().opa'
+         'que() &&\n'
+         '      url::Origin::Create(url) == renderer_origin_ &&\n'
+         '      base::Uuid::ParseLowercase(GURL(url.GetContent()).path()'
+         '.substr(1))\n'
+         '          .is_valid() &&\n'
          '      registry_->AddUrlMapping(url, std::move(blob), storage_k'
          'ey_,\n'
          '                               renderer_origin_, render_proces'
@@ -3762,6 +3769,11 @@ REST = {
          '}\n'
          '\n'
          'void BlobURLStoreImpl::Revoke(const GURL& url) {\n'),
+        ('#include "storage/browser/blob/blob_url_store_impl.h"\n',
+         '#include "storage/browser/blob/blob_url_store_impl.h"\n'
+         '\n'
+         '#include "base/uuid.h"\n'
+         '#include "engine/rest_lent.h"\n'),
     ],
     'third_party/blink/renderer/core/fileapi/public_url_manager.h': [
         ('  void Revoke(const KURL&);\n',
@@ -3814,6 +3826,19 @@ REST = {
          'anager.h"\n',
          '#include "third_party/blink/renderer/core/fileapi/public_url_m'
          'anager.h"\n'
+         '\n'
+         '#include "engine/rest_inside.h"\n'),
+    ],
+    'third_party/blink/renderer/core/paint/paint_layer_scrollable_area.cc': [
+        ('  InvalidatePaintForScrollOffsetChange();\n',
+         '  InvalidatePaintForScrollOffsetChange();\n'
+         '  if (RestsOn() && IsExplicitScrollType(scroll_type)) {\n'
+         '    Scrolled(GetLayoutBox()->GetNode());\n'
+         '  }\n'),
+        ('#include "third_party/blink/renderer/core/paint/paint_layer_sc'
+         'rollable_area.h"\n',
+         '#include "third_party/blink/renderer/core/paint/paint_layer_sc'
+         'rollable_area.h"\n'
          '\n'
          '#include "engine/rest_inside.h"\n'),
     ],

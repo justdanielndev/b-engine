@@ -1,72 +1,58 @@
 struct Places final : GarbageCollected<Places> {
-  void Trace(Visitor* visitor) const {
-    visitor->Trace(windows);
-    visitor->Trace(elements);
-  }
-  HeapVector<Member<LocalDOMWindow>> windows;
+  void Trace(Visitor* visitor) const { visitor->Trace(nodes); }
+  HeapVector<Member<Node>> nodes;
   std::vector<ScrollOffset> at;
-  HeapVector<Member<Element>> elements;
-  std::vector<ScrollOffset> inside;
-  std::vector<ScrollOffset> set;
   base::TimeTicks since = base::TimeTicks::Now(), calm;
 };
+bool g_placing = false;
+using MovedSet = GCedHeapHashSet<WeakMember<Node>>;
+MovedSet& Moved() {
+  static base::NoDestructor<Persistent<MovedSet>> all(
+      MakeGarbageCollected<MovedSet>());
+  return **all;
+}
 
 void HoldPlaces(Places* places) {
   const auto now = base::TimeTicks::Now();
   bool loads = false;
-  LocalDOMWindow* first = nullptr;
-  for (wtf_size_t n = 0; n < places->windows.size(); ++n) {
-    LocalDOMWindow* window = places->windows[n];
-    if (!window || !window->GetFrame() || !window->GetFrame()->View() ||
-        !window->document()->Loader()) {
-      places->windows[n] = nullptr;
+  Document* first = nullptr;
+  base::AutoReset<bool> ours(&g_placing, true);
+  for (wtf_size_t n = 0; n < places->nodes.size(); ++n) {
+    Node* node = places->nodes[n];
+    auto* document = DynamicTo<Document>(node);
+    if (!node || !node->GetDocument().GetFrame() ||
+        !node->GetDocument().View() || !node->isConnected() ||
+        Moved().Contains(node)) {
+      places->nodes[n] = nullptr;
       continue;
     }
     if (!first)
-      first = window;
-    Document& document = *window->document();
-    const auto& moved = document.Loader()->GetInitialScrollState();
-    if (moved.was_scrolled_by_user)
-      return;
-    if (document.Fetcher()->ActiveRequestCount() ||
-        FontFaceSetDocument::From(document)->status().AsEnum() ==
-            V8FontFaceSetLoadStatus::Enum::kLoading)
-      loads = true;
-    auto* view = window->GetFrame()->View()->LayoutViewport();
-    if (places->calm.is_null() && now == places->since)
-      document.UpdateStyleAndLayout(DocumentUpdateReason::kUnknown);
-    if ((view->GetScrollOffset() - places->at[n]).Length() >= 1)
-      view->SetScrollOffset(places->at[n],
+      first = &node->GetDocument();
+    if (document) {
+      if (document->Fetcher()->ActiveRequestCount())
+        loads = true;
+      if (places->calm.is_null())
+        document->UpdateStyleAndLayout(DocumentUpdateReason::kUnknown);
+    }
+    auto* box = document ? nullptr : node->GetLayoutBox();
+    ScrollableArea* area = document ? document->View()->LayoutViewport()
+                           : box    ? box->GetScrollableArea()
+                                    : nullptr;
+    if (area && (area->GetScrollOffset() - places->at[n]).Length() >= 1)
+      area->SetScrollOffset(places->at[n],
                             mojom::blink::ScrollType::kProgrammatic,
                             cc::ScrollSourceType::kNone);
-  }
-  if (places->set.empty())
-    places->set.resize(places->inside.size());
-  for (wtf_size_t n = 0; n < places->elements.size(); ++n) {
-    Element* element = places->elements[n];
-    if (!element || !element->isConnected())
-      continue;
-    const ScrollOffset has(element->scrollLeft(), element->scrollTop()),
-        want = places->inside[n];
-    if (!places->calm.is_null() || (has - want).Length() < 1)
-      continue;
-    if (now != places->since && (has - places->set[n]).Length() >= 1) {
-      places->elements[n] = nullptr;
-      continue;
-    }
-    if (want.x())
-      element->setScrollLeft(want.x());
-    if (want.y())
-      element->setScrollTop(want.y());
-    places->set[n] = ScrollOffset(element->scrollLeft(), element->scrollTop());
   }
   if (loads)
     places->calm = {};
   else if (places->calm.is_null())
     places->calm = now;
-  if (!first || now - places->since > base::Seconds(8) ||
-      (!places->calm.is_null() && now - places->calm > base::Milliseconds(400)))
+  if (!first || now - places->since > base::Seconds(4) ||
+      (!places->calm.is_null() &&
+       now - places->calm > base::Milliseconds(400))) {
+    Moved().clear();
     return;
+  }
   first->GetTaskRunner(TaskType::kInternalDefault)
       ->PostDelayedTask(FROM_HERE,
                         blink::BindOnce(&HoldPlaces, WrapPersistent(places)),

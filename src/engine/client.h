@@ -74,7 +74,8 @@ class Client : public AddonClient,
   void DropStorage(Permissions* whose, std::string_view host);
   void AllowStorage(content::RenderFrameHost* frame,
                     const url::Origin& site,
-                    const url::Origin& page);
+                    const url::Origin& page,
+                    base::OnceClosure done);
 
   std::unique_ptr<content::BrowserMainParts> CreateBrowserMainParts(
       bool is_integration_test) override;
@@ -305,7 +306,8 @@ class Client : public AddonClient,
 
  private:
   void SendStorage(content::BrowserContext* context,
-                   content::StoragePartition* partition);
+                   content::StoragePartition* partition,
+                   base::OnceClosure done);
   void KeepSession(bool on);
 
   std::unique_ptr<device::GeolocationSystemPermissionManager> location_;

@@ -484,6 +484,11 @@ bool KeepKind(std::string_view kind, ScriptWrappable* native, Sack& o) {
         static_cast<Node*>((one->*Get(StyleMapOf())).Get())));
     return true;
   }
+  if (kind == "ValidityState" &&
+      (static_cast<ValidityState*>(native)->*Get(ValidOf()))
+          ->ToHTMLElement()
+          .IsFormAssociatedCustomElement())
+    return false;
   if (kind == "ValidityState") {
     ListedElement* its =
         (static_cast<ValidityState*>(native)->*Get(ValidOf())).Get();
@@ -1407,9 +1412,13 @@ void DoCall(const v8::FunctionCallbackInfo<v8::Value>& info) {
                       [](AbortSignal* signal) {
                         auto* window = DynamicTo<LocalDOMWindow>(
                             signal->GetExecutionContext());
-                        auto* state =
+                        auto* global = DynamicTo<WorkerGlobalScope>(
+                            signal->GetExecutionContext());
+                        ScriptState* state =
                             window && window->GetFrame()
                                 ? ToScriptStateForMainWorld(window->GetFrame())
+                            : global && global->ScriptController()
+                                ? global->ScriptController()->GetScriptState()
                                 : nullptr;
                         if (state && state->ContextIsValid() &&
                             !signal->aborted())
