@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <tuple>
 
 #include "base/command_line.h"
@@ -26,7 +27,7 @@ inline bool RoomyLines() {
 struct Pen {
   explicit Pen(float thickness)
       : wide(std::max(1.f, std::floor(thickness))),
-        room(std::clamp(wide * 1.1f, 1.f, 13.f)) {}
+        room(std::clamp(wide * .7f, 1.f, 10.f)) {}
   float wide;
   float room;
 };
@@ -41,55 +42,106 @@ struct Stretch {
   float from, to;
 };
 
-inline Vector<Stretch> TakenBy(const Font& font,
-                               const TextFragmentPaintInfo& info,
-                               Font::InkSkipCjkHandling cjk,
-                               const cc::PaintFlags& flags,
-                               const Pen& pen,
-                               float middle,
-                               float letters_end) {
-  const float reach = pen.wide / 2 + pen.room, half = pen.wide / 2;
-  Vector<Font::TextIntercept> through;
+struct Gap {
+  Vector<float> from, to;
+  float first() const { return *std::ranges::min_element(from); }
+  float last() const { return *std::ranges::max_element(to); }
+};
+
+inline Vector<Gap> GapsOf(const Font& font,
+                          const TextFragmentPaintInfo& info,
+                          Font::InkSkipCjkHandling cjk,
+                          const cc::PaintFlags& flags,
+                          const Pen& pen,
+                          float middle,
+                          float letters_end) {
+  const float half = pen.wide / 2, upper = middle - half, lower = middle + half;
+  Vector<Font::TextIntercept> ink;
   font.GetTextIntercepts(info, cjk, flags,
-                         {std::max(middle - half + .5f, letters_end),
-                          std::max(middle + half - .5f, letters_end + .1f)},
-                         through);
+                         {std::max(upper + .5f, letters_end),
+                          std::max(lower - .5f, letters_end + .1f)},
+                         ink);
+  Vector<Stretch> through;
+  for (const auto& one : ink)
+    if (std::isfinite(one.begin_) && std::isfinite(one.end_))
+      through.push_back(Stretch{one.begin_, one.end_});
   if (through.empty())
     return {};
-  const float top =
-                  std::max(middle - reach,
-                           std::min(letters_end, middle - pen.wide / 2 + .5f)),
-              bottom = middle + reach;
-  Vector<Stretch> taken;
-  Vector<Font::TextIntercept> ink;
-  font.GetTextIntercepts(info, cjk, flags, {top, bottom}, ink);
-  if (ink.empty())
-    return taken;
-  constexpr int kSlices = 4;
-  for (int n = 0; n < kSlices; ++n) {
-    const float from = std::max(top, middle - reach + 2 * reach * n / kSlices),
-                to = middle - reach + 2 * reach * (n + 1) / kSlices;
-    if (to - from < .05f)
-      continue;
-    const float off =
-        from <= middle && to >= middle
-            ? 0
-            : std::min(std::abs(from - middle), std::abs(to - middle));
-    const float away = std::sqrt(std::max(0.f, reach * reach - off * off));
+
+  const float top = std::max(upper - pen.room,
+                             std::min(letters_end, upper + .5f)),
+              bottom = lower + pen.room;
+  const int slices = pen.wide < 3
+                         ? 4
+                         : std::min(14, static_cast<int>(std::ceil(
+                                            (bottom - top) /
+                                            std::max(1.f, pen.wide / 5)))),
+            rows = pen.wide < 3
+                       ? 1
+                       : std::min(10, static_cast<int>(std::ceil(pen.wide)));
+  struct Piece {
+    float from, to, top, bottom;
+  };
+  Vector<Piece> pieces;
+  for (int n = 0; n < slices; ++n) {
+    const float a = top + (bottom - top) * n / slices,
+                b = top + (bottom - top) * (n + 1) / slices;
     ink.clear();
-    font.GetTextIntercepts(info, cjk, flags, {from, to}, ink);
+    font.GetTextIntercepts(info, cjk, flags, {a, b}, ink);
     for (const auto& one : ink)
       if (std::isfinite(one.begin_) && std::isfinite(one.end_))
-        taken.push_back(Stretch{one.begin_ - away, one.end_ + away});
+        pieces.push_back(Piece{one.begin_, one.end_, a, b});
   }
-  Vector<Stretch> counts;
-  for (const Stretch& one : taken)
-    if (std::ranges::any_of(through, [&](const auto& its) {
-          return its.begin_ <= one.to && its.end_ >= one.from;
-        }))
-      counts.push_back(one);
-  std::ranges::sort(counts, {}, &Stretch::from);
-  return counts;
+  struct Taken {
+    float from, to;
+    int row;
+  };
+  Vector<Taken> taken;
+  for (int row = 0; row <= rows; ++row) {
+    const float y = upper + pen.wide * row / rows;
+    for (const Piece& one : pieces) {
+      const float off = std::max({0.f, one.top - y, y - one.bottom});
+      if (off >= pen.room)
+        continue;
+      const float away = std::sqrt(pen.room * pen.room - off * off);
+      taken.push_back(Taken{one.from - away, one.to + away, row});
+    }
+  }
+  std::ranges::sort(taken, {}, &Taken::from);
+  Vector<Gap> gaps;
+  for (wtf_size_t n = 0; n < taken.size();) {
+    float end = taken[n].to;
+    wtf_size_t next = n + 1;
+    while (next < taken.size() && taken[next].from <= end)
+      end = std::max(end, taken[next++].to);
+    if (std::ranges::any_of(through, [&](const Stretch& its) {
+          return its.from <= end && its.to >= taken[n].from;
+        })) {
+      constexpr float kNone = std::numeric_limits<float>::infinity();
+      Gap gap;
+      gap.from.Fill(kNone, rows + 1);
+      gap.to.Fill(-kNone, rows + 1);
+      for (wtf_size_t k = n; k < next; ++k) {
+        gap.from[taken[k].row] =
+            std::min(gap.from[taken[k].row], taken[k].from);
+        gap.to[taken[k].row] = std::max(gap.to[taken[k].row], taken[k].to);
+      }
+
+      for (int row = 1; row <= rows; ++row)
+        if (gap.from[row] == kNone) {
+          gap.from[row] = gap.from[row - 1];
+          gap.to[row] = gap.to[row - 1];
+        }
+      for (int row = rows - 1; row >= 0; --row)
+        if (gap.from[row] == kNone) {
+          gap.from[row] = gap.from[row + 1];
+          gap.to[row] = gap.to[row + 1];
+        }
+      gaps.push_back(std::move(gap));
+    }
+    n = next;
+  }
+  return gaps;
 }
 
 inline bool DrawRoomyLine(GraphicsContext& context,
@@ -115,45 +167,53 @@ inline bool DrawRoomyLine(GraphicsContext& context,
   const float half = pen.wide / 2, y = std::floor(line.line.y() + .5f),
               feet = data->GetFontMetrics().FloatAscent() * .06f;
   float middle = y + half - baseline;
-  const float first = begins || dots ? half : 0,
-              last = length - (ends || dots ? half : 0);
-  auto free = [&](const Vector<Stretch>& taken) {
-    Vector<Stretch> all;
-    float at = first;
-    for (const Stretch& one : taken) {
-      if (one.from > at)
-        all.push_back(Stretch{at, std::min(one.from, last)});
-      at = std::max(at, one.to);
-      if (at >= last)
+
+  struct Part {
+    float from, to;
+    const Gap* before;
+    const Gap* after;
+  };
+  auto free = [&](const Vector<Gap>& gaps) {
+    Vector<Part> all;
+    float at = 0;
+    const Gap* before = nullptr;
+    for (const Gap& one : gaps) {
+      if (one.first() > at)
+        all.push_back(Part{at, std::min(one.first(), length), before,
+                           one.first() < length ? &one : nullptr});
+      at = std::max(at, one.last());
+      before = &one;
+      if (at >= length)
         break;
     }
-    if (at <= last)
-      all.push_back(Stretch{at, last});
+    if (at < length)
+      all.push_back(Part{at, length, before, nullptr});
     return all;
   };
-  Vector<Stretch> taken = TakenBy(font, info, cjk, context.FillFlags(), pen,
-                                  middle, feet),
-                  left = free(taken);
-  const float shortest = pen.wide * 1.2f;
-  auto reads = [&](const Stretch& one) {
-    return one.to - one.from >= shortest || (!begins && one.from <= first) ||
-           (!ends && one.to >= last);
+  Vector<Gap> gaps = GapsOf(font, info, cjk, context.FillFlags(), pen, middle,
+                            feet),
+              others;
+  Vector<Part> left = free(gaps);
+  const float shortest = pen.wide * 1.8f;
+  auto reads = [&](const Part& one) {
+    return one.to - one.from >= shortest || (!begins && !one.before) ||
+           (!ends && !one.after);
   };
   float drawn = 0;
-  for (const Stretch& one : left)
+  for (const Part& one : left)
     if (reads(one))
-      drawn += one.to - one.from + pen.wide;
-  if (begins && ends && !taken.empty() && drawn < length * .3f) {
+      drawn += one.to - one.from;
+  if (begins && ends && !gaps.empty() && drawn < length * .3f) {
     const float below = data->GetFontMetrics().FloatDescent() +
                         std::max(1.f, pen.room / 2) + half;
     if (below > middle) {
       const float under = std::ceil(below + baseline - half) + half - baseline;
-      Vector<Stretch> still =
-          free(TakenBy(font, info, cjk, context.FillFlags(), pen, under, feet));
+      others = GapsOf(font, info, cjk, context.FillFlags(), pen, under, feet);
+      Vector<Part> still = free(others);
       float now = 0;
-      for (const Stretch& one : still)
+      for (const Part& one : still)
         if (reads(one))
-          now += one.to - one.from + pen.wide;
+          now += one.to - one.from;
       if (now > drawn) {
         middle = under;
         left = std::move(still);
@@ -164,13 +224,14 @@ inline bool DrawRoomyLine(GraphicsContext& context,
   SkPathBuilder path;
   bool any = false;
   if (dots) {
+    const float first = half, last = length - half;
     const int count = std::max(
         1, static_cast<int>(std::round((last - first) / (pen.wide * 2))));
     const float step = (last - first) / count;
     for (int n = 0; n <= count; ++n) {
       const float at = first + step * n;
-      if (std::ranges::none_of(left, [&](const Stretch& one) {
-            return at >= one.from - .01f && at <= one.to + .01f;
+      if (std::ranges::none_of(left, [&](const Part& one) {
+            return at - half >= one.from - .01f && at + half <= one.to + .01f;
           }))
         continue;
       any = true;
@@ -183,21 +244,43 @@ inline bool DrawRoomyLine(GraphicsContext& context,
         path.addOval(box);
     }
   } else {
-    for (const Stretch& one : left) {
+    const float low = top + pen.wide;
+    for (const Part& one : left) {
       if (!reads(one))
         continue;
       any = true;
-      const bool open_start = !begins && one.from <= first,
-                 open_end = !ends && one.to >= last;
-      const SkRect box =
-          SkRect::MakeLTRB(x + one.from - (open_start ? 0 : half), top,
-                           x + one.to + (open_end ? 0 : half), top + pen.wide);
-      const SkVector round{half, half}, none{0, 0},
-          corners[] = {open_start ? none : round, open_end ? none : round,
-                       open_end ? none : round, open_start ? none : round};
-      SkRRect shape;
-      shape.setRectRadii(box, corners);
-      path.addRRect(shape);
+      const float a = x + one.from, b = x + one.to;
+      if (one.before) {
+        const Vector<float>& edge = one.before->to;
+        const int rows = static_cast<int>(edge.size()) - 1;
+        for (int row = rows; row >= 0; --row) {
+          const SkPoint p{x + edge[row], top + pen.wide * row / rows};
+          if (row == rows)
+            path.moveTo(p);
+          else
+            path.lineTo(p);
+        }
+      } else if (begins) {
+        path.moveTo(a + half, low);
+        path.arcTo(SkRect::MakeXYWH(a, top, pen.wide, pen.wide), 90, 180,
+                   false);
+      } else {
+        path.moveTo(a, low);
+        path.lineTo(a, top);
+      }
+      if (one.after) {
+        const Vector<float>& edge = one.after->from;
+        const int rows = static_cast<int>(edge.size()) - 1;
+        for (int row = 0; row <= rows; ++row)
+          path.lineTo(x + edge[row], top + pen.wide * row / rows);
+      } else if (ends) {
+        path.arcTo(SkRect::MakeXYWH(b - pen.wide, top, pen.wide, pen.wide), 270,
+                   180, false);
+      } else {
+        path.lineTo(b, top);
+        path.lineTo(b, low);
+      }
+      path.close();
     }
   }
   if (!any)
