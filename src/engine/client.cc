@@ -86,6 +86,7 @@
 #include "engine/passkey.h"
 #include "engine/print.h"
 #include "engine/profile.h"
+#include "engine/pulse.h"
 #include "engine/rest.h"
 #include "engine/roads.h"
 #include "engine/room.h"
@@ -1522,6 +1523,7 @@ void QuitLoop() {
 
 void EngineQuit() {
   CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  engine::EndPulse();
   engine::QuitLoop();
 }
 

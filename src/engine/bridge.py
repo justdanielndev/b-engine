@@ -24,6 +24,9 @@ KEEPS = {'EngineSet': 1, 'EngineAllowCookies': 1, 'EngineCarefulWith': 1,
          'EngineReserve': 0, 'EngineKnown': 0, 'EngineTold': 1, 'EngineKin': 0,
          'EngineRoute': 0, 'EnginePrivately': 0, 'EngineRouteSite': 1,
          'EngineAskOthers': 0, 'EngineResolver': 0, 'EngineServe': 1}
+LOCAL = {'EngineSite', 'EngineIsSite', 'EngineTidy'}
+SURE = {'EngineClear', 'EngineForgetVisits', 'EngineForgetPasskey',
+        'EngineRevoked', 'EngineAskAgain'}
 WHOLE = {'bool', 'int32_t', 'uint32_t', 'int64_t', 'uint64_t', 'size_t',
          'EngineTab', 'EngineRequest'} | ENUMS
 
@@ -156,6 +159,10 @@ with open(front, 'w') as out, open(back, 'w') as far:
         plain = [a for a in args if a is not done
                  and a[1] not in ('context', 'out', 'room')]
         given = ', '.join(n for _, n in args)
+        if name in LOCAL:
+            out.write(f'ENGINE_EXPORT {ret} {name}({spelled(args)}) {{\n'
+                      f'  return Near{name}({given});\n}}\n')
+            continue
         out.write(f'ENGINE_EXPORT {ret} {name}({spelled(args)}) {{\n'
                   f'  if (!engine::InFront()) {{\n    return Near{name}({given});\n'
                   f'  }}\n  engine::Words in;\n')
@@ -166,7 +173,9 @@ with open(front, 'w') as out, open(back, 'w') as far:
                            for kind, n in plain[:KEEPS[name]])
             out.write(f'  engine::Words key;\n  {key}\n'
                       f'  engine::Keep({number}, key, in, '
-                      f'{str(name == "EngineRoute").lower()});\n')
+                      f'{str(name == "EngineRoute").lower()}'
+                      f'{", seconds" if name == "EngineRouteSite" else ""}'
+                      ');\n')
         near = lambda more: ', '.join(
             more.get(n, n) for _, n in args)
         far.write(f'    case {number}: {{\n')
@@ -200,13 +209,14 @@ with open(front, 'w') as out, open(back, 'w') as far:
                       f'      out.Text(Text(text));\n')
         elif ret == 'void':
             if name == 'EngineClose':
-                out.write('  engine::DropPlace(tab);\n')
+                out.write('  engine::Closed(tab);\n')
             if name == 'EngineReserve':
                 out.write('  NearEngineReserve(keys);\n')
             if name == 'EngineDo':
                 out.write('  if (action == EngineFocus && '
                           'engine::FocusHere(tab)) {\n    return;\n  }\n')
-            out.write(f'  engine::Send({number}, std::move(in));\n}}\n')
+            sure = 'Surely' if name in SURE else ''
+            out.write(f'  engine::Send{sure}({number}, std::move(in));\n}}\n')
             far.write(f'      Near{name}({near({})});\n')
         else:
             if name == 'EngineGet':
@@ -236,7 +246,7 @@ with open(front, 'w') as out, open(back, 'w') as far:
                         for k, n in args)
         out.write(f'    case {number}: {{\n      {took}\n      if (in.good()) {{\n'
                   f'        {"yes = " if name in WAITS else ""}Host().{name}({given});\n'
-                  f'{"        DropPlace(tab);" + chr(10) if name == "closed" else ""}'
+                  f'{"        Closed(tab);" + chr(10) if name == "closed" else ""}'
                   f'      }}\n      break;\n    }}\n')
     out.write('  }\n  return yes;\n}\n\n}\n')
     far.write('  return host;\n}\n')

@@ -47,6 +47,9 @@ void StartEarly();
 int RunFront(int argc, const char** argv);
 void QuitFront();
 void Send(uint32_t what, Words words);
+void SendSurely(uint32_t what, Words words);
+void Closed(EngineTab tab);
+bool WasClosed(EngineTab tab);
 Reader AskBack(uint32_t what, Words words);
 void SendLater(uint32_t what, Words words, base::OnceCallback<void(Reader)> done);
 std::string AskText(uint32_t what, Words words, bool keep);
@@ -55,7 +58,11 @@ bool FillsScreen(EngineTab tab);
 bool KnownText(EngineTab tab, uint32_t what, std::string& text);
 bool Deliver(uint32_t what, Reader& in);
 void GiveShot(EngineTab tab, void* context, EngineShotDone done);
-void Keep(uint32_t what, const Words& key, const Words& words, bool first);
+void Keep(uint32_t what,
+          const Words& key,
+          const Words& words,
+          bool first,
+          int32_t seconds = 0);
 
 std::string LinkName();
 std::vector<uint8_t> Proof(std::string_view who,
@@ -80,7 +87,10 @@ void DeliverRaw(const std::string& text);
 void* Floating(EngineTab tab);
 void* FrontView(EngineTab tab);
 void DropPlace(EngineTab tab);
-void DropPlaces();
+std::vector<EngineTab> DropPlaces();
+#if BUILDFLAG(IS_MAC)
+void SayEars();
+#endif
 void TakeNative(uint32_t what, Reader& in);
 bool FocusHere(EngineTab tab);
 #if BUILDFLAG(IS_MAC)

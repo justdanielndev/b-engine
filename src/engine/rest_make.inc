@@ -124,6 +124,7 @@ Wires& AllWires() {
 ROB(PortOther, MessagePort, initially_entangled_port_)
 ROB(PortOn, MessagePort, started_)
 ROB(PortPipe, MessagePort, connector_)
+ROB(LetterEnds, MessageEvent, channels_)
 ROB(PortOff, MessagePort, closed_)
 
 struct Sack {

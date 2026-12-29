@@ -147,6 +147,7 @@
 #include "third_party/blink/renderer/core/editing/dom_selection.h"
 #include "third_party/blink/renderer/core/events/error_event.h"
 #include "third_party/blink/renderer/core/events/message_event.h"
+#include "third_party/blink/renderer/core/execution_context/agent.h"
 #include "third_party/blink/renderer/core/events/pop_state_event.h"
 #include "third_party/blink/renderer/core/events/progress_event.h"
 #include "third_party/blink/renderer/core/fetch/fetch_header_list.h"
@@ -1586,15 +1587,51 @@ void OnTheWay(int more) {
   g_way += more;
 }
 namespace {
-using Letters = GCedHeapHashMap<WeakMember<LocalDOMWindow>, int>;
-Letters& Sent() {
-  static base::NoDestructor<Persistent<Letters>> all(
-      MakeGarbageCollected<Letters>());
+struct Letter final : GarbageCollected<Letter> {
+  Member<LocalDOMWindow> window;
+  Member<MessageEvent> event;
+  scoped_refptr<const SecurityOrigin> to;
+  void Trace(Visitor* visitor) const {
+    visitor->Trace(window);
+    visitor->Trace(event);
+  }
+};
+GCedHeapVector<Member<Letter>>& Letters() {
+  static base::NoDestructor<Persistent<GCedHeapVector<Member<Letter>>>> all(
+      MakeGarbageCollected<GCedHeapVector<Member<Letter>>>());
   return **all;
 }
+
+bool IsPlain(const Letter* one) {
+  const SerializedScriptValue* data = one->event->DataAsSerializedScriptValue();
+  const auto from = one->event->GetSecurityOrigin();
+  auto* source = DynamicTo<LocalDOMWindow>(
+      one->event->source() ? one->event->source()->ToDOMWindow() : nullptr);
+  auto* all = const_cast<SerializedScriptValue*>(data);
+  return data && from && !from->IsOpaque() &&
+         (!one->to || !one->to->IsOpaque()) && source && source->GetFrame() &&
+         (one->event.Get()->*Get(LetterEnds())).empty() &&
+         all->BlobDataHandles().empty() &&
+         all->GetArrayBufferContentsArray().empty() &&
+         all->GetStreams().empty() && all->SharedArrayBuffersContents().empty();
 }
-void OnTheWayTo(LocalDOMWindow* window, int more) {
-  Sent().insert(window, 0).stored_value->value += more;
+}
+void KeepLetter(LocalDOMWindow* window,
+                MessageEvent* event,
+                const SecurityOrigin* to) {
+  auto* one = MakeGarbageCollected<Letter>();
+  one->window = window;
+  one->event = event;
+  one->to = to;
+  Letters().push_back(one);
+}
+void LetterArrived(MessageEvent* event) {
+  auto& all = Letters();
+  for (wtf_size_t n = 0; n < all.size(); ++n)
+    if (all[n]->event == event) {
+      all.EraseAt(n);
+      return;
+    }
 }
 namespace {
 
@@ -1664,8 +1701,11 @@ bool Expects() {
     g_way = 0;
   if (g_way > 0)
     return true;
-  for (const auto& one : Sent())
-    if (one.key && one.key->GetFrame() && one.value > 0)
+  auto& letters = Letters();
+  for (wtf_size_t n = 0; n < letters.size();)
+    if (!letters[n]->window->GetFrame())
+      letters.EraseAt(n);
+    else if (!IsPlain(letters[n++]))
       return true;
   for (MessagePort* port : Ports())
     if (const auto& pipe = port->*Get(PortPipe());
@@ -2401,6 +2441,34 @@ void KeepNow(LocalDOMWindow* window) {
     }
     late.out.WriteBool(window->document()->hidden());
 
+    std::vector<Letter*> letters;
+    auto of = [&](const LocalDOMWindow* one) {
+      for (size_t r = 0; r < realms.size(); ++r)
+        if (realms[r].window == one && !realms[r].gone)
+          return static_cast<int>(r);
+      return -1;
+    };
+    for (auto& one : Letters()) {
+      if (of(one->window) < 0 ||
+          of(To<LocalDOMWindow>(one->event->source()->ToDOMWindow())) < 0)
+        keeping.strange.Add();
+      else
+        letters.push_back(one);
+    }
+    late.out.WriteInt(letters.size());
+    for (Letter* one : letters) {
+      late.out.WriteInt(of(one->window));
+      late.out.WriteInt(
+          of(To<LocalDOMWindow>(one->event->source()->ToDOMWindow())));
+      const auto wire =
+          one->event->DataAsSerializedScriptValue()->GetWireData();
+      late.out.WriteInt(wire.size());
+      late.out.WriteBytes(wire);
+      late.out.WriteBool(!!one->to);
+      Put(late.out, one->to ? one->to->ToString() : String(""));
+      Put(late.out, one->event->GetSecurityOrigin()->ToString());
+    }
+
     std::vector<std::tuple<int, int, int>> follow;
     std::vector<std::pair<int, int>> dropped;
     std::vector<v8::Local<v8::Data>> answered;
@@ -2747,8 +2815,11 @@ void KeepPage(LocalDOMWindow* window) {
   for (auto one : alive)
     if (ScriptWrappable* native = Behind(isolate, one)) {
       if (IsKind(native, V8MessagePort::GetWrapperTypeInfo()))
-        Ports().push_back(
-            static_cast<MessagePort*>(static_cast<EventTarget*>(native)));
+        if (auto* port =
+                static_cast<MessagePort*>(static_cast<EventTarget*>(native));
+            (port->*Get(PortOther())).Get() ||
+            !OtherEnd((port->*Get(PortWire())).id()).is_empty())
+          Ports().push_back(port);
       if (IsKind(native, V8Worker::GetWrapperTypeInfo()) &&
           !Workers().Contains(
               static_cast<DedicatedWorker*>(static_cast<EventTarget*>(native))))
@@ -3480,6 +3551,37 @@ void OpenRest() {
                                    event_type_names::kVisibilitychange));
                            },
                            WrapPersistent(page.windows->at(r).Get())));
+  for (int n = TakeInt(in); n > 0; --n) {
+    const int to = TakeInt(in), from = TakeInt(in);
+    bool only;
+    String where, origin;
+    const auto data = in.ReadBytes(TakeInt(in));
+    CHECK(data && in.ReadBool(&only) && Take(in, where) && Take(in, origin));
+    WhenAwake(blink::BindOnce(
+        [](LocalDOMWindow* window, LocalDOMWindow* from,
+           scoped_refptr<SerializedScriptValue> data,
+           scoped_refptr<const SecurityOrigin> origin,
+           scoped_refptr<const SecurityOrigin> only) {
+          if (!window->GetFrame())
+            return;
+          auto* event = MessageEvent::Create(
+              Vector<MessagePortChannel>(), std::move(data), origin,
+              origin->IsSameOriginWith(window->GetSecurityOrigin())
+                  ? MessageEvent::kMessageIsSameOrigin
+                  : MessageEvent::kMessageIsCrossOrigin,
+              String(), from, nullptr,
+              mojom::blink::DelegatedCapability::kNone);
+          event->async_task_context()->Schedule(window, "postMessage");
+          window->DispatchPostMessage(
+              event, std::move(only), CaptureSourceLocation(window),
+              window->GetAgent()->cluster_id(), nullptr);
+        },
+        WrapPersistent(page.windows->at(to).Get()),
+        WrapPersistent(page.windows->at(from).Get()),
+        SerializedScriptValue::Create(*data),
+        SecurityOrigin::CreateFromString(origin),
+        only ? SecurityOrigin::CreateFromString(where) : nullptr));
+  }
 
   for (auto& all : page.built)
     for (auto& one : *all)
@@ -3639,6 +3741,10 @@ bool Hushes(Node* node, const Event& event) {
         !media->seeking())
       one->settled = now;
 
+    if (type == event_type_names::kError && one->dead) {
+      all.erase(at);
+      return true;
+    }
     if (type == event_type_names::kError ||
         now - one->since > base::Seconds(10) ||
         (!one->settled.is_null() &&

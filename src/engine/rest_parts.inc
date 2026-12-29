@@ -208,7 +208,7 @@ struct HushOf final : GarbageCollected<HushOf> {
   void Trace(Visitor*) const {}
   String src;
   int ready = -1;
-  bool plays = false;
+  bool plays = false, dead = false;
   base::TimeTicks settled;
   base::TimeTicks since = base::TimeTicks::Now();
 };
@@ -375,7 +375,14 @@ void KeepParts(const std::vector<Node*>& nodes,
                  idle =
                      one->getReadyState() == HTMLMediaElement::kHaveNothing &&
                      one->getNetworkState() == HTMLMediaElement::kNetworkEmpty;
-      if (fed && FilmTrouble(one))
+
+      const bool dead =
+          !fed && one->error() &&
+          one->getReadyState() == HTMLMediaElement::kHaveNothing &&
+          !one->isConnected();
+      if (dead)
+        media.emplace_back(n, one);
+      else if (fed && FilmTrouble(one))
         cannot();
       else if (!fed && !idle &&
                one->currentSrc().GetString().starts_with("blob:")) {
@@ -445,6 +452,7 @@ void KeepParts(const std::vector<Node*>& nodes,
     out.WriteBool(one->paused());
     out.WriteBool(Resumes(one));
     out.WriteInt(one->getReadyState());
+    out.WriteBool(!!one->error());
   }
   KeepHushed(nodes, out);
   KeepMoves(nodes, out);
@@ -506,13 +514,15 @@ void OpenParts(base::PickleIterator& in) {
   for (int n = TakeInt(in); n > 0; --n) {
     auto* one = To<HTMLMediaElement>(nodes[TakeInt(in)].Get());
     double when, loud, fast;
-    bool muted, paused, resumes;
+    bool muted, paused, resumes, dead;
     CHECK(in.ReadDouble(&when) && in.ReadDouble(&loud) && in.ReadBool(&muted) &&
           in.ReadDouble(&fast) && in.ReadBool(&paused) &&
           in.ReadBool(&resumes));
     auto* hush = MakeGarbageCollected<HushOf>();
     hush->ready = TakeInt(in);
     hush->plays = !paused;
+    CHECK(in.ReadBool(&dead));
+    hush->dead = dead;
     Hushed().Set(one, hush);
     one->setVolume(loud, IGNORE_EXCEPTION);
     one->setMuted(muted);

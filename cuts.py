@@ -3113,7 +3113,8 @@ REST = {
          '  GetTaskRunner(TaskType::kPostedMessage)\n',
          '  SourceLocation* location = CaptureSourceLocation(source);\n'
          '  if (RestsOn()) {\n'
-         '    OnTheWayTo(this, 1);\n'
+         '    KeepLetter(this, event, posted_message->target_origin.get('
+         '));\n'
          '  }\n'
          '  GetTaskRunner(TaskType::kPostedMessage)\n'),
         ('    scheduler::TaskAttributionInfo* task_state) {\n'
@@ -3131,7 +3132,7 @@ REST = {
          '    return;\n'
          '  }\n'
          '  if (RestsOn()) {\n'
-         '    OnTheWayTo(this, -1);\n'
+         '    LetterArrived(event);\n'
          '  }\n'
          '  probe::AsyncTask async_task(this, event->async_task_context('
          '));\n'),

@@ -18,6 +18,7 @@ class Sent {
   uint64_t Add(uint32_t what, const Words& words);
   void Seen(uint64_t number);
   std::vector<mojom::CallPtr> TakeAll();
+  std::vector<mojom::CallPtr> Copies() const;
   void Clear();
 
  private:

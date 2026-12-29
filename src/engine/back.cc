@@ -2,6 +2,7 @@
 
 #include <fcntl.h>
 #include <poll.h>
+#include <signal.h>
 #include <sys/file.h>
 #include <unistd.h>
 
@@ -12,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/auto_reset.h"
 #include "base/path_service.h"
 #include "base/base_paths.h"
 #include "base/threading/platform_thread.h"
@@ -22,6 +24,9 @@
 #include "base/no_destructor.h"
 #include "base/numerics/byte_conversions.h"
 #include "base/posix/eintr_wrapper.h"
+#include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/string_split.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/timer/timer.h"
 #include "build/build_config.h"
@@ -29,6 +34,7 @@
 #include "engine/front.h"
 #include "engine/host.h"
 #include "engine/link.mojom.h"
+#include "engine/pulse.h"
 #include "engine/mirror.h"
 #include "engine/profile.h"
 #include "engine/screens.h"
@@ -46,6 +52,7 @@ namespace engine {
 namespace {
 
 constexpr int kHoldTries = 1500;
+constexpr int kHoldPatience = 700;
 constexpr base::TimeDelta kHoldPause = base::Milliseconds(10);
 constexpr base::TimeDelta kLinger = base::Minutes(4);
 constexpr uint32_t kLongestStart = 1 << 20;
@@ -62,6 +69,28 @@ Start& Began() {
   return *start;
 }
 
+base::ScopedFD& HeldFile() {
+  static base::NoDestructor<base::ScopedFD> held;
+  return *held;
+}
+
+void MarkHolder(int app) {
+  if (!HeldFile().is_valid()) {
+    return;
+  }
+  const std::string text =
+      base::StrCat({base::NumberToString(getpid()), " ",
+                    base::NumberToString(app), "\n"});
+  if (ftruncate(HeldFile().get(), 0) == 0) {
+    std::ignore = HANDLE_EINTR(
+        pwrite(HeldFile().get(), text.data(), text.size(), 0));
+  }
+}
+
+bool Lives(int pid) {
+  return pid > 1 && (kill(pid, 0) == 0 || errno != ESRCH);
+}
+
 class Door : public mojom::Back {
  public:
   void Listen() {
@@ -74,6 +103,7 @@ class Door : public mojom::Back {
     receiver_.set_disconnect_handler(
         base::BindOnce(&Door::Left, base::Unretained(this)));
     crypto::RandBytes(nonce_);
+    StartPulse();
     if (!end_.IsRunning()) {
       end_.Start(FROM_HERE, kLinger, base::BindOnce(&EngineQuit));
     }
@@ -116,8 +146,12 @@ class Door : public mojom::Back {
   bool Hook(uint32_t what, Words words) {
     bool yes = false;
     std::vector<mojom::CallPtr> calls;
-    if (!front_ || !front_->Hook(sent_.TakeAll(), what, words.Take(), &yes,
-                                 &calls)) {
+    base::AutoReset<bool> hold(&hooked_, true);
+    HoldPulse(true);
+    const bool heard = front_ && front_->Hook(sent_.TakeAll(), what,
+                                              words.Take(), &yes, &calls);
+    HoldPulse(false);
+    if (!heard) {
       return false;
     }
     for (const mojom::CallPtr& call : calls) {
@@ -128,6 +162,7 @@ class Door : public mojom::Back {
 
  private:
   void Left() {
+    MarkHolder(0);
     DetachViews();
     DropScripts();
     Screens::Drop();
@@ -154,6 +189,7 @@ class Door : public mojom::Back {
 
   void Enter(uint32_t version,
              const std::vector<uint8_t>& proof,
+             int32_t pid,
              mojo::PendingAssociatedRemote<mojom::Front> front,
              EnterCallback callback) override {
     if (proof != Proof("front", nonce_, theirs_)) {
@@ -166,6 +202,7 @@ class Door : public mojom::Back {
       return;
     }
     end_.Stop();
+    MarkHolder(pid);
     front_.Bind(std::move(front));
     seen_ = 0;
     sent_.Clear();
@@ -252,15 +289,24 @@ class Door : public mojom::Back {
              base::BindOnce(&Door::Done, weak_.GetWeakPtr(), ticket));
   }
 
-  void Ask(uint32_t what,
+  void Ask(std::vector<mojom::CallPtr> before,
+           bool whole,
+           uint32_t what,
            mojo_base::BigBuffer words,
            AskCallback callback) override {
     Words out;
     if (front_) {
+      if (hooked_ && !whole) {
+        std::move(callback).Run(out.Take(), true);
+        return;
+      }
+      for (const mojom::CallPtr& call : before) {
+        Take(call->number, call->what, base::span<const uint8_t>(call->words));
+      }
       Reader in{base::span<const uint8_t>(words)};
       Dispatch(what, in, out, engine::Later());
     }
-    std::move(callback).Run(out.Take());
+    std::move(callback).Run(out.Take(), false);
   }
 
   void Quit() override {
@@ -285,6 +331,7 @@ class Door : public mojom::Back {
   uint64_t seen_ = 0;
   Sent sent_;
   bool used_ = false;
+  bool hooked_ = false;
   base::WeakPtrFactory<Door> weak_{this};
 };
 
@@ -323,17 +370,37 @@ bool Told(int milliseconds) {
   return HANDLE_EINTR(poll(&wait, 1, milliseconds)) > 0;
 }
 
+Holder HolderOf(const base::FilePath& folder) {
+  std::string text;
+  base::ReadFileToStringWithMaxSize(folder.Append("Held"), &text, 64);
+  Holder holder;
+  const std::vector<std::string_view> both = base::SplitStringPiece(
+      text, " \n", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
+  if (both.size() != 2 || !base::StringToInt(both[0], &holder.engine) ||
+      !base::StringToInt(both[1], &holder.app)) {
+    return {};
+  }
+  return holder;
+}
+
 bool HoldFolder(const base::FilePath& folder) {
-  static base::NoDestructor<base::ScopedFD> held;
+  base::ScopedFD& held = HeldFile();
   base::CreateDirectory(folder);
-  held->reset(HANDLE_EINTR(open(folder.Append("Held").value().c_str(),
-                                O_RDWR | O_CREAT | O_CLOEXEC, 0600)));
-  if (!held->is_valid()) {
+  held.reset(HANDLE_EINTR(open(folder.Append("Held").value().c_str(),
+                               O_RDWR | O_CREAT | O_CLOEXEC, 0600)));
+  if (!held.is_valid()) {
     return true;
   }
   for (int tries = 0; tries < kHoldTries; ++tries) {
-    if (flock(held->get(), LOCK_EX | LOCK_NB) == 0) {
+    if (flock(held.get(), LOCK_EX | LOCK_NB) == 0) {
+      MarkHolder(getppid());
       return true;
+    }
+    if (tries == kHoldPatience) {
+      const Holder other = HolderOf(folder);
+      if (other.engine > 1 && !Lives(other.app) && Trusted(other.engine)) {
+        kill(other.engine, SIGKILL);
+      }
     }
     base::PlatformThread::Sleep(kHoldPause);
   }

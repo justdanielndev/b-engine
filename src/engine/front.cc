@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <limits>
 #include <map>
 #include <set>
 #include <memory>
@@ -50,6 +51,7 @@
 #include "engine/back.h"
 #include "engine/host.h"
 #include "engine/link.mojom.h"
+#include "engine/pulse.h"
 #include "engine/sent.h"
 #include "mojo/core/embedder/configuration.h"
 #include "mojo/core/embedder/embedder.h"
@@ -73,6 +75,12 @@ constexpr size_t kLargestKept = 1 << 20;
 constexpr int kTrialTries = 2000;
 constexpr int kLook = 16;
 constexpr base::TimeDelta kLongestQuit = base::Seconds(10);
+constexpr base::TimeDelta kLongestHello = base::Seconds(12);
+constexpr int kMostFailed = 3;
+constexpr size_t kMostClosed = 4096;
+constexpr int kEnded = 0;
+constexpr int kNeverCame = 3;
+constexpr int kGaveUp = 4;
 
 bool g_early = false;
 
@@ -151,6 +159,8 @@ struct Said {
   uint32_t what;
   bool first;
   Words words;
+  Words key;
+  base::TimeTicks until;
 };
 
 std::vector<Said>& Kept() {
@@ -168,7 +178,17 @@ class Link : public mojom::Front {
     mojo::PlatformChannelEndpoint endpoint =
         mojo::NamedPlatformChannel::ConnectToServer(LinkName());
     if (!endpoint.is_valid()) {
+      if (launched_ && Chosen().empty() && tries_ % kLook == kLook - 1 &&
+          Child().IsValid() && Gone(Child())) {
+        Child() = base::Process();
+        launched_ = false;
+        tries_ = 0;
+      }
       if (!launched_) {
+        if (Chosen().empty() && failed_++ >= kMostFailed) {
+          End(told_ ? kGaveUp : kNeverCame);
+          return;
+        }
         launched_ = early || Launch();
       }
       if (!Chosen().empty() &&
@@ -178,7 +198,7 @@ class Link : public mojom::Front {
         return;
       }
       if (++tries_ > kTries) {
-        End();
+        End(told_ ? kGaveUp : kNeverCame);
         return;
       }
       base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
@@ -190,17 +210,26 @@ class Link : public mojom::Front {
         connection_->Connect(std::move(endpoint)), 0));
     back_.set_disconnect_handler(
         base::BindOnce(&Link::Lost, base::Unretained(this)));
-    slow_.Start(FROM_HERE, kLongest,
+    slow_.Start(FROM_HERE, launched_ ? kLongest : kLongestHello,
                 base::BindOnce(&Link::GiveUp, base::Unretained(this)));
     crypto::RandBytes(nonce_);
     back_->Greet(nonce_,
                  base::BindOnce(&Link::Greeted, base::Unretained(this)));
   }
 
+  void SendSurely(uint32_t what, Words words) {
+    if (in_) {
+      Send(what, std::move(words));
+    } else {
+      later_.emplace_back(what, std::move(words));
+    }
+  }
+
   void Send(uint32_t what, Words words) {
     if (!in_) {
       return;
     }
+    kept_for_.clear();
     const uint64_t number = sent_.Add(what, words);
     if (!inside_) {
       back_->Send(number, what, words.Take(),
@@ -216,15 +245,26 @@ class Link : public mojom::Front {
       std::move(done).Run(Reader());
       return;
     }
+    kept_for_.clear();
     waiting_[++ticket_] = std::move(done);
     back_->Later(what, ticket_, words.Take());
   }
 
   Reader Ask(uint32_t what, Words words) {
+    kept_for_.clear();
+    if (!in_ || inside_) {
+      return Reader();
+    }
     mojo_base::BigBuffer answer;
-    return in_ && !inside_ && back_->Ask(what, words.Take(), &answer)
-               ? Reader(base::span<const uint8_t>(answer))
-               : Reader();
+    bool again = false;
+    BeginAsk(Child().IsValid() ? Child().Pid() : 0);
+    bool good = back_->Ask({}, false, what, words.Take(), &answer, &again);
+    if (good && again && in_) {
+      good = back_->Ask(sent_.Copies(), true, what, words.Take(), &answer,
+                        &again);
+    }
+    EndAsk();
+    return good ? Reader(base::span<const uint8_t>(answer)) : Reader();
   }
 
   std::string AskText(uint32_t what, Words words, bool keep) {
@@ -238,7 +278,7 @@ class Link : public mojom::Front {
     }
     Reader read = Ask(what, std::move(words));
     std::string text = read.Text();
-    if (keep) {
+    if (keep && !text.empty()) {
       kept_for_ = question;
       kept_ = text;
     }
@@ -255,6 +295,18 @@ class Link : public mojom::Front {
   }
 
   bool FillsScreen(EngineTab tab) const { return whole_.contains(tab); }
+
+  void Closed(EngineTab tab) {
+    whole_.erase(tab);
+    if (closed_.size() >= kMostClosed) {
+      closed_.erase(closed_.begin());
+    }
+    closed_.insert(tab);
+  }
+
+  bool WasClosed(EngineTab tab) const { return closed_.contains(tab); }
+
+  int code() const { return code_; }
 
   bool KnownText(EngineTab tab, uint32_t what, std::string& text) {
     auto it = facts_.find(tab);
@@ -371,12 +423,12 @@ class Link : public mojom::Front {
     leaving_ = true;
     if (!in_) {
       Stop(Child(), SIGTERM);
-      End();
+      End(kEnded);
       return;
     }
     back_->Quit();
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
-        FROM_HERE, base::BindOnce(&Link::End, weak_.GetWeakPtr()),
+        FROM_HERE, base::BindOnce(&Link::End, weak_.GetWeakPtr(), kEnded),
         base::Seconds(10));
   }
 
@@ -387,7 +439,7 @@ class Link : public mojom::Front {
       GiveUp();
       return;
     }
-    back_->Enter(LinkVersion(), Proof("front", nonce, nonce_),
+    back_->Enter(LinkVersion(), Proof("front", nonce, nonce_), getpid(),
                  receiver_.BindNewEndpointAndPassRemote(),
                  base::BindOnce(&Link::Entered, base::Unretained(this)));
   }
@@ -395,8 +447,18 @@ class Link : public mojom::Front {
   void Stay() { Stop(Child(), SIGKILL); }
 
   void GiveUp() {
+    if (!told_ && !leaving_ && Chosen().empty() &&
+        !std::exchange(freed_, true)) {
+      const int pid = HolderOf(Folder()).engine;
+      if (pid > 1 && pid != getpid() && Trusted(pid)) {
+        kill(pid, SIGKILL);
+      }
+      Forget();
+      After();
+      return;
+    }
     if (Chosen().empty() || leaving_) {
-      End();
+      End(leaving_ ? kEnded : told_ ? kGaveUp : kNeverCame);
     } else {
       Return();
     }
@@ -409,17 +471,22 @@ class Link : public mojom::Front {
     Chosen().clear();
     losses_.clear();
     Stop(Child(), SIGKILL);
+    Forget();
+    After();
+  }
+
+  void Forget() {
+    slow_.Stop();
     back_.reset();
     receiver_.reset();
     connection_.reset();
     launched_ = false;
     tries_ = 0;
-    After();
   }
 
   void After() {
     if (leaving_) {
-      End();
+      End(kEnded);
       return;
     }
     if (!Gone(Child()) && ++waits_ < 2 * kTrialTries) {
@@ -452,8 +519,12 @@ class Link : public mojom::Front {
     in_ = true;
     launched_ = false;
     tries_ = 0;
+    failed_ = 0;
 #if BUILDFLAG(IS_MAC)
     back_->Cocoa(GiveCocoa());
+#endif
+#if BUILDFLAG(IS_MAC)
+    SayEars();
 #endif
     if (!std::exchange(told_, true)) {
       Host().ready();
@@ -461,10 +532,24 @@ class Link : public mojom::Front {
     }
     for (const bool first : {true, false}) {
       for (const Said& said : Kept()) {
-        if (said.first == first) {
+        if (said.first != first || said.words.bytes().empty()) {
+          continue;
+        }
+        if (said.until.is_null()) {
           Send(said.what, said.words.Copy());
+          continue;
+        }
+        const int64_t left =
+            (said.until - base::TimeTicks::Now()).InSeconds();
+        if (left > 0) {
+          Words words = said.key.Copy();
+          words.Int(left);
+          Send(said.what, std::move(words));
         }
       }
+    }
+    for (auto& [what, words] : std::exchange(later_, {})) {
+      Send(what, std::move(words));
     }
     if (Host().lost) {
       Host().lost();
@@ -487,7 +572,9 @@ class Link : public mojom::Front {
     facts_.clear();
     whole_.clear();
     DropShot();
-    DropPlaces();
+    for (const EngineTab tab : DropPlaces()) {
+      Host().floated(tab, nullptr, 0, 0);
+    }
     given_up_.Stop();
     if (!next_.empty() && !leaving_) {
       Chosen() = std::exchange(next_, base::FilePath());
@@ -518,8 +605,9 @@ class Link : public mojom::Front {
 
   void Prove() { trial_ = false; }
 
-  void End() {
+  void End(int code) {
     if (end_) {
+      code_ = code;
       std::move(end_).Run();
     }
   }
@@ -628,6 +716,7 @@ class Link : public mojom::Front {
   }
 
   void Done(uint64_t ticket, mojo_base::BigBuffer words) override {
+    kept_for_.clear();
     auto found = waiting_.extract(ticket);
     if (!found.empty()) {
       std::move(found.mapped())
@@ -636,6 +725,11 @@ class Link : public mojom::Front {
   }
 
   base::OnceClosure end_;
+  int code_ = kEnded;
+  int failed_ = 0;
+  bool freed_ = false;
+  std::vector<std::pair<uint32_t, Words>> later_;
+  std::set<EngineTab> closed_;
   std::unique_ptr<mojo::IsolatedConnection> connection_;
   mojo::Remote<mojom::Back> back_;
   mojo::AssociatedReceiver<mojom::Front> receiver_{this};
@@ -725,7 +819,7 @@ class FrontMain : public content::ContentMainDelegate {
     loop.Run();
     g_link = nullptr;
     base::ThreadPoolInstance::Get()->Shutdown();
-    return 0;
+    return link.code();
   }
 
   bool ShouldCreateFeatureList(InvokedIn) override { return false; }
@@ -791,6 +885,23 @@ void Send(uint32_t what, Words words) {
   }
 }
 
+void SendSurely(uint32_t what, Words words) {
+  if (g_link) {
+    g_link->SendSurely(what, std::move(words));
+  }
+}
+
+void Closed(EngineTab tab) {
+  if (g_link) {
+    g_link->Closed(tab);
+  }
+  DropPlace(tab);
+}
+
+bool WasClosed(EngineTab tab) {
+  return g_link && g_link->WasClosed(tab);
+}
+
 void SendLater(uint32_t what,
                Words words,
                base::OnceCallback<void(Reader)> done) {
@@ -817,20 +928,28 @@ bool KnownText(EngineTab tab, uint32_t what, std::string& text) {
   return g_link && g_link->KnownText(tab, what, text);
 }
 
-void Keep(uint32_t what, const Words& key, const Words& words, bool first) {
+void Keep(uint32_t what,
+          const Words& key,
+          const Words& words,
+          bool first,
+          int32_t seconds) {
   static base::NoDestructor<
       std::map<std::pair<uint32_t, std::vector<uint8_t>>, size_t>>
       places;
-  if (words.bytes().size() > kLargestKept) {
-    return;
-  }
+  const bool fits = words.bytes().size() <= kLargestKept;
+  const base::TimeTicks until =
+      seconds > 0 && seconds < std::numeric_limits<int32_t>::max()
+          ? base::TimeTicks::Now() + base::Seconds(seconds)
+          : base::TimeTicks();
   auto [place, fresh] =
       places->try_emplace({what, key.bytes()}, Kept().size());
   if (fresh) {
-    Kept().push_back({what, first, words.Copy()});
-  } else {
-    Kept()[place->second].words = words.Copy();
+    Kept().push_back({what, first, Words(), Words(), until});
   }
+  Said& said = Kept()[place->second];
+  said.words = fits ? words.Copy() : Words();
+  said.key = key.Copy();
+  said.until = until;
 }
 
 EngineRenewal RenewFront(const base::FilePath& folder, bool now) {

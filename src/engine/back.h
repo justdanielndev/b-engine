@@ -3,6 +3,7 @@
 
 #include <cstdint>
 
+#include "base/files/file_path.h"
 #include "engine/engine.h"
 #include "engine/words.h"
 #include "third_party/skia/include/core/SkBitmap.h"
@@ -12,6 +13,13 @@ namespace engine {
 bool Told(int milliseconds);
 bool ReadStart(EngineHost& host);
 bool InBack();
+
+struct Holder {
+  int engine = 0;
+  int app = 0;
+};
+Holder HolderOf(const base::FilePath& folder);
+
 void OpenBack();
 void Tell(uint32_t what, Words words);
 bool Hook(uint32_t what, Words words);

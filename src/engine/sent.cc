@@ -27,6 +27,16 @@ std::vector<mojom::CallPtr> Sent::TakeAll() {
   return calls;
 }
 
+std::vector<mojom::CallPtr> Sent::Copies() const {
+  std::vector<mojom::CallPtr> calls;
+  for (const mojom::CallPtr& one : all_) {
+    calls.push_back(mojom::Call::New(
+        one->number, one->what,
+        mojo_base::BigBuffer(base::span<const uint8_t>(one->words))));
+  }
+  return calls;
+}
+
 void Sent::Clear() {
   all_.clear();
   last_ = 0;

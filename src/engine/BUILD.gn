@@ -233,6 +233,8 @@ source_set("library") {
     "media.h",
     "own.cc",
     "own.h",
+    "pulse.cc",
+    "pulse.h",
     "pane.cc",
     "pane.h",
     "pane_view.h",

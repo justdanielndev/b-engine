@@ -51,34 +51,58 @@
 #include "ui/events/cocoa/cocoa_event_utils.h"
 #include "ui/gfx/ca_layer_params.h"
 
+namespace engine {
+namespace {
+
+struct Listening {
+  bool asked = false;
+  bool wide = false;
+};
+
+Listening& Ears() {
+  static Listening ears;
+  return ears;
+}
+
+void SayEar(int what) {
+  Words words;
+  words.Int(what);
+  Send(kVoice, std::move(words));
+}
+
+}
+
+void SayEars() {
+  if (Ears().asked) {
+    SayEar(2);
+  }
+  if (Ears().wide) {
+    SayEar(1);
+  }
+}
+
+}
+
 @interface EngineFrontApplication : CrApplication
 @end
 
-@implementation EngineFrontApplication {
-  BOOL _asked;
-}
+@implementation EngineFrontApplication
 
 - (void)terminate:(id)sender {
   engine::QuitFront();
 }
 
-- (void)tell:(int)what {
-  engine::Words words;
-  words.Int(what);
-  engine::Send(engine::kVoice, std::move(words));
-}
-
 - (void)accessibilitySetValue:(id)value forAttribute:(NSString*)attribute {
   if ([attribute isEqualToString:@"AXEnhancedUserInterface"]) {
-    [self tell:[value boolValue] ? 1 : 0];
+    engine::Ears().wide = [value boolValue];
+    engine::SayEar([value boolValue] ? 1 : 0);
   }
   [super accessibilitySetValue:value forAttribute:attribute];
 }
 
 - (NSAccessibilityRole)accessibilityRole {
-  if (!_asked) {
-    _asked = YES;
-    [self tell:2];
+  if (!std::exchange(engine::Ears().asked, true)) {
+    engine::SayEar(2);
   }
   return [super accessibilityRole];
 }
@@ -360,11 +384,11 @@ NSView* TypingIn(NSView* view) {
 }
 
 void DropPaneView(EngineTab tab) {
-  auto it = Panes().find(tab);
-  if (it == Panes().end()) {
+  auto node = Panes().extract(tab);
+  if (node.empty()) {
     return;
   }
-  NSView* pane = it->second.view;
+  NSView* pane = node.mapped().view;
   NSView* typing =
       base::apple::ObjCCast<NSView>(pane.window.firstResponder);
   if (typing && [typing isDescendantOf:pane]) {
@@ -374,7 +398,6 @@ void DropPaneView(EngineTab tab) {
                                         : TypingIn(place->second.view)];
   }
   [pane removeFromSuperview];
-  Panes().erase(it);
 }
 
 mojo::AssociatedRemote<remote_cocoa::mojom::Application>& Cocoa() {
@@ -537,26 +560,30 @@ void* FrontView(EngineTab tab) {
 
 void DropPlace(EngineTab tab) {
   DropPaneView(tab);
-  auto it = Places().find(tab);
-  if (it != Places().end()) {
-    [it->second.view removeFromSuperview];
-    Places().erase(it);
+  if (auto node = Places().extract(tab); !node.empty()) {
+    [node.mapped().view removeFromSuperview];
+  }
+  if (auto node = Floats().extract(tab); !node.empty()) {
+    [node.mapped().view removeFromSuperview];
   }
 }
 
-void DropPlaces() {
-  for (auto& [tab, made] : Floats()) {
+std::vector<EngineTab> DropPlaces() {
+  std::vector<EngineTab> floated;
+  auto floats = std::exchange(Floats(), {});
+  for (auto& [tab, made] : floats) {
+    floated.push_back(tab);
     [made.view removeFromSuperview];
   }
-  Floats().clear();
-  for (auto& [tab, pane] : Panes()) {
+  auto panes = std::exchange(Panes(), {});
+  for (auto& [tab, pane] : panes) {
     [pane.view removeFromSuperview];
   }
-  Panes().clear();
-  for (auto& [tab, place] : Places()) {
+  auto places = std::exchange(Places(), {});
+  for (auto& [tab, place] : places) {
     [place.view removeFromSuperview];
   }
-  Places().clear();
+  return floated;
 }
 
 void* Floating(EngineTab tab) {
@@ -651,13 +678,18 @@ EngineTab StageHolding(NSWindow* window) {
 
 void TakeNative(uint32_t what, Reader& in) {
   if (what == kKey) {
-    const auto it = Places().find(static_cast<EngineTab>(in.Int()));
+    const EngineTab tab = static_cast<EngineTab>(in.Int());
     const std::string raw = in.Text();
     NSEvent* key =
         in.good() ? ui::EventFromData(base::as_byte_span(raw)) : nil;
-    if (key.type == NSEventTypeKeyDown && it != Places().end() &&
-        HoldsKeys((__bridge void*)it->second.view)) {
-      [NSApp.mainMenu performKeyEquivalent:key];
+    if (key.type == NSEventTypeKeyDown) {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        const auto it = Places().find(tab);
+        if (it != Places().end() &&
+            HoldsKeys((__bridge void*)it->second.view)) {
+          [NSApp.mainMenu performKeyEquivalent:key];
+        }
+      });
     }
     return;
   }
@@ -687,7 +719,7 @@ void TakeNative(uint32_t what, Reader& in) {
   if (what == kPane) {
     const EngineTab tab = static_cast<EngineTab>(in.Int());
     const int64_t kind = in.Int();
-    if (!in.good() || kind == 0) {
+    if (!in.good() || kind == 0 || WasClosed(tab)) {
       DropPaneView(tab);
       return;
     }
