@@ -9,9 +9,14 @@ import org.chromium.base.ContextUtils;
 import org.chromium.base.PathUtils;
 import org.chromium.base.library_loader.LibraryLoader;
 import org.chromium.base.library_loader.LibraryProcessType;
+import org.chromium.blink.mojom.Authenticator;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
+import org.chromium.components.webauthn.AuthenticatorFactory;
+import org.chromium.components.webauthn.WebauthnMode;
+import org.chromium.components.webauthn.WebauthnModeProvider;
 import org.chromium.content_public.browser.BrowserStartupController;
+import org.chromium.content_public.browser.InterfaceRegistrar;
 import org.chromium.content_public.browser.WebContents;
 import org.chromium.net.NetworkChangeNotifier;
 
@@ -28,7 +33,10 @@ public final class Engine {
     public static final int BACK = 0, FORWARD = 1, RELOAD = 2, STOP = 3, SHOW = 4, HIDE = 5;
     public static final int IS_LOADING = 1, CAN_GO_BACK = 1 << 1, CAN_GO_FORWARD = 1 << 2,
                             IS_CRASHED = 1 << 7;
-    public static final int MUTE = 8;
+    public static final int MUTE = 8, UNMUTE = 9, PLAY = 24, PAUSE_MEDIA = 25, NEXT = 26,
+                            PREVIOUS = 27, POP_OUT = 28, POP_IN = 29;
+
+    public static final int MEDIA = 1 << 18;
 
     public interface Host {
         void ready();
@@ -100,6 +108,12 @@ public final class Engine {
             host.failed();
             return;
         }
+
+        WebauthnModeProvider.getInstance().setGlobalWebauthnMode(WebauthnMode.CHROME_3PP_ENABLED);
+        InterfaceRegistrar.Registry.addRenderFrameHostRegistrar((registry, frame) -> {
+            if (frame != null)
+                registry.addInterface(Authenticator.MANAGER, new AuthenticatorFactory(frame, null));
+        });
         BrowserStartupController.getInstance().startBrowserProcessesAsync(
                 LibraryProcessType.PROCESS_BROWSER, true, false, false,
                 new BrowserStartupController.StartupCallback() {
@@ -148,6 +162,9 @@ public final class Engine {
     public static void find(long tab, String text, boolean forward, boolean again) {
         EngineJni.get().find(tab, text, forward, again);
     }
+    public static void seek(long tab, double seconds) {
+        EngineJni.get().seek(tab, seconds);
+    }
     public static void findStop(long tab) {
         EngineJni.get().findStop(tab);
     }
@@ -166,6 +183,9 @@ public final class Engine {
     }
     public static void menuAct(long tab, int action) {
         EngineJni.get().menuAct(tab, action);
+    }
+    static void autofill(long tab) {
+        EngineJni.get().autofill(tab);
     }
     static @Nullable WebContents page(long tab) {
         return EngineJni.get().page(tab);
@@ -238,10 +258,12 @@ public final class Engine {
         int state(long tab);
         String read(long tab, int what);
         void answer(long request, boolean yes, String text);
+        void autofill(long tab);
         void go(long tab, int steps);
         void zoom(long tab, double percent);
         void find(long tab, String text, boolean forward, boolean again);
         void findStop(long tab);
+        void seek(long tab, double seconds);
         void save(long tab, String address);
         void download(long download, int action);
         void noticed(String id, String site, boolean persistent, boolean clicked);

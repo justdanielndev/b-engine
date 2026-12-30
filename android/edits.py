@@ -6,6 +6,12 @@ CHANGES = {
          'false'),
     ],
     'client.cc': [
+        ('  Bind(frame, registry);\n',
+         '  Bind(frame, registry);\n'
+         '  registry.AddInterface<autofill::mojom::AutofillDriver>(\n'
+         '      base::BindRepeating(\n'
+         '          &autofill::ContentAutofillDriverFactory::BindAutofillDriver,\n'
+         '          &frame));\n'),
         ('keychain_key_provider.h',
          'posix_key_provider.h'),
         ('KeychainKeyProvider',
@@ -35,6 +41,7 @@ CHANGES = {
          '    Fresh::Get().Start();\n'
          '    return 0;\n'),
         ('#include "engine/accounts.h"\n',
+         '#include "components/autofill/content/browser/content_autofill_driver_factory.h"\n'
          '#include "components/cdm/browser/media_drm_storage_impl.h"\n'
          '#include "components/user_prefs/user_prefs.h"\n'
          '#include "engine/accounts.h"\n'),
@@ -141,6 +148,14 @@ CHANGES = {
          ''),
     ],
     'renderer.cc': [
+        ('    new Suggestions(frame);\n',
+         '    new autofill::AutofillAgent(frame, nullptr, nullptr,\n'
+         '                                frame->GetAssociatedInterfaceRegistry());\n'),
+        ('#include "third_party/blink/public/web/web_autofill_client.h"\n',
+         '#include "components/autofill/content/renderer/autofill_agent.h"\n'
+         '#include "components/autofill/content/renderer/password_autofill_agent.h"\n'
+         '#include "components/autofill/content/renderer/password_generation_agent.h"\n'
+         '#include "third_party/blink/public/web/web_autofill_client.h"\n'),
         ('#include "engine/renderer.h"\n',
          '#include "engine/renderer.h"\n'
          '#include "components/cdm/renderer/key_system_support_update.h"\n'),

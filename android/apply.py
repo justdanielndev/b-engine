@@ -105,7 +105,12 @@ def ours(source, edits):
                 texts[name] = text.replace(old, new)
     off = re.search(r'constexpr char kOff\[\] =\n(.*?);',
                     read(os.path.join(folder, 'main.mm')), re.S)
-    texts['droid_off.inc'] = off[1] + '\n'
+    listed = off[1]
+    for name in ('WebOTP', 'HardwareMediaKeyHandling'):
+        listed, times = re.subn(rf'\b{name}\b,?', '', listed)
+        if times != 1:
+            raise SystemExit(f'{name}: {times} times')
+    texts['droid_off.inc'] = re.sub(r',(")(\s*)$', r'\1\2', listed) + '\n'
     texts['BUILD.gn'] = build_file(read(os.path.join(folder, 'BUILD.gn')))
     extra = os.path.join(HERE, 'src')
     for root, _, names in os.walk(extra):

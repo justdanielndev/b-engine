@@ -23,9 +23,13 @@
 #include "base/no_destructor.h"
 #include "base/posix/global_descriptors.h"
 #include "base/process/current_process.h"
+#include "components/android_autofill/browser/android_autofill_client.h"
+#include "components/android_autofill/browser/autofill_provider.h"
 #include "components/cdm/common/android_cdm_registration.h"
 #include "components/cdm/common/widevine_drm_delegate_android.h"
 #include "components/input/native_web_keyboard_event.h"
+#include "components/webauthn/android/webauthn_client_android.h"
+#include "device/fido/discoverable_credential_metadata.h"
 #include "content/public/app/content_jni_onload.h"
 #include "content/public/app/content_main.h"
 #include "content/public/app/content_main_delegate.h"
@@ -95,6 +99,23 @@ class Drm : public media::MediaDrmBridgeClient {
 
  private:
   cdm::WidevineDrmDelegateAndroid widevine_;
+};
+
+class Passes : public webauthn::WebAuthnClientAndroid {
+ public:
+  void OnWebAuthnRequestPending(
+      content::RenderFrameHost*,
+      std::vector<device::DiscoverableCredentialMetadata>,
+      webauthn::AssertionMediationType,
+      base::RepeatingCallback<void(const std::vector<uint8_t>&)>,
+      base::RepeatingCallback<void(std::u16string_view, std::u16string_view)>,
+      base::RepeatingClosure,
+      base::RepeatingCallback<void(webauthn::NonCredentialReturnReason)>)
+      override {}
+  void CleanupWebAuthnRequest(content::RenderFrameHost*) override {}
+  bool ShouldDisallowCredentialRequest(content::RenderFrameHost*) override {
+    return false;
+  }
 };
 
 class Resources : public content::ContentClient {
@@ -423,6 +444,7 @@ static jboolean JNI_Engine_Prepare(JNIEnv* env,
   const std::string at = ConvertJavaStringToUTF8(env, folder),
                     says = ConvertJavaStringToUTF8(env, languages),
                     seal(bytes.begin(), bytes.end());
+  webauthn::WebAuthnClientAndroid::SetClient(std::make_unique<Passes>());
   EngineHost host = MakeHost();
   host.folder = T(at);
   host.languages = T(says);
@@ -462,6 +484,20 @@ static void JNI_Engine_Answer(JNIEnv* env,
   const std::string words = ConvertJavaStringToUTF8(env, text);
   EngineAnswer(static_cast<EngineRequest>(request), yes, T(words));
 }
+
+static void JNI_Engine_Autofill(JNIEnv* env, jlong tab) {
+  Tab* one = Tab::Find(static_cast<EngineTab>(tab));
+  if (!one)
+    return;
+  auto* provider =
+      autofill::AutofillProvider::FromWebContents(one->web_contents());
+  if (!provider ||
+      autofill::ContentAutofillClient::FromWebContents(one->web_contents()))
+    return;
+  android_autofill::AndroidAutofillClient::CreateForWebContents(
+      one->web_contents());
+  provider->MaybeInitKeyboardSuppressor();
+}
 static void JNI_Engine_Go(JNIEnv* env, jlong tab, jint steps) {
   EngineGo(static_cast<EngineTab>(tab), steps);
 }
@@ -475,6 +511,9 @@ static void JNI_Engine_Find(JNIEnv* env,
                             jboolean again) {
   const std::string words = ConvertJavaStringToUTF8(env, text);
   EngineFind(static_cast<EngineTab>(tab), T(words), forward, again);
+}
+static void JNI_Engine_Seek(JNIEnv* env, jlong tab, jdouble seconds) {
+  EngineSeek(static_cast<EngineTab>(tab), seconds);
 }
 static void JNI_Engine_FindStop(JNIEnv* env, jlong tab) {
   EngineFindStop(static_cast<EngineTab>(tab));

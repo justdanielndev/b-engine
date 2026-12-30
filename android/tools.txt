@@ -16,6 +16,7 @@ third_party/android_system_sdk/cipd
 third_party/android_toolchain/ndk
 third_party/androidx/cipd
 third_party/cpython3/host
+third_party/dawn/third_party/ninja
 third_party/dawn/tools/golang/linux-amd64
 third_party/devtools-frontend/src/node_modules
 third_party/devtools-frontend/src/third_party/esbuild
@@ -23,6 +24,7 @@ third_party/gperf/cipd
 third_party/jdk/current
 third_party/jdk11
 third_party/kotlinc/current
+third_party/ktfmt/cipd
 third_party/llvm-build/Release+Asserts
 third_party/llvm-libclang
 third_party/ninja
