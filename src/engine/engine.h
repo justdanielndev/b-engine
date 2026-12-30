@@ -50,6 +50,8 @@ typedef enum : uint32_t {
   EngineSize = 1 << 26,
   EnginePicked = 1 << 27,
   EngineCopied = 1 << 28,
+  EngineRefused = 1 << 29,
+  EngineTip = 1 << 30,
 } EngineChange;
 
 typedef enum : uint32_t {
@@ -211,6 +213,9 @@ typedef enum : uint32_t {
   EngineAskProgram,
   EngineAskCast,
   EngineAskAlike,
+  EngineAskList,
+  EngineAskColor,
+  EngineAskDate,
 } EngineQuestion;
 
 typedef enum : uint32_t {
@@ -244,6 +249,9 @@ typedef enum : uint32_t {
   EngineNewest,
   EngineRests,
   EnginePlainLines,
+  EnginePicks,
+  EngineTips,
+  EngineRounds,
 } EngineSetting;
 
 typedef enum : uint32_t {
@@ -256,6 +264,17 @@ typedef enum : uint32_t {
   EnginePasskeyKnown,
   EnginePasskeyFailed,
 } EnginePasskeyState;
+
+typedef struct {
+  EngineText id;
+  EngineText site;
+  EngineText user;
+  EngineText name;
+  EngineText full;
+  EngineText key;
+  bool checked;
+  bool synced;
+} EnginePasskey;
 
 typedef enum : uint32_t {
   EngineDownloadRunning,
@@ -485,6 +504,7 @@ ENGINE_EXPORT size_t EngineRead(EngineTab tab,
 ENGINE_EXPORT void EngineAnswer(EngineRequest request,
                                 bool yes,
                                 EngineText text);
+ENGINE_EXPORT void EngineTry(EngineRequest request, EngineText text);
 ENGINE_EXPORT void EngineReply(EngineRequest request,
                                EngineText key,
                                EngineText data);
@@ -522,6 +542,10 @@ ENGINE_EXPORT void EnginePasskeys(
     void* _Nullable context,
     void (*_Nonnull done)(void* _Nullable context, EngineText passkeys));
 ENGINE_EXPORT void EngineForgetPasskey(EngineText id);
+ENGINE_EXPORT void EngineGivePasskey(
+    const EnginePasskey* _Nonnull passkey,
+    void* _Nullable context,
+    void (*_Nonnull done)(void* _Nullable context, EngineText problem));
 ENGINE_EXPORT void EngineVisited(EngineText link,
                                  EngineText site,
                                  EngineText frame);
@@ -578,6 +602,13 @@ ENGINE_EXPORT void EngineAbout(EngineTab tab,
 ENGINE_EXPORT void EngineUnsaved(EngineTab tab,
                                  void* _Nullable context,
                                  EngineTextDone _Nonnull done);
+ENGINE_EXPORT void EngineSeen(EngineTab tab,
+                              void* _Nullable context,
+                              EngineTextDone _Nonnull done);
+ENGINE_EXPORT void EngineRested(EngineTab tab,
+                                void* _Nullable context,
+                                EngineTextDone _Nonnull done);
+ENGINE_EXPORT void EngineForgetRest(EngineTab tab);
 ENGINE_EXPORT void EngineImage(EngineTab tab,
                                EngineText address,
                                int32_t size,

@@ -177,6 +177,7 @@ namespace engine {
 namespace {
 
 constexpr char kOff[] =
+    "V8Flag_shortcut_strings_with_stack,"
     "AttributionReporting,FencedFrames,PrivacySandboxAdsAPIsOverride,"
     "TopicsAPI,PrivateStateTokens,AIWriterAPI,AIRewriterAPI,"
     "AIProofreadingAPI,WebOTP,WebPayments,HardwareMediaKeyHandling";

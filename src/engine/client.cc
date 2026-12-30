@@ -87,11 +87,13 @@
 #include "engine/print.h"
 #include "engine/profile.h"
 #include "engine/pulse.h"
+#include "engine/pick_host.h"
 #include "engine/rest.h"
 #include "engine/roads.h"
 #include "engine/room.h"
 #include "engine/salts.h"
 #include "engine/sealed.h"
+#include "third_party/blink/public/common/loader/url_loader_throttle.h"
 #include "net/proxy_resolution/proxy_config.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
 #include "engine/route.h"
@@ -381,6 +383,7 @@ void Client::Start() {
       {base::MayBlock(), base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
       base::GetDeletePathRecursivelyCallback(Folder().Append("Shared")));
   base::CreateDirectory(Web());
+  base::SetPosixFilePermissions(Folder(), 0700);
   keep_session_ = !base::PathExists(Folder().Append(kForgets));
   std::vector<std::pair<os_crypt_async::OSCryptAsync::Precedence,
                         std::unique_ptr<os_crypt_async::KeyProvider>>>
@@ -646,10 +649,19 @@ void Client::ConfigureNetworkContextParams(
     params->encryption_provider = SealCache();
   }
   params->file_paths->cookie_database_name = base::FilePath("Cookies");
-  params->file_paths->reporting_and_nel_store_database_name =
-      base::FilePath("Reports");
-  params->file_paths->http_server_properties_file_name =
-      base::FilePath("Servers");
+  if (Seals()) {
+    for (const char* name : {"Reports", "Reports-journal", "Servers"}) {
+      base::ThreadPool::PostTask(
+          FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
+          base::GetDeleteFileCallback(
+              path.Append("Network").Append(name)));
+    }
+  } else {
+    params->file_paths->reporting_and_nel_store_database_name =
+        base::FilePath("Reports");
+    params->file_paths->http_server_properties_file_name =
+        base::FilePath("Servers");
+  }
   params->file_paths->transport_security_persister_file_name =
       base::FilePath("Security");
   params->enable_encrypted_cookies = true;
@@ -824,6 +836,24 @@ void Client::CreateThrottlesForNavigation(
   WatchAlike(registry);
   WatchNames(registry);
   WatchNavigation(registry);
+}
+
+std::vector<std::unique_ptr<blink::URLLoaderThrottle>>
+Client::CreateURLLoaderThrottles(
+    const network::ResourceRequest& request,
+    content::BrowserContext* context,
+    const base::RepeatingCallback<content::WebContents*()>& contents,
+    content::NavigationUIData* data,
+    content::FrameTreeNodeId frame,
+    std::optional<int64_t> navigation) {
+  std::vector<std::unique_ptr<blink::URLLoaderThrottle>> list;
+  Tab* tab = request.is_outermost_main_frame
+                 ? Tab::Find(Tab::IdOf(contents.Run()))
+                 : nullptr;
+  if (auto only = tab ? tab->KeptOnly() : nullptr) {
+    list.push_back(std::move(only));
+  }
+  return list;
 }
 
 std::vector<std::unique_ptr<content::URLLoaderRequestInterceptor>>
@@ -1095,7 +1125,8 @@ bool Client::ShouldSwapBrowsingInstancesForNavigation(
     const GURL& to) {
   return (site->HasProcess() && Fresh::Get().Stale(site->GetProcess()) &&
           site->GetRelatedActiveContentsCount() < 2) ||
-         (site->HasProcess() && WantsOther(site->GetProcess())) ||
+         (site->HasProcess() && (WantsOther(site->GetProcess()) ||
+                                 (from != to && IsParting(site->GetProcess())))) ||
          AddonClient::ShouldSwapBrowsingInstancesForNavigation(site, from, to);
 }
 
@@ -1135,6 +1166,15 @@ void Client::AppendExtraCommandLineSwitches(base::CommandLine* line,
   }
   if (plain_lines_) {
     line->AppendSwitch("plain-lines");
+  }
+  if (picks_) {
+    line->AppendSwitch("picks");
+  }
+  if (tips_) {
+    line->AppendSwitch("tips");
+  }
+  if (rounds_) {
+    line->AppendSwitch("rounds");
   }
   const bool secret = host && host->GetBrowserContext()->IsOffTheRecord();
   if (disguise_ || secret) {
@@ -1254,6 +1294,13 @@ void Client::KeepSession(bool on) {
   });
 }
 
+void Client::Turn(bool& which, bool on) {
+  if (which != on) {
+    which = on;
+    Renew();
+  }
+}
+
 void Client::Set(EngineSetting setting, bool on) {
   switch (setting) {
     case EngineDoNotSell:
@@ -1315,6 +1362,15 @@ void Client::Set(EngineSetting setting, bool on) {
         plain_lines_ = on;
         Renew();
       }
+      return;
+    case EnginePicks:
+      Turn(picks_, on);
+      return;
+    case EngineTips:
+      Turn(tips_, on);
+      return;
+    case EngineRounds:
+      Turn(rounds_, on);
       return;
     case EngineStill:
       still_ = on;
@@ -1453,6 +1509,7 @@ void Client::RegisterBrowserInterfaceBindersForFrame(
   map->Add<media::mojom::OnDeviceSpeechRecognition>(
       base::BindRepeating(&BindListenHere));
   map->Add<mojom::Fields>(base::BindRepeating(&BindFields));
+  map->Add<mojom::Picks>(base::BindRepeating(&BindPicks));
   map->Add<mojom::Refusals>(base::BindRepeating(&BindRefusals));
   map->Add<network_hints::mojom::NetworkHintsHandler>(
       base::BindRepeating(&BindHints));

@@ -47,6 +47,7 @@ struct Question {
   Reply reply;
   std::string site;
   std::string detail;
+  Trial trial = {};
 };
 
 State& GetState() {
@@ -248,6 +249,12 @@ void Update(EngineRequest request, std::string_view detail) {
   }
 }
 
+void Heed(EngineRequest request, Trial trial) {
+  if (auto it = Questions().find(request); it != Questions().end()) {
+    it->second.trial = std::move(trial);
+  }
+}
+
 void Forget(EngineRequest request) {
   if (Questions().erase(request)) {
     Host().dropped(request);
@@ -315,6 +322,24 @@ void EngineAnswer(EngineRequest request, bool yes, EngineText text) {
     auto node = engine::Questions().extract(found);
     std::move(node.mapped().answer)
         .Run(yes, std::string(engine::View(text)));
+  }
+}
+
+void EngineTry(EngineRequest request, EngineText text) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  if (engine::Asking()) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(
+                       [](EngineRequest request, const std::string& text) {
+                         EngineTry(request, engine::Text(text));
+                       },
+                       request, std::string(engine::View(text))));
+    return;
+  }
+  auto found = engine::Questions().find(request);
+  if (found != engine::Questions().end() && found->second.trial) {
+    engine::Trial trial = found->second.trial;
+    trial.Run(std::string(engine::View(text)));
   }
 }
 

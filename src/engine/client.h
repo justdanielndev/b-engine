@@ -56,6 +56,7 @@ class Client : public AddonClient,
   void Ready();
   void WatchLine();
   void Renew();
+  void Turn(bool& which, bool on);
   bool MayCutRoads();
   network::NetworkQualityTracker* line() { return line_.get(); }
   void Apply(content::WebContents* contents);
@@ -174,6 +175,14 @@ class Client : public AddonClient,
       content::BrowserContext* context) override;
   void CreateThrottlesForNavigation(
       content::NavigationThrottleRegistry& registry) override;
+  std::vector<std::unique_ptr<blink::URLLoaderThrottle>>
+  CreateURLLoaderThrottles(
+      const network::ResourceRequest& request,
+      content::BrowserContext* context,
+      const base::RepeatingCallback<content::WebContents*()>& contents,
+      content::NavigationUIData* data,
+      content::FrameTreeNodeId frame,
+      std::optional<int64_t> navigation) override;
   std::vector<std::unique_ptr<content::URLLoaderRequestInterceptor>>
   WillCreateURLLoaderRequestInterceptors(
       content::NavigationUIData* data,
@@ -329,6 +338,9 @@ class Client : public AddonClient,
   bool no_autoplay_ = false;
   bool still_ = false;
   bool plain_lines_ = false;
+  bool picks_ = false;
+  bool tips_ = false;
+  bool rounds_ = false;
   bool disguise_ = false;
   bool keep_shot_ = false;
   std::set<int> own_;

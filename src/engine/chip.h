@@ -34,6 +34,9 @@ class Chip {
     Bytes sealed;
     base::Time made;
     bool hidden = false;
+    bool given = false;
+    bool checked = true;
+    bool synced = false;
   };
 
   static Chip& Get();
@@ -49,8 +52,9 @@ class Chip {
   void WhenReady(base::OnceCallback<void(bool)> callback);
   void Stop();
 
-  std::vector<Key> Find(const std::string& site) const;
+  std::vector<Key> Find(const std::string& site, bool checked) const;
   void Add(Key key);
+  bool Give(Key key);
   bool Remove(const Bytes& id);
   void Hide(const std::string& site, const Bytes& id);
   void Keep(const std::string& site,

@@ -28,6 +28,7 @@ namespace engine {
 inline constexpr std::string_view kLater = "later";
 
 using Answer = base::OnceCallback<void(bool yes, const std::string& text)>;
+using Trial = base::RepeatingCallback<void(const std::string& text)>;
 using Reply = base::OnceCallback<void(std::vector<uint8_t> key,
                                       std::vector<uint8_t> data)>;
 
@@ -52,6 +53,7 @@ EngineRequest Ask(EngineTab tab,
 EngineRequest Expect(EngineTab tab, Reply reply);
 void AskAll();
 void Update(EngineRequest request, std::string_view detail);
+void Heed(EngineRequest request, Trial trial);
 void Forget(EngineRequest request);
 void ForgetQuestions(EngineTab tab);
 void LeaveQuestions(EngineTab tab);

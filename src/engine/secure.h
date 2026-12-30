@@ -25,6 +25,7 @@ void KeepPlain(EngineTab tab, const GURL& url);
 std::unique_ptr<content::URLLoaderRequestInterceptor> Upgrade(
     int64_t navigation);
 bool Upgrading(content::WebContents* contents);
+bool IsPlainOnly(const GURL& url);
 
 }
 

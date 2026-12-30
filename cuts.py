@@ -1685,6 +1685,14 @@ void WebRequestEventRouter::ResolvePendingTarget(
          '  if (cache_encryption_delegate_) {\n    InitEncryptionAndRun();\n'),
     ],
     'net/http/http_cache_transaction.cc': [
+        ('  if (response_.vary_data.is_valid() &&\n'
+         '      !response_.vary_data.MatchesRequest(request_->extra_headers,\n',
+         '  constexpr int kAsSeen = LOAD_ONLY_FROM_CACHE | LOAD_SKIP_CACHE_VALIDATION |\n'
+         '                          LOAD_BYPASS_PROXY;\n'
+         '  if (((effective_load_flags_ & kAsSeen) != kAsSeen ||\n'
+         '       response_.headers->HasHeaderValue("vary", "cookie")) &&\n'
+         '      response_.vary_data.is_valid() &&\n'
+         '      !response_.vary_data.MatchesRequest(request_->extra_headers,\n'),
         ('bool HttpCache::Transaction::MaybeRejectBasedOnEntryInMemoryData(\n'
          '    uint8_t in_memory_info) {\n',
          'bool HttpCache::Transaction::MaybeRejectBasedOnEntryInMemoryData(\n'
@@ -2379,6 +2387,227 @@ void WebRequestEventRouter::ResolvePendingTarget(
     'third_party/blink/renderer/platform/runtime_enabled_features.json5': [
         ('      name: "AudioVideoTracks",\n      status: "experimental",\n',
          '      name: "AudioVideoTracks",\n      status: "stable",\n'),
+        ('      name: "DragThresholdRequiresMouseMovement",\n      status: "test"\n',
+         '      name: "DragThresholdRequiresMouseMovement",\n      status: "stable"\n'),
+        ('      name: "FindInPageAsymmetricDiacriticSearch",\n      status: "test",\n',
+         '      name: "FindInPageAsymmetricDiacriticSearch",\n      status: "stable",\n'),
+        ('      name: "HarfRustShaping",\n    },\n',
+         '      name: "HarfRustShaping",\n    },\n    {\n'
+         '      name: "HarfBuzzSharedFontTables",\n      status: "stable",\n    },\n'
+         '    {\n      name: "MutationObserverSkipUnusedTransientRegistrations",\n'
+         '      status: "stable",\n    },\n'),
+    ],
+    'third_party/blink/renderer/platform/fonts/shaping/harfbuzz_face.cc': [
+        ('#include "third_party/skia/include/core/SkPaint.h"\n',
+         '#include "third_party/skia/include/core/SkData.h"\n'
+         '#include "third_party/skia/include/core/SkPaint.h"\n'),
+        ('  static Blob* blob_create_writable(char* data,\n'
+         '                                    unsigned int length,\n'
+         '                                    void* user_data,\n'
+         '                                    hb_destroy_func_t destroy) {\n',
+         '  static Blob* blob_create_readonly(const char* data,\n'
+         '                                    unsigned int length,\n'
+         '                                    void* user_data,\n'
+         '                                    hb_destroy_func_t destroy) {\n'
+         '    return hb_blob_create(data, length, HB_MEMORY_MODE_READONLY, user_data,\n'
+         '                          destroy);\n  }\n'
+         '  static Blob* blob_create_writable(char* data,\n'
+         '                                    unsigned int length,\n'
+         '                                    void* user_data,\n'
+         '                                    hb_destroy_func_t destroy) {\n'),
+        ('  static Blob* blob_create_writable(char* data,\n'
+         '                                    unsigned int length,\n'
+         '                                    void* user_data,\n'
+         '                                    hr_destroy_func_t destroy) {\n',
+         '  static Blob* blob_create_readonly(const char* data,\n'
+         '                                    unsigned int length,\n'
+         '                                    void* user_data,\n'
+         '                                    hr_destroy_func_t destroy) {\n'
+         '    return hr_blob_create(data, length, HR_MEMORY_MODE_READONLY, user_data,\n'
+         '                          destroy);\n  }\n'
+         '  static Blob* blob_create_writable(char* data,\n'
+         '                                    unsigned int length,\n'
+         '                                    void* user_data,\n'
+         '                                    hr_destroy_func_t destroy) {\n'),
+        ('  SkTypeface* typeface = reinterpret_cast<SkTypeface*>(user_data);\n\n'
+         '  const wtf_size_t table_size =\n',
+         '  SkTypeface* typeface = reinterpret_cast<SkTypeface*>(user_data);\n\n'
+         '  if (RuntimeEnabledFeatures::HarfBuzzSharedFontTablesEnabled()) {\n'
+         '    sk_sp<SkData> table = typeface->copyTableData(tag);\n'
+         '    if (!table || table->empty()) {\n      return nullptr;\n    }\n'
+         '    const char* data = reinterpret_cast<const char*>(table->data());\n'
+         '    const unsigned size = base::checked_cast<unsigned>(table->size());\n'
+         '    return BackendTraits<kUseHarfRust>::blob_create_readonly(\n'
+         '        data, size, table.release(),\n'
+         '        [](void* sk_data) { static_cast<SkData*>(sk_data)->unref(); });\n'
+         '  }\n\n'
+         '  const wtf_size_t table_size =\n'),
+    ],
+    'third_party/blink/renderer/core/exported/web_view_impl.cc': [
+        ('  RuntimeEnabledFeatures::SetCanvas2dLayersEnabled(\n'
+         '      prefs.canvas_2d_layers_enabled);\n',
+         '  if (prefs.canvas_2d_layers_enabled) {\n'
+         '    RuntimeEnabledFeatures::SetCanvas2dLayersEnabled(true);\n  }\n'),
+    ],
+    'third_party/blink/renderer/core/page/chrome_client_impl.cc': [
+        ('#include "ui/gfx/geometry/rect.h"\n',
+         '#include "ui/gfx/geometry/rect.h"\n#include "engine/picks.h"\n'),
+        ('                                                TextDirection dir) {\n'
+         '  WebFrameWidgetImpl* widget =\n'
+         '      WebLocalFrameImpl::FromFrame(frame)->LocalRootFrameWidget();\n'
+         '  if (!tooltip_text.empty()) {\n',
+         '                                                TextDirection dir) {\n'
+         '  if (engine::g_tip) {\n'
+         '    if (!tooltip_text.empty() || did_request_non_empty_tool_tip_) {\n'
+         '      did_request_non_empty_tool_tip_ = !tooltip_text.empty();\n'
+         '      ShowTip(frame, tooltip_text, dir);\n'
+         '    }\n    return;\n  }\n'
+         '  WebFrameWidgetImpl* widget =\n'
+         '      WebLocalFrameImpl::FromFrame(frame)->LocalRootFrameWidget();\n'
+         '  if (!tooltip_text.empty()) {\n'),
+        ('  NotifyPopupOpeningObservers();\n'
+         '  ColorChooserUIController* controller = nullptr;\n',
+         '  NotifyPopupOpeningObservers();\n'
+         '  if (engine::g_pick) {\n'
+         '    auto* own = MakeGarbageCollected<OwnColor>(frame, chooser_client);\n'
+         '    return own->IsPickerVisible() ? own : nullptr;\n  }\n'
+         '  ColorChooserUIController* controller = nullptr;\n'),
+        ('    const DateTimeChooserParameters& parameters) {\n'
+         '  NotifyPopupOpeningObservers();\n',
+         '    const DateTimeChooserParameters& parameters) {\n'
+         '  NotifyPopupOpeningObservers();\n'
+         '  if (engine::g_pick) {\n'
+         '    auto* own = MakeGarbageCollected<OwnDate>(frame, picker_client,\n'
+         '                                              parameters);\n'
+         '    return own->IsPickerVisible() ? own : nullptr;\n  }\n'),
+        ('  if (use_external_popup_menus_) {\n'
+         '    return MakeGarbageCollected<ExternalPopupMenu>(frame, select);\n',
+         '  if (engine::g_pick) {\n'
+         '    return MakeGarbageCollected<OwnMenu>(frame, select);\n  }\n'
+         '  if (use_external_popup_menus_) {\n'
+         '    return MakeGarbageCollected<ExternalPopupMenu>(frame, select);\n'),
+    ],
+    'third_party/blink/renderer/core/paint/highlight_painter.cc': [
+        ('#include "third_party/blink/renderer/platform/instrumentation/use_counter.h"\n',
+         '#include "third_party/blink/renderer/platform/instrumentation/use_counter.h"\n'
+         '#include "engine/round.h"\n'),
+        ('      SearchTextIsActiveMatch::kNo);\n'
+         '  HighlightPainter::PaintHighlightBackground(context, style, color,\n',
+         '      SearchTextIsActiveMatch::kNo);\n'
+         '  if (PaintShape(context, style, color, containing_block_,\n'
+         '                 PhysicalSelectionRect(), rotation)) {\n    return;\n  }\n'
+         '  HighlightPainter::PaintHighlightBackground(context, style, color,\n'),
+        ('          PaintHighlightBackground(paint_info_.context, originating_style_,\n',
+         '          if (layer.type == HighlightLayerType::kSelection\n'
+         '                  ? PaintShape(paint_info_.context, originating_style_,\n'
+         '                               merged.inner.color, cursor_, part_rect,\n'
+         '                               rotation)\n'
+         '                  : (layer.type == HighlightLayerType::kSearchText ||\n'
+         '                     layer.type ==\n'
+         '                         HighlightLayerType::kSearchTextActiveMatch) &&\n'
+         '                        PaintHit(paint_info_.context, originating_style_,\n'
+         '                                 merged.inner.color, part_rect, rotation,\n'
+         '                                 cursor_.Current().ResolvedDirection(),\n'
+         '                                 !IsWithin(merged.from),\n'
+         '                                 !IsWithin(merged.to))) {\n'
+         '            return;\n          }\n'
+         '          PaintHighlightBackground(paint_info_.context, originating_style_,\n'),
+        ('void HighlightPainter::PaintHighlightBackground(\n',
+         'bool HighlightPainter::IsWithin(unsigned offset) const {\n'
+         '  const auto* text = DynamicTo<Text>(node_);\n'
+         '  if (!RoundsOn() || !text || search_.empty()) {\n    return false;\n  }\n'
+         '  const MarkerRangeMappingContext mapping(*text, *layout_object_,\n'
+         '                                          *fragment_dom_offsets_);\n'
+         '  return std::ranges::any_of(search_, [&](const auto& marker) {\n'
+         '    const auto range = mapping.GetTextContentOffsets(*marker);\n'
+         '    return range && range->start < offset && range->end > offset;\n'
+         '  });\n}\n\n'
+         'void HighlightPainter::PaintHighlightBackground(\n'),
+    ],
+    'third_party/blink/renderer/core/paint/highlight_painter.h': [
+        ('  Case ComputePaintCase() const;\n',
+         '  Case ComputePaintCase() const;\n'
+         '  bool IsWithin(unsigned offset) const;\n'),
+    ],
+    'third_party/blink/renderer/core/paint/text_fragment_painter.cc': [
+        ('#include "third_party/blink/renderer/core/paint/text_fragment_painter.h"\n',
+         '#include "third_party/blink/renderer/core/paint/text_fragment_painter.h"\n\n'
+         '#include "engine/rounds.h"\n'),
+        ('  std::optional<SelectionBoundsRecorder> selection_recorder;\n',
+         '  if (selection && RoundsOn()) {\n'
+         '    visual_rect.Union(\n'
+         '        RoomOfSelection(cursor_, selection->PhysicalSelectionRect()));\n'
+         '  }\n'
+         '  std::optional<SelectionBoundsRecorder> selection_recorder;\n'),
+    ],
+    'third_party/blink/renderer/core/editing/layout_selection.cc': [
+        ('#include "third_party/blink/renderer/core/editing/layout_selection.h"\n',
+         '#include "third_party/blink/renderer/core/editing/layout_selection.h"\n\n'
+         '#include "engine/rounds.h"\n'),
+        ('  has_pending_selection_ = false;\n\n'
+         '  DCHECK(!frame_selection_->GetDocument().NeedsLayoutTreeUpdate());\n',
+         '  has_pending_selection_ = false;\n  ++g_selections;\n\n'
+         '  DCHECK(!frame_selection_->GetDocument().NeedsLayoutTreeUpdate());\n'),
+    ],
+    'third_party/blink/renderer/core/frame/local_frame_view.cc': [
+        ('#include "third_party/blink/renderer/core/frame/local_frame_view.h"\n',
+         '#include "third_party/blink/renderer/core/frame/local_frame_view.h"\n\n'
+         '#include "engine/rounds.h"\n'),
+        ('    GetPage()->GetLinkHighlight().UpdateAfterPrePaint();\n',
+         '    GetPage()->GetLinkHighlight().UpdateAfterPrePaint();\n'
+         '    if (RoundsOn()) {\n'
+         '      ForAllNonThrottledLocalFrameViews(&ShapeSelection);\n    }\n'),
+    ],
+    'third_party/blink/renderer/core/dom/mutation_observer_registration.cc': [
+        ('#include "third_party/blink/renderer/core/dom/qualified_name.h"\n',
+         '#include "third_party/blink/renderer/core/dom/qualified_name.h"\n'
+         '#include "third_party/blink/renderer/platform/runtime_enabled_features.h"\n'),
+        ('  node.RegisterTransientMutationObserver(this);\n'
+         '  observer_->SetHasTransientRegistration();\n\n',
+         '  observer_->SetHasTransientRegistration();\n\n'
+         '  if (node.IsCharacterDataNode() && !(options_ & kMutationTypeCharacterData) &&\n'
+         '      RuntimeEnabledFeatures::\n'
+         '          MutationObserverSkipUnusedTransientRegistrationsEnabled()) {\n'
+         '    return;\n  }\n\n'
+         '  node.RegisterTransientMutationObserver(this);\n\n'),
+    ],
+    'third_party/blink/renderer/core/editing/finder/find_options.h': [
+        ('    match_across_ignored_nodes_ = v;\n    return *this;\n  }\n',
+         '    match_across_ignored_nodes_ = v;\n    return *this;\n  }\n\n'
+         '  bool IsSymmetricDiacriticMatch() const { return symmetric_diacritic_match_; }\n'
+         '  constexpr FindOptions& SetSymmetricDiacriticMatch(bool flag) {\n'
+         '    symmetric_diacritic_match_ = flag;\n    return *this;\n  }\n'),
+        ('  bool match_across_ignored_nodes_ : 1 = false;\n',
+         '  bool match_across_ignored_nodes_ : 1 = false;\n'
+         '  bool symmetric_diacritic_match_ : 1 = false;\n'),
+    ],
+    'third_party/blink/renderer/core/editing/iterators/text_searcher_icu.h': [
+        ('  void SetCaseSensitivity(bool case_sensitive);\n',
+         '  void SetCollationOptions(bool case_sensitive, bool use_asymmetric_diacritics);\n'),
+    ],
+    'third_party/blink/renderer/core/editing/iterators/text_searcher_icu.cc': [
+        ('  SetCaseSensitivity(!options.IsCaseInsensitive());\n',
+         '  const bool case_sensitive = !options.IsCaseInsensitive();\n'
+         '  const bool use_asymmetric_diacritics =\n      !case_sensitive &&\n'
+         '      RuntimeEnabledFeatures::FindInPageAsymmetricDiacriticSearchEnabled() &&\n'
+         '      !options.IsSymmetricDiacriticMatch();\n'
+         '  SetCollationOptions(case_sensitive, use_asymmetric_diacritics);\n'),
+        ('void TextSearcherIcu::SetCaseSensitivity(bool case_sensitive) {\n'
+         '  const bool asymmetric_diacritics =\n'
+         '      RuntimeEnabledFeatures::FindInPageAsymmetricDiacriticSearchEnabled();\n',
+         'void TextSearcherIcu::SetCollationOptions(bool case_sensitive,\n'
+         '                                          bool use_asymmetric_diacritics) {\n'),
+        ('      case_sensitive ? UCOL_TERTIARY\n'
+         '                     : (asymmetric_diacritics ? UCOL_SECONDARY : UCOL_PRIMARY);\n',
+         '      case_sensitive\n          ? UCOL_TERTIARY\n'
+         '          : (use_asymmetric_diacritics ? UCOL_SECONDARY : UCOL_PRIMARY);\n'),
+        ('      (!case_sensitive && asymmetric_diacritics)\n',
+         '      (!case_sensitive && use_asymmetric_diacritics)\n'),
+    ],
+    'third_party/blink/renderer/core/fragment_directive/text_fragment_finder.cc': [
+        ('          .SetMatchAcrossIgnoredNodes(true),\n',
+         '          .SetMatchAcrossIgnoredNodes(true)\n'
+         '          .SetSymmetricDiacriticMatch(true),\n'),
     ],
     'components/enterprise/buildflags/BUILD.gn': [
         ('"ENTERPRISE_WATERMARK=$enterprise_watermark"',
@@ -4130,6 +4359,2634 @@ REST = {
 
 for name, edits in REST.items():
     CUTS.setdefault(name, []).extend(edits)
+
+LATER = {
+    'a295e42fc7': {
+        'v8/src/compiler/escape-analysis.cc': [
+            ('      Node* value;\n'
+              '      if (vobject && !vobject->HasEscaped() &&\n'
+              '          vobject->FieldAt(OffsetOfFieldAccess(op)).To(&var) &'
+              '&\n',
+             '      Node* value;\n'
+              '      if (vobject && !vobject->HasEscaped() && IsSupportedFiel'
+              'dAccess(op) &&\n'
+              '          vobject->FieldAt(OffsetOfFieldAccess(op)).To(&var) &'
+              '&\n'),
+            ('        current->SetEscaped(value);\n'
+              '        break;\n'
+              '      }\n',
+             '      if (vobject && !vobject->HasEscaped() &&\n'
+              '          vobject->FieldAt(OffsetOfFieldAccess(op)).To(&var) &'
+              '&\n'
+              '          !FieldAccessOf(op).is_bounded_size_access) {\n',
+             '        current->SetEscaped(value);\n'
+              '        break;\n'
+              '      }\n'
+              '      if (vobject && !vobject->HasEscaped() && IsSupportedFiel'
+              'dAccess(op) &&\n'
+              '          vobject->FieldAt(OffsetOfFieldAccess(op)).To(&var)) '
+              '{\n'),
+            ('Maybe<int> OffsetOfElementAt(ElementAccess const& access, int '
+              'index) {\n',
+             'bool IsSupportedFieldAccess(const Operator* op) {\n'
+              '  DCHECK(op->opcode() == IrOpcode::kLoadField ||\n'
+              '         op->opcode() == IrOpcode::kStoreField);\n'
+              '  FieldAccess const& access = FieldAccessOf(op);\n'
+              '  return !access.is_bounded_size_access &&\n'
+              '         !access.type.Is(Type::SandboxedPointer()) &&\n'
+              '         !access.type.Is(Type::ExternalPointer());\n'
+              '}\n'
+              '\n'
+              'Maybe<int> OffsetOfElementAt(ElementAccess const& access, int '
+              'index) {\n'),
+        ],
+    },
+    'd2cfebc8c7': {
+        'v8/src/compiler/escape-analysis-reducer.cc': [
+            ('      if (vobject && !vobject->HasEscaped()) {\n'
+              '        RelaxEffectsAndControls(node);\n'
+              '      }\n',
+             '      if (vobject && !vobject->HasEscaped()) {\n'
+              '        RelaxEffectsAndControls(node);\n'
+              '      }\n'
+              '      return NoChange();\n'
+              '    }\n'
+              '    case IrOpcode::kTypeGuard: {\n'
+              '      DCHECK_NULL(analysis_result().GetVirtualObject(node));\n'),
+            ('  switch (node->opcode()) {\n'
+              '    case IrOpcode::kAllocate:\n'
+              '    case IrOpcode::kTypeGuard: {\n',
+             '  switch (node->opcode()) {\n'
+              '    case IrOpcode::kAllocate: {\n'),
+        ],
+        'v8/src/compiler/escape-analysis.cc': [
+            ('  if (replacement) DCHECK_NULL(tracker_->GetReplacementOf(repl'
+              'acement));\n'
+              '  return replacement;\n',
+             '  if (replacement) {\n'
+              '    DCHECK_NULL(tracker_->GetReplacementOf(replacement));\n'
+              '    DCHECK_EQ(tracker_->virtual_objects_.Get(node),\n'
+              '              tracker_->virtual_objects_.Get(replacement));\n'
+              '  }\n'
+              '  return replacement;\n'),
+            ('    case IrOpcode::kTypeGuard: {\n'
+              '      current->SetVirtualObject(current->ValueInput(0));\n',
+             '    case IrOpcode::kTypeGuard: {\n'
+              '      Node* value = current->ValueInput(0);\n'
+              '      if (current->CurrentNodeHasNoneType()) {\n'
+              '        current->SetEscaped(value);\n'
+              '        break;\n'
+              '      }\n'
+              '      const VirtualObject* vobject = current->GetVirtualObject'
+              '(value);\n'
+              '      if (vobject && !vobject->HasEscaped()) {\n'
+              '        current->SetReplacement(value);\n'
+              '      }\n'),
+            ('      return current_node();\n',
+             '      return current_node();\n'
+              '    }\n'
+              '    bool CurrentNodeHasNoneType() const {\n'
+              '      return NodeProperties::GetType(current_node()).IsNone();'
+              '\n'),
+            ('      vobject_ = tracker_->virtual_objects_.Get(object);\n',
+             '      vobject_ = tracker_->virtual_objects_.Get(object);\n'
+              '      DCHECK_IMPLIES(vobject_ != nullptr,\n'
+              '                     object->opcode() == IrOpcode::kAllocate);'
+              '\n'),
+            ('    void SetVirtualObject(Node* object) {\n',
+             '    void SetVirtualObject(Node* object) {\n'
+              '      DCHECK_EQ(IrOpcode::kFinishRegion, current_node()->opcod'
+              'e());\n'),
+        ],
+    },
+    '8dd7c88946': {
+        'v8/src/compiler/heap-refs.cc': [
+            ('    prototype_maps->push_back(prototype_map);\n',
+             '    DCHECK(prototype_map.IsJSObjectMap());\n'
+              '    DCHECK(!prototype_map.is_access_check_needed());\n'
+              '    DCHECK(!prototype_map.has_indexed_interceptor());\n'
+              '    prototype_maps->push_back(prototype_map);\n'),
+            ('    if (!prototype_map.IsJSObjectMap() || !prototype_map.is_st'
+              'able() ||\n'
+              '        !IsFastOrNonextensibleOrSealedElementsKind(\n',
+             '    if (IsCustomElementsReceiverInstanceType(prototype_map.ins'
+              'tance_type()) ||\n'
+              '        !prototype_map.is_stable() ||\n'
+              '        !IsFastOrNonextensibleOrSealedElementsKind(\n'),
+            ('#include "src/objects/object-conversions-inl.h"\n',
+             '#include "src/objects/object-conversions-inl.h"\n'
+              '#include "src/objects/objects-inl.h"\n'),
+        ],
+    },
+    '31140cb015': {
+        'v8/src/objects/lookup.cc': [
+            ('  DCHECK_LE(index, JSObject::kMaxElementIndex);\n'
+              '\n',
+             '  DCHECK_LE(index, JSObject::kMaxElementIndex);\n'
+              '\n'
+              '  Tagged<Map> holder_map = holder->map(kAcquireLoad);\n'
+              '  if (holder_map->is_access_check_needed() ||\n'
+              '      holder_map->has_indexed_interceptor() ||\n'
+              '      IsJSModuleNamespaceMap(holder_map)) {\n'
+              '    return kGaveUp;\n'
+              '  }\n'
+              '\n'),
+        ],
+        'v8/src/objects/lookup.h': [
+            ('      ElementsKind elements_kind, int array_length, size_t ind'
+              'ex);\n'
+              '\n',
+             '  V8_EXPORT_PRIVATE static Result TryGetOwnConstantElement(\n'
+              '      Tagged<Object>* result_out, Isolate* isolate, LocalIsola'
+              'te* local_isolate,\n'
+              '      Tagged<JSObject> holder, Tagged<FixedArrayBase> elements'
+              ',\n'
+              '      ElementsKind elements_kind, size_t index);\n',
+             '      ElementsKind elements_kind, int array_length, size_t ind'
+              'ex);\n'
+              '\n'
+              '  V8_EXPORT_PRIVATE static Result TryGetOwnConstantElement(\n'
+              '      Tagged<Object>* result_out, Isolate* isolate, LocalIsola'
+              'te* local_isolate,\n'
+              '      Tagged<JSObject> holder, Tagged<FixedArrayBase> elements'
+              ',\n'
+              '      ElementsKind elements_kind, size_t index);\n'),
+        ],
+    },
+    '221c678d9b': {
+        'v8/src/objects/map.cc': [
+            ('    ElementsKind elements_kind = current->GetElementsKind();\n',
+             '    if (IsTypedArrayElementsKind(elements_kind)) return false;'
+              '\n',
+             '    ElementsKind elements_kind = current->GetElementsKind();\n'
+              '    if (IsTypedArrayOrRabGsabTypedArrayElementsKind(elements_k'
+              'ind)) {\n'
+              '      return true;\n'
+              '    }\n'),
+        ],
+        'v8/src/objects/map.h': [
+            ('  inline bool IsDetached(Isolate* isolate) const;\n'
+              '\n',
+             '  bool ShouldCheckForReadOnlyElementsInPrototypeChain(Isolate*'
+              ' isolate);\n'
+              '\n',
+             '  inline bool IsDetached(Isolate* isolate) const;\n'
+              '\n'
+              '  bool ShouldCheckForReadOnlyElementsInPrototypeChain(Isolate*'
+              ' isolate);\n'
+              '\n'),
+        ],
+    },
+    '16ace1d3b3': {
+        'v8/src/compiler/js-inlining.cc': [
+            ('      Control control = n.control();\n'
+              '      Node* frame_state_inside;\n'
+              '      HeapObjectMatcher m(new_target);\n'
+              '      if (m.HasResolvedValue() && m.Ref(broker()).IsJSFunction'
+              '()) {\n',
+             '        frame_state_inside = frame_state;\n'
+              '      } else {\n'
+              '        frame_state_inside = CreateArtificialFrameState(\n'
+              '            node, frame_state, n.ArgumentCount(),\n'
+              '            FrameStateType::kConstructCreateStub, *shared_info'
+              ', bytecode_array,\n'
+              '            caller_context);\n'
+              '      }\n',
+             '      Control control = n.control();\n'
+              '      Node* frame_state_inside = CreateArtificialFrameState(\n'
+              '          node, frame_state, n.ArgumentCount(),\n'
+              '          FrameStateType::kConstructCreateStub, *shared_info, '
+              'bytecode_array,\n'
+              '          caller_context);\n'),
+        ],
+        'v8/src/maglev/maglev-graph-builder.cc': [
+            ('    }\n'
+              '    if (implicit_receiver == nullptr) {\n',
+             '      if (target != new_target) return {};\n'
+              '      GET_VALUE_OR_ABORT(\n'
+              '          implicit_receiver,\n'
+              '          BuildCallBuiltinWithTaggedInputs<Builtin::kFastNewOb'
+              'ject>(\n'
+              '              {target, new_target}));\n'
+              '    }\n',
+             '    }\n'
+              '    GET_VALUE_OR_ABORT(implicit_receiver,\n'
+              '                       reducer_.BuildInlinedAllocation(\n'
+              '                           reducer_.CreateJSConstructor(*new_t'
+              'arget_function)));\n'),
+            ('    implicit_receiver = GetRootConstant(RootIndex::kTdzHoleVal'
+              'ue);\n'
+              '  } else {\n',
+             '    if (compiler::OptionalJSFunctionRef new_target_function =\n'
+              '            TryGetConstant<JSFunction>(new_target)) {\n'
+              '      if (compiler::OptionalMapRef map = TryGetDerivedMap(\n'
+              '              broker(), target_constant, new_target_function.v'
+              'alue())) {\n'
+              '        GET_VALUE_OR_ABORT(\n'
+              '            implicit_receiver,\n'
+              '            reducer_.BuildInlinedAllocation(\n'
+              '                reducer_.CreateJSConstructor(new_target_functi'
+              'on.value())));\n'
+              '      }\n',
+             '    implicit_receiver = GetRootConstant(RootIndex::kTdzHoleVal'
+              'ue);\n'
+              '  } else {\n'
+              '    compiler::OptionalJSFunctionRef new_target_function =\n'
+              '        TryGetConstant<JSFunction>(new_target);\n'
+              '    if (!new_target_function ||\n'
+              '        !TryGetDerivedMap(broker(), target_constant, *new_targ'
+              'et_function)) {\n'
+              '      return {};\n'),
+        ],
+    },
+    '2d8a098c4f': {
+        'v8/src/maglev/maglev-kna-processor.h': [
+            ('    }\n'
+              '    MarkPossibleSideEffect(node);\n',
+             '    }\n'),
+            ('    current_node_ = node;\n',
+             '    current_node_ = node;\n'
+              '    MarkPossibleSideEffect(node);\n'),
+        ],
+        'v8/src/maglev/maglev-known-node-aspects.h': [
+            ('\n'
+              '  void Merge(const KnownNodeAspects& other, Zone* zone);\n',
+             '\n'
+              '  V8_EXPORT_PRIVATE void Merge(const KnownNodeAspects& other, '
+              'Zone* zone);\n'),
+            ('      bool is_tracing_enabled);\n'
+              '  void ClearUnstableNodeAspects(bool is_tracing_enabled);\n',
+             '      bool is_tracing_enabled);\n'
+              '  V8_EXPORT_PRIVATE void ClearUnstableNodeAspects(bool is_trac'
+              'ing_enabled);\n'),
+            ('\n'
+              '  static void TraceSetPossibleMaps(const KnownNodeAspects& kno'
+              'wn_node_aspects,\n'
+              '                                   const NodeInfo* node_info,\n'
+              '                                   const PossibleMaps& possibl'
+              'e_maps);\n',
+             '\n'
+              '  V8_EXPORT_PRIVATE static void TraceSetPossibleMaps(\n'
+              '      const KnownNodeAspects& known_node_aspects, const NodeIn'
+              'fo* node_info,\n'
+              '      const PossibleMaps& possible_maps);\n'),
+        ],
+        'v8/src/maglev/maglev-reducer-inl.h': [
+            ('  AddInitializedNodeToGraph(node);\n'
+              '  MarkPossibleSideEffect(node);\n',
+             '  AddInitializedNodeToGraph(node);\n'),
+            ('  AttachLazyDeoptInfo(node);\n',
+             '  AttachLazyDeoptInfo(node);\n'
+              '  MarkPossibleSideEffect(node);\n'),
+        ],
+    },
+    'b1810e77a2': {
+        'v8/src/maglev/maglev-graph-builder.cc': [
+            ('    loop_effects_->context_slot_written.insert(key);\n',
+             '    DCHECK_IMPLIES(!aliased_slots.empty(),\n'
+              '                   loop_effects_->may_have_aliasing_contexts);'
+              '\n'
+              '    loop_effects_->context_slot_written.insert(key);\n'),
+            ('      loop_effects_->context_slot_written.insert(slot);\n',
+             '      loop_effects_->context_slot_written.insert(slot);\n'
+              '    }\n'
+              '    if (known_node_aspects().may_have_aliasing_contexts() ==\n'
+              '        KnownNodeAspects::ContextSlotLoadsAlias::kAlways) {\n'),
+        ],
+        'v8/src/maglev/maglev-known-node-aspects.cc': [
+            ('  std::optional<IgnoreListCursor<LoadedContextSlotsKey>> slot_'
+              'written;\n'
+              '  if (keep_invariant_loads && !loop_effects->may_have_aliasing'
+              '_contexts) {\n',
+             '  std::optional<IgnoreListCursor<LoadedContextSlotsKey>> slot_'
+              'written;\n'
+              '  if (keep_invariant_loads) {\n'),
+            ('  const bool context_stores_may_alias =\n'
+              '      may_have_aliasing_contexts_ != ContextSlotLoadsAlias::kN'
+              'ever;\n',
+             '  const bool context_stores_may_alias =\n'
+              '      may_have_aliasing_contexts_ != ContextSlotLoadsAlias::kN'
+              'ever ||\n'
+              '      (keep_invariant_loads && loop_effects->may_have_aliasing'
+              '_contexts);\n'),
+        ],
+    },
+    '0bf2cf7518': {
+        'v8/src/compiler/wasm-gc-lowering.cc': [
+            ('  Node* int_value = gasm_.ChangeFloat64ToInt32(float_value);\n'
+              '  gasm_.GotoIf(\n',
+             '  Node* int_value = gasm_.RoundFloat64ToInt32(float_value);\n'
+              '  gasm_.GotoIf(\n'),
+        ],
+    },
+    '880cdcf60a': {
+        'v8/src/compiler/turboshaft/machine-optimization-reducer.h': [
+            ('          case Kind::kShiftRightArithmeticShiftOutZeros:\n'
+              '            if (base::bits::CountTrailingZeros(c_signed) < amo'
+              'unt) {\n',
+             '              __ Unreachable();\n'
+              '              return V<Word>::Invalid();\n'
+              '            }\n',
+             '          case Kind::kShiftRightArithmeticShiftOutZeros:\n'),
+        ],
+        'v8/src/compiler/turboshaft/operations.h': [
+            ('    kShiftRightArithmeticShiftOutZeros,\n',
+             '    kShiftRightArithmeticShiftOutZeros,\n'
+              '\n'),
+        ],
+    },
+    'ebafcc65c0': {
+        'v8/src/compiler/backend/move-optimizer.cc': [
+            ('    }\n'
+              '#if V8_TARGET_ARCH_ARM64\n',
+             '    }\n'
+              '    if constexpr (kSystemPointerSize == 8) {\n'
+              '      if (group_begin->destination().IsLocationOperand() &&\n'
+              '          Is32BitOperand(group_begin->destination()) &&\n'
+              '          ((load->source().IsLocationOperand() &&\n'
+              '            !Is32BitOperand(load->source())) ||\n'
+              '           (!IsSlot(load->destination()) &&\n'
+              '            Is64BitConstant(code(), load->source())))) {\n'
+              '        continue;\n'
+              '      }\n'
+              '    }\n'
+              '#if V8_TARGET_ARCH_ARM64\n'),
+            ('        !load->source().EqualsCanonicalized(group_begin->sourc'
+              'e())) {\n'
+              '      group_begin = load;\n'
+              '      continue;\n'
+              '    }\n',
+             '        !load->source().EqualsCanonicalized(group_begin->sourc'
+              'e())) {\n'
+              '      group_begin = load;\n'
+              '      continue;\n'
+              '    }\n'
+              '    DCHECK(LocationOperand::cast(&group_begin->destination())\n'
+              '               ->IsCompatible(LocationOperand::cast(&load->des'
+              'tination())));\n'),
+            ('    if (group_begin == nullptr ||\n'
+              '        !load->source().EqualsCanonicalized(group_begin->sourc'
+              'e())) {\n',
+             '    if (group_begin == nullptr ||\n'
+              '        !load->source().EqualsCanonicalized(group_begin->sourc'
+              'e()) ||\n'
+              '        load->source().IsFPStackSlot() !=\n'
+              '            group_begin->source().IsFPStackSlot() ||\n'
+              '        SourceWidthInBytes(load) != SourceWidthInBytes(group_b'
+              'egin)) {\n'),
+            ('  for (MoveOperands* load : loads) {\n',
+             '    if (group_begin == nullptr ||\n',
+             '  for (MoveOperands* load : loads) {\n'
+              '    if (group_begin == nullptr ||\n'),
+            ('  if (!IsSimd256(a->destination()) && IsSimd256(b->destination'
+              '())) {\n'
+              '    return false;\n'
+              '  }\n',
+             '  if (a->destination().IsLocationOperand() &&\n'
+              '      b->destination().IsLocationOperand() &&\n'
+              '      Is32BitOperand(a->destination()) != Is32BitOperand(b->de'
+              'stination())) {\n'
+              '    return !Is32BitOperand(a->destination());\n',
+             '  if (!IsSimd256(a->destination()) && IsSimd256(b->destination'
+              '())) {\n'
+              '    return false;\n'
+              '  }\n'
+              '  int a_width = OperandWidthInBytes(a->destination());\n'
+              '  int b_width = OperandWidthInBytes(b->destination());\n'
+              '  if (a_width != b_width) {\n'
+              '    return a_width > b_width;\n'),
+            ('  }\n'
+              '  if (!IsSimd256(a->destination()) && IsSimd256(b->destination'
+              '())) {\n'
+              '    return false;\n',
+             '  }\n'
+              '  int a_src_width = SourceWidthInBytes(a);\n'
+              '  int b_src_width = SourceWidthInBytes(b);\n'
+              '  if (a_src_width != b_src_width) {\n'
+              '    return a_src_width > b_src_width;\n'),
+            ('  }\n'
+              '#if V8_TARGET_ARCH_X64\n',
+             '  if (IsSimd256(a->destination()) && !IsSimd256(b->destination'
+              '())) {\n'
+              '    return true;\n',
+             '  }\n'
+              '  if (a->source().IsFPStackSlot() != b->source().IsFPStackSlot'
+              '()) {\n'
+              '    return a->source().IsFPStackSlot();\n'),
+            ('             MachineRepresentation::kSimd256;\n'
+              '}\n',
+             '\n'
+              'bool LoadCompare(const MoveOperands* a, const MoveOperands* b)'
+              ' {\n',
+             '             MachineRepresentation::kSimd256;\n'
+              '}\n'
+              '\n'
+              'int SourceWidthInBytes(const MoveOperands* move) {\n'
+              '  const InstructionOperand& src = move->source();\n'
+              '  if (IsSlot(src)) {\n'
+              '    return OperandWidthInBytes(src);\n'
+              '  }\n'
+              '  return 0;\n'
+              '}\n'
+              '\n'
+              'bool Is64BitConstant(const InstructionSequence* code,\n'
+              '                     const InstructionOperand& op) {\n'
+              '  if (!op.IsConstant()) return false;\n'
+              '  int vreg = ConstantOperand::cast(op).virtual_register();\n'
+              '  if (!code->IsConstant(vreg)) return false;\n'
+              '  switch (code->GetConstant(vreg).type()) {\n'
+              '    case Constant::kInt32:\n'
+              '    case Constant::kFloat32:\n'
+              '    case Constant::kCompressedHeapObject:\n'
+              '      return false;\n'
+              '    case Constant::kInt64:\n'
+              '    case Constant::kFloat64:\n'
+              '    case Constant::kExternalReference:\n'
+              '    case Constant::kHeapObject:\n'
+              '    case Constant::kRpoNumber:\n'
+              '      return true;\n'
+              '  }\n'
+              '}\n'
+              '\n'
+              'bool LoadCompare(const MoveOperands* a, const MoveOperands* b)'
+              ' {\n'),
+            ('\n'
+              '#if V8_TARGET_ARCH_X64\n'
+              'bool IsSimd256(const InstructionOperand& op) {\n'
+              '  return op.IsAnyLocationOperand() &&\n'
+              '         LocationOperand::cast(&op)->representation() ==\n'
+              '             MachineRepresentation::kSimd256;\n',
+             '\n'
+              'int OperandWidthInBytes(const InstructionOperand& op) {\n'
+              '  DCHECK(op.IsAnyLocationOperand());\n'
+              '  if (op.IsLocationOperand()) {\n'
+              '    return Is32BitOperand(op) ? 4 : 8;\n'
+              '  }\n'
+              '  return ElementSizeInBytes(LocationOperand::cast(op).represen'
+              'tation());\n'),
+            ('#include "src/compiler/backend/move-optimizer.h"\n',
+             '#include "src/compiler/backend/move-optimizer.h"\n'
+              '\n'
+              '#include <algorithm>\n'),
+        ],
+    },
+    '5fc82d249f': {
+        'v8/src/regexp/regexp-compiler-tonode.cc': [
+            ('  }\n'
+              '  if (from < kMaxCodePoint) {\n',
+             '  }\n'
+              '  if (from <= kMaxCodePoint) {\n'),
+        ],
+        'v8/src/regexp/regexp-compiler.cc': [
+            ('  if (one_byte) CharacterRange::ClampToOneByte(ranges);\n'
+              '\n',
+             '  if (one_byte) {\n'
+              '    CharacterRange::ClampToOneByte(ranges);\n'
+              '  } else {\n'
+              '    while (!ranges->is_empty() &&\n'
+              '           ranges->last().from() > String::kMaxUtf16CodeUnitU)'
+              ' {\n'
+              '      ranges->RemoveLast();\n'
+              '    }\n'
+              '  }\n'
+              '\n'),
+        ],
+    },
+    '46bfdc21ea': {
+        'v8/src/api/api.cc': [
+            ('          global_template->InternalFieldCount());\n',
+             '          global_template->InternalFieldCount());\n'
+              '      proxy_constructor->set_class_name(global_constructor->cl'
+              'ass_name());\n'),
+        ],
+        'v8/src/objects/js-objects.cc': [
+            ('       it.AdvanceIgnoringProxies()) {\n',
+             '       it.AdvanceIgnoringProxies()) {\n'
+              '    if (!isolate->context().is_null() && !it.HasAccess()) {\n'
+              '      break;\n'
+              '    }\n'),
+            ('GetConstructorHelper(Isolate* isolate, DirectHandle<JSReceiver'
+              '> receiver) {\n'
+              '  DisallowGarbageCollection no_gc;\n',
+             '  if (!IsJSProxy(*receiver) && receiver->map()->new_target_is_'
+              'base() &&\n'
+              '      !receiver->map()->is_prototype_map()) {\n',
+             'GetConstructorHelper(Isolate* isolate, DirectHandle<JSReceiver'
+              '> receiver) {\n'
+              '  DisallowGarbageCollection no_gc;\n'
+              '  if (!IsJSProxy(*receiver) && receiver->map()->new_target_is_'
+              'base()) {\n'),
+        ],
+    },
+    'c8bb5345fa': {
+        'third_party/skia/src/core/SkCanvas.cpp': [
+            ('        bool doTheWork = this->onDoSaveBehind(bounds);\n'
+              '        fSaveCount += 1;\n',
+             '        bool doTheWork = this->onDoSaveBehind(bounds);\n'
+              '        SkASSERT_RELEASE(fSaveCount < std::numeric_limits<int>'
+              '::max());\n'
+              '        fSaveCount += 1;\n'),
+            ('        SaveLayerStrategy strategy = this->getSaveLayerStrateg'
+              'y(rec);\n'
+              '        fSaveCount += 1;\n',
+             '        SaveLayerStrategy strategy = this->getSaveLayerStrateg'
+              'y(rec);\n'
+              '        SkASSERT_RELEASE(fSaveCount < std::numeric_limits<int>'
+              '::max());\n'
+              '        fSaveCount += 1;\n'),
+            ('int SkCanvas::save() {\n'
+              '    fSaveCount += 1;\n',
+             'int SkCanvas::save() {\n'
+              '    SkASSERT_RELEASE(fSaveCount < std::numeric_limits<int>::ma'
+              'x());\n'
+              '    fSaveCount += 1;\n'),
+            ('#include <algorithm>\n',
+             '#include <algorithm>\n'
+              '#include <limits>\n'),
+        ],
+        'third_party/skia/src/core/SkCanvasPriv.cpp': [
+            ('\n'
+              '    fCanvas->fSaveCount += 1;\n',
+             '\n'
+              '    SkASSERT_RELEASE(fCanvas->fSaveCount < std::numeric_limits'
+              '<int>::max());\n'
+              '    fCanvas->fSaveCount += 1;\n'),
+            ('#include "src/core/SkCanvasPriv.h"\n',
+             '#include "src/core/SkCanvasPriv.h"\n'
+              '\n'
+              '#include <limits>\n'),
+        ],
+    },
+    '2612707567': {
+        'third_party/skia/src/gpu/graphite/ClipStack.cpp': [
+            ('        e.drawClip(fDevice);\n'
+              '    }\n'
+              '}\n'
+              '\n',
+             '        e.drawClip(fDevice);\n'
+              '    }\n'
+              '}\n'
+              '\n'
+              'void ClipStack::resetPendingClipDraws() {\n'
+              '    for (auto& e : fElements.items()) {\n'
+              '        e.resetPendingDraw();\n'
+              '    }\n'
+              '}\n'
+              '\n'),
+            ('    SkASSERT(!this->hasPendingDraw() || !fUsageBounds.isEmptyN'
+              'egativeOrNaN());\n',
+             '    SkASSERT(!this->hasPendingDraw() || !fUsageBounds.isEmptyN'
+              'egativeOrNaN());\n'
+              '    SkASSERT(this->hasPendingDraw() || (!fCaptureParams && !fI'
+              'nsertion));\n'),
+            ('void ClipStack::RawElement::validate() const {\n',
+             'void ClipStack::RawElement::resetPendingDraw() {\n'
+              '    fUsageBounds = Rect::InfiniteInverted();\n'
+              '    fOrder = DrawOrder::kNoIntersection;\n'
+              '    fMaxZ = DrawOrder::kClearDepth;\n'
+              '    fCaptureParams = nullptr;\n'
+              '    fInsertion = nullptr;\n'
+              '}\n'
+              '\n'
+              'void ClipStack::RawElement::validate() const {\n'),
+            ('    fUsageBounds = Rect::InfiniteInverted();\n'
+              '    fOrder = DrawOrder::kNoIntersection;\n'
+              '    fMaxZ = DrawOrder::kClearDepth;\n'
+              '    fCaptureParams = nullptr;\n'
+              '    fInsertion = nullptr;\n'
+              '}\n'
+              '\n'
+              'void ClipStack::RawElement::drawClipImmediate(Device* device, '
+              'const Rect& snappedOuterBounds) {\n',
+             '    this->resetPendingDraw();\n'
+              '}\n'
+              '\n'
+              'void ClipStack::RawElement::drawClipImmediate(Device* device, '
+              'const Rect& snappedOuterBounds) {\n'),
+        ],
+        'third_party/skia/src/gpu/graphite/ClipStack.h': [
+            ('        void drawClipImmediate(Device*, const Rect& snappedOut'
+              'erBounds);\n',
+             '        void drawClipImmediate(Device*, const Rect& snappedOut'
+              'erBounds);\n'
+              '\n'
+              '        void resetPendingDraw();\n'),
+            ('    void recordDeferredClipDraws();\n',
+             '    void recordDeferredClipDraws();\n'
+              '    void resetPendingClipDraws();\n'),
+        ],
+        'third_party/skia/src/gpu/graphite/Device.cpp': [
+            ('    if (overwritesAllPixels) {\n',
+             '    if (overwritesAllPixels) {\n'
+              '        fClip.resetPendingClipDraws();\n'),
+        ],
+    },
+    'fd940e2977': {
+        'third_party/skia/src/core/SkTypeface.cpp': [
+            ('        sk_sp<SkData> data = SkData::MakeUninitialized(size);\n'
+              '        (void)this->getTableData(tag, 0, size, data->writable_'
+              'data());\n',
+             '        sk_sp<SkData> data = SkData::MakeUninitialized(size);\n'
+              '        if (this->getTableData(tag, 0, size, data->writable_da'
+              'ta()) != size) {\n'
+              '            return nullptr;\n'
+              '        }\n'),
+        ],
+        'third_party/skia/src/ports/SkTypeface_proxy.cpp': [
+            ('    return fRealTypeface->getTableData(tag, offset, length, da'
+              'ta);\n',
+             '    return fRealTypeface->getTableData(tag, offset, length, da'
+              'ta);\n'
+              '}\n'
+              '\n'
+              'sk_sp<SkData> SkTypeface_proxy::onCopyTableData(SkFontTableTag'
+              ' tag) const {\n'
+              '    return fRealTypeface->copyTableData(tag);\n'),
+            ('#include "src/core/SkAdvancedTypefaceMetrics.h"\n',
+             '#include "include/core/SkData.h"\n'
+              '#include "src/core/SkAdvancedTypefaceMetrics.h"\n'),
+        ],
+        'third_party/skia/src/ports/SkTypeface_proxy.h': [
+            ('    size_t onGetTableData(SkFontTableTag, size_t offset, size_'
+              't length, void* data) const override;\n',
+             '    size_t onGetTableData(SkFontTableTag, size_t offset, size_'
+              't length, void* data) const override;\n'
+              '    sk_sp<SkData> onCopyTableData(SkFontTableTag) const overri'
+              'de;\n'),
+        ],
+    },
+    'e62183a6f4': {
+        'third_party/webrtc/pc/rtp_sender.cc': [
+            ('    } else {\n'
+              '      network_thread_->PostTask(SafeTask(std::move(network_saf'
+              'ety_flag),\n'
+              '                                         std::move(on_network_'
+              'thread)));\n',
+             '    } else {\n'
+              '      network_thread->PostTask(SafeTask(std::move(network_safe'
+              'ty_flag),\n'
+              '                                        std::move(on_network_t'
+              'hread)));\n'),
+            ('\n'
+              '    if (network_thread_->IsCurrent()) {\n'
+              '      on_network_thread();\n',
+             '\n'
+              '    if (network_thread->IsCurrent()) {\n'
+              '      if (blocking || network_safety_flag->alive()) {\n'
+              '        on_network_thread();\n'
+              '      }\n'),
+            ('  auto callback_wrapper = [this, blocking, &blocking_applied_p'
+              'arameters,\n'
+              '                           signaling_safety = signaling_safety'
+              '_.flag(),\n',
+             '  auto callback_wrapper = [this, network_thread = network_thre'
+              'ad_, blocking,\n'
+              '                           &blocking_applied_parameters,\n'
+              '                           signaling_safety = signaling_safety'
+              '_.flag(),\n'),
+        ],
+    },
+    '4ab6f13e95': {
+        'gpu/command_buffer/service/raster_decoder.cc': [
+            ('    {\n'
+              '      std::optional<base::ScopedSafetyChecksExclusion> exclude'
+              'd;\n',
+             '    if (raster_canvas_->getSaveCount() >= kMaxRasterSaveCount)'
+              ' {\n'
+              '      LOCAL_SET_GL_ERROR(GL_INVALID_OPERATION, "glRasterCHROMI'
+              'UM",\n'
+              '                         "RasterCHROMIUM: save depth limit exc'
+              'eeded");\n'
+              '      deserialized_op->DestroyThis();\n'
+              '      return;\n'
+              '    }\n'
+              '\n'
+              '    {\n'
+              '      std::optional<base::ScopedSafetyChecksExclusion> exclude'
+              'd;\n'),
+        ],
+        'gpu/command_buffer/service/raster_decoder.h': [
+            (' public:\n',
+             ' public:\n'
+              '  static constexpr int kMaxRasterSaveCount = 1 << 20;\n'
+              '\n'),
+        ],
+    },
+    '34f0439b98': {
+        'gpu/command_buffer/service/gles2_cmd_decoder_passthrough_doers.cc': [
+            ('  }\n'
+              '  GLenum storeops_copy[kPassthroughMaxPLSPlanes];\n'
+              '  std::copy(storeops, UNSAFE_TODO(storeops + n), storeops_copy'
+              ');\n'
+              '  api()->glEndPixelLocalStorageANGLEFn(n, storeops_copy);\n',
+             '  }\n'
+              '\n'
+              '  auto storeops_copy = CopyVolatileData(storeops, n);\n'
+              '  api()->glEndPixelLocalStorageANGLEFn(n, storeops_copy.data()'
+              ');\n'),
+            ('  }\n'
+              '  GLenum loadops_copy[kPassthroughMaxPLSPlanes];\n'
+              '  std::copy(loadops, UNSAFE_TODO(loadops + n), loadops_copy);\n'
+              '  api()->glBeginPixelLocalStorageANGLEFn(n, loadops_copy);\n',
+             '  }\n'
+              '\n'
+              '  auto loadops_copy = CopyVolatileData(loadops, n);\n'
+              '  api()->glBeginPixelLocalStorageANGLEFn(n, loadops_copy.data('
+              '));\n'),
+            ('  }\n'
+              '  api()->glFramebufferPixelLocalClearValueuivANGLEFn(\n'
+              '      plane, const_cast<const GLuint*>(value));\n',
+             '  }\n'
+              '\n'
+              '  auto value_copy = CopyVolatileData<4>(value);\n'
+              '  api()->glFramebufferPixelLocalClearValueuivANGLEFn(plane, va'
+              'lue_copy.data());\n'),
+            ('  }\n'
+              '  api()->glFramebufferPixelLocalClearValueivANGLEFn(\n'
+              '      plane, const_cast<const GLint*>(value));\n',
+             '  }\n'
+              '\n'
+              '  auto value_copy = CopyVolatileData<4>(value);\n'
+              '  api()->glFramebufferPixelLocalClearValueivANGLEFn(plane, val'
+              'ue_copy.data());\n'),
+            ('  }\n'
+              '  api()->glFramebufferPixelLocalClearValuefvANGLEFn(\n'
+              '      plane, const_cast<const GLfloat*>(value));\n',
+             '  }\n'
+              '\n'
+              '  auto value_copy = CopyVolatileData<4>(value);\n'
+              '  api()->glFramebufferPixelLocalClearValuefvANGLEFn(plane, val'
+              'ue_copy.data());\n'),
+            ('    const volatile GLint* box) {\n'
+              '  std::vector<GLint> box_copy(box, UNSAFE_TODO(box + (n * 4)))'
+              ';\n',
+             '    const volatile GLint* box) {\n'
+              '  auto box_copy = CopyVolatileData<4>(box, n);\n'),
+            ('  }\n'
+              '  std::vector<GLenum> bufs_copy(bufs, UNSAFE_TODO(bufs + count'
+              '));\n',
+             '  }\n'
+              '  auto bufs_copy = CopyVolatileData(bufs, count);\n'
+              '\n'),
+            ('  if (feature_info_->gl_version_info().is_es3) {\n',
+             '  auto attachments_copy = CopyVolatileData(attachments, count)'
+              ';\n'
+              '  if (feature_info_->gl_version_info().is_es3) {\n'),
+            ('  }\n'
+              '  std::vector<GLenum> attachments_copy(attachments,\n'
+              '                                       UNSAFE_TODO(attachments'
+              ' + count));\n',
+             '  }\n'),
+            ('    const volatile GLuint* values) {\n'
+              '  api()->glVertexAttribI4uivFn(indx, const_cast<const GLuint*>'
+              '(values));\n',
+             '    const volatile GLuint* values) {\n'
+              '  auto values_copy = CopyVolatileData<4>(values);\n'
+              '  api()->glVertexAttribI4uivFn(indx, values_copy.data());\n'),
+            ('    const volatile GLint* values) {\n'
+              '  api()->glVertexAttribI4ivFn(indx, const_cast<const GLint*>(v'
+              'alues));\n',
+             '    const volatile GLint* values) {\n'
+              '  auto values_copy = CopyVolatileData<4>(values);\n'
+              '  api()->glVertexAttribI4ivFn(indx, values_copy.data());\n'),
+            ('    const volatile GLfloat* values) {\n'
+              '  api()->glVertexAttrib4fvFn(indx, const_cast<const GLfloat*>('
+              'values));\n',
+             '    const volatile GLfloat* values) {\n'
+              '  auto values_copy = CopyVolatileData<4>(values);\n'
+              '  api()->glVertexAttrib4fvFn(indx, values_copy.data());\n'),
+            ('    const volatile GLfloat* values) {\n'
+              '  api()->glVertexAttrib3fvFn(indx, const_cast<const GLfloat*>('
+              'values));\n',
+             '    const volatile GLfloat* values) {\n'
+              '  auto values_copy = CopyVolatileData<3>(values);\n'
+              '  api()->glVertexAttrib3fvFn(indx, values_copy.data());\n'),
+            ('    const volatile GLfloat* values) {\n'
+              '  api()->glVertexAttrib2fvFn(indx, const_cast<const GLfloat*>('
+              'values));\n',
+             '    const volatile GLfloat* values) {\n'
+              '  auto values_copy = CopyVolatileData<2>(values);\n'
+              '  api()->glVertexAttrib2fvFn(indx, values_copy.data());\n'),
+            ('    const volatile GLfloat* values) {\n'
+              '  api()->glVertexAttrib1fvFn(indx, const_cast<const GLfloat*>('
+              'values));\n',
+             '    const volatile GLfloat* values) {\n'
+              '  auto values_copy = CopyVolatileData<1>(values);\n'
+              '  api()->glVertexAttrib1fvFn(indx, values_copy.data());\n'),
+            ('    const volatile GLfloat* value) {\n'
+              '  api()->glUniformMatrix4x3fvFn(location, count, transpose,\n'
+              '                                const_cast<const GLfloat*>(val'
+              'ue));\n',
+             '    const volatile GLfloat* value) {\n'
+              '  auto value_copy = CopyVolatileData<12>(value, count);\n'
+              '  api()->glUniformMatrix4x3fvFn(location, count, transpose, va'
+              'lue_copy.data());\n'),
+            ('    const volatile GLfloat* value) {\n'
+              '  api()->glUniformMatrix4x2fvFn(location, count, transpose,\n'
+              '                                const_cast<const GLfloat*>(val'
+              'ue));\n',
+             '    const volatile GLfloat* value) {\n'
+              '  auto value_copy = CopyVolatileData<8>(value, count);\n'
+              '  api()->glUniformMatrix4x2fvFn(location, count, transpose, va'
+              'lue_copy.data());\n'),
+            ('    const volatile GLfloat* value) {\n'
+              '  api()->glUniformMatrix4fvFn(location, count, transpose,\n'
+              '                              const_cast<const GLfloat*>(value'
+              '));\n',
+             '    const volatile GLfloat* value) {\n'
+              '  auto value_copy = CopyVolatileData<16>(value, count);\n'
+              '  api()->glUniformMatrix4fvFn(location, count, transpose, valu'
+              'e_copy.data());\n'),
+            ('    const volatile GLfloat* value) {\n'
+              '  api()->glUniformMatrix3x4fvFn(location, count, transpose,\n'
+              '                                const_cast<const GLfloat*>(val'
+              'ue));\n',
+             '    const volatile GLfloat* value) {\n'
+              '  auto value_copy = CopyVolatileData<12>(value, count);\n'
+              '  api()->glUniformMatrix3x4fvFn(location, count, transpose, va'
+              'lue_copy.data());\n'),
+            ('    const volatile GLfloat* value) {\n'
+              '  api()->glUniformMatrix3x2fvFn(location, count, transpose,\n'
+              '                                const_cast<const GLfloat*>(val'
+              'ue));\n',
+             '    const volatile GLfloat* value) {\n'
+              '  auto value_copy = CopyVolatileData<6>(value, count);\n'
+              '  api()->glUniformMatrix3x2fvFn(location, count, transpose, va'
+              'lue_copy.data());\n'),
+            ('    const volatile GLfloat* value) {\n'
+              '  api()->glUniformMatrix3fvFn(location, count, transpose,\n'
+              '                              const_cast<const GLfloat*>(value'
+              '));\n',
+             '    const volatile GLfloat* value) {\n'
+              '  auto value_copy = CopyVolatileData<9>(value, count);\n'
+              '  api()->glUniformMatrix3fvFn(location, count, transpose, valu'
+              'e_copy.data());\n'),
+            ('    const volatile GLfloat* value) {\n'
+              '  api()->glUniformMatrix2x4fvFn(location, count, transpose,\n'
+              '                                const_cast<const GLfloat*>(val'
+              'ue));\n',
+             '    const volatile GLfloat* value) {\n'
+              '  auto value_copy = CopyVolatileData<8>(value, count);\n'
+              '  api()->glUniformMatrix2x4fvFn(location, count, transpose, va'
+              'lue_copy.data());\n'),
+            ('    const volatile GLfloat* value) {\n'
+              '  api()->glUniformMatrix2x3fvFn(location, count, transpose,\n'
+              '                                const_cast<const GLfloat*>(val'
+              'ue));\n',
+             '    const volatile GLfloat* value) {\n'
+              '  auto value_copy = CopyVolatileData<6>(value, count);\n'
+              '  api()->glUniformMatrix2x3fvFn(location, count, transpose, va'
+              'lue_copy.data());\n'),
+            ('    const volatile GLfloat* value) {\n'
+              '  api()->glUniformMatrix2fvFn(location, count, transpose,\n'
+              '                              const_cast<const GLfloat*>(value'
+              '));\n',
+             '    const volatile GLfloat* value) {\n'
+              '  auto value_copy = CopyVolatileData<4>(value, count);\n'
+              '  api()->glUniformMatrix2fvFn(location, count, transpose, valu'
+              'e_copy.data());\n'),
+            ('    const volatile GLuint* v) {\n'
+              '  api()->glUniform4uivFn(location, count, const_cast<const GLu'
+              'int*>(v));\n',
+             '    const volatile GLuint* v) {\n'
+              '  auto v_copy = CopyVolatileData<4>(v, count);\n'
+              '  api()->glUniform4uivFn(location, count, v_copy.data());\n'),
+            ('    const volatile GLint* v) {\n'
+              '  api()->glUniform4ivFn(location, count, const_cast<const GLin'
+              't*>(v));\n',
+             '    const volatile GLint* v) {\n'
+              '  auto v_copy = CopyVolatileData<4>(v, count);\n'
+              '  api()->glUniform4ivFn(location, count, v_copy.data());\n'),
+            ('    const volatile GLfloat* v) {\n'
+              '  api()->glUniform4fvFn(location, count, const_cast<const GLfl'
+              'oat*>(v));\n',
+             '    const volatile GLfloat* v) {\n'
+              '  auto v_copy = CopyVolatileData<4>(v, count);\n'
+              '  api()->glUniform4fvFn(location, count, v_copy.data());\n'),
+            ('    const volatile GLuint* v) {\n'
+              '  api()->glUniform3uivFn(location, count, const_cast<const GLu'
+              'int*>(v));\n',
+             '    const volatile GLuint* v) {\n'
+              '  auto v_copy = CopyVolatileData<3>(v, count);\n'
+              '  api()->glUniform3uivFn(location, count, v_copy.data());\n'),
+            ('    const volatile GLint* v) {\n'
+              '  api()->glUniform3ivFn(location, count, const_cast<const GLin'
+              't*>(v));\n',
+             '    const volatile GLint* v) {\n'
+              '  auto v_copy = CopyVolatileData<3>(v, count);\n'
+              '  api()->glUniform3ivFn(location, count, v_copy.data());\n'),
+            ('    const volatile GLfloat* v) {\n'
+              '  api()->glUniform3fvFn(location, count, const_cast<const GLfl'
+              'oat*>(v));\n',
+             '    const volatile GLfloat* v) {\n'
+              '  auto v_copy = CopyVolatileData<3>(v, count);\n'
+              '  api()->glUniform3fvFn(location, count, v_copy.data());\n'),
+            ('    const volatile GLuint* v) {\n'
+              '  api()->glUniform2uivFn(location, count, const_cast<const GLu'
+              'int*>(v));\n',
+             '    const volatile GLuint* v) {\n'
+              '  auto v_copy = CopyVolatileData<2>(v, count);\n'
+              '  api()->glUniform2uivFn(location, count, v_copy.data());\n'),
+            ('    const volatile GLint* v) {\n'
+              '  api()->glUniform2ivFn(location, count, const_cast<const GLin'
+              't*>(v));\n',
+             '    const volatile GLint* v) {\n'
+              '  auto v_copy = CopyVolatileData<2>(v, count);\n'
+              '  api()->glUniform2ivFn(location, count, v_copy.data());\n'),
+            ('    const volatile GLfloat* v) {\n'
+              '  api()->glUniform2fvFn(location, count, const_cast<const GLfl'
+              'oat*>(v));\n',
+             '    const volatile GLfloat* v) {\n'
+              '  auto v_copy = CopyVolatileData<2>(v, count);\n'
+              '  api()->glUniform2fvFn(location, count, v_copy.data());\n'),
+            ('    const volatile GLuint* v) {\n'
+              '  api()->glUniform1uivFn(location, count, const_cast<const GLu'
+              'int*>(v));\n',
+             '    const volatile GLuint* v) {\n'
+              '  auto v_copy = CopyVolatileData<1>(v, count);\n'
+              '  api()->glUniform1uivFn(location, count, v_copy.data());\n'),
+            ('    const volatile GLint* v) {\n'
+              '  api()->glUniform1ivFn(location, count, const_cast<const GLin'
+              't*>(v));\n',
+             '    const volatile GLint* v) {\n'
+              '  auto v_copy = CopyVolatileData<1>(v, count);\n'
+              '  api()->glUniform1ivFn(location, count, v_copy.data());\n'),
+            ('    const volatile GLfloat* v) {\n'
+              '  api()->glUniform1fvFn(location, count, const_cast<const GLfl'
+              'oat*>(v));\n',
+             '    const volatile GLfloat* v) {\n'
+              '  auto v_copy = CopyVolatileData<1>(v, count);\n'
+              '  api()->glUniform1fvFn(location, count, v_copy.data());\n'),
+            ('    if (!ModifyAttachmentsForEmulatedFramebuffer(&attachments_'
+              'copy)) {\n'
+              '      InsertError(GL_INVALID_OPERATION, "Invalid attachment.")'
+              ';\n'
+              '      return error::kNoError;\n'
+              '    }\n'
+              '  }\n'
+              '  api()->glInvalidateSubFramebufferFn(target, count, attachmen'
+              'ts_copy.data(), x,\n',
+             '    if (!ModifyAttachmentsForEmulatedFramebuffer(attachments_c'
+              'opy)) {\n'
+              '      InsertError(GL_INVALID_OPERATION, "Invalid attachment.")'
+              ';\n'
+              '      return error::kNoError;\n'
+              '    }\n'
+              '  }\n'
+              '  api()->glInvalidateSubFramebufferFn(target, count, attachmen'
+              'ts_copy.data(), x,\n'),
+            ('    GLint y,\n'
+              '    GLsizei width,\n'
+              '    GLsizei height) {\n',
+             '  if (count < 0) {\n'
+              '    InsertError(GL_INVALID_VALUE, "count cannot be negative.")'
+              ';\n'
+              '    return error::kNoError;\n'
+              '  }\n'
+              '\n'
+              '  std::vector<GLenum> attachments_copy(attachments,\n'
+              '                                       UNSAFE_TODO(attachments'
+              ' + count));\n',
+             '    GLint y,\n'
+              '    GLsizei width,\n'
+              '    GLsizei height) {\n'
+              '  if (count < 0) {\n'
+              '    InsertError(GL_INVALID_VALUE, "count cannot be negative.")'
+              ';\n'
+              '    return error::kNoError;\n'
+              '  }\n'
+              '\n'
+              '  auto attachments_copy = CopyVolatileData(attachments, count)'
+              ';\n'),
+            ('    if (!ModifyAttachmentsForEmulatedFramebuffer(&attachments_'
+              'copy)) {\n'
+              '      InsertError(GL_INVALID_OPERATION, "Invalid attachment.")'
+              ';\n',
+             '    if (!ModifyAttachmentsForEmulatedFramebuffer(attachments_c'
+              'opy)) {\n'
+              '      InsertError(GL_INVALID_OPERATION, "Invalid attachment.")'
+              ';\n'),
+            ('\n'
+              '  std::vector<GLenum> attachments_copy(attachments,\n'
+              '                                       UNSAFE_TODO(attachments'
+              ' + count));\n',
+             '\n'
+              '  auto attachments_copy = CopyVolatileData(attachments, count)'
+              ';\n'),
+            ('    const volatile GLuint* value) {\n'
+              '  api()->glClearBufferuivFn(buffer, drawbuffers,\n'
+              '                            const_cast<const GLuint*>(value));'
+              '\n',
+             '    const volatile GLuint* value) {\n'
+              '  auto value_copy = CopyVolatileData<4>(value);\n'
+              '  api()->glClearBufferuivFn(buffer, drawbuffers, value_copy.da'
+              'ta());\n'),
+            ('    const volatile GLint* value) {\n'
+              '  api()->glClearBufferivFn(buffer, drawbuffers,\n'
+              '                           const_cast<const GLint*>(value));\n',
+             '    const volatile GLint* value) {\n'
+              '  auto value_copy = CopyVolatileData<4>(value);\n'
+              '  api()->glClearBufferivFn(buffer, drawbuffers, value_copy.dat'
+              'a());\n'),
+            ('    const volatile GLfloat* value) {\n'
+              '  api()->glClearBufferfvFn(buffer, drawbuffers,\n'
+              '                           const_cast<const GLfloat*>(value));'
+              '\n',
+             '    const volatile GLfloat* value) {\n'
+              '  auto value_copy = CopyVolatileData<4>(value);\n'
+              '  api()->glClearBufferfvFn(buffer, drawbuffers, value_copy.dat'
+              'a());\n'),
+            ('\n'
+              'bool ModifyAttachmentsForEmulatedFramebuffer(std::vector<GLenu'
+              'm>* attachments) {\n'
+              '  for (GLenum& attachment : *attachments) {\n',
+             '\n'
+              'bool ModifyAttachmentsForEmulatedFramebuffer(base::span<GLenum'
+              '> attachments) {\n'
+              '  for (GLenum& attachment : attachments) {\n'),
+            ('  DCHECK(n >= 0);\n'
+              '  std::vector<ClientType> client_ids_copy(client_ids,\n'
+              '                                          UNSAFE_TODO(client_i'
+              'ds + n));\n',
+             '  DCHECK(n >= 0);\n'
+              '  auto client_ids_copy = CopyVolatileData(client_ids, n);\n'),
+            ('namespace {\n'
+              '\n',
+             'namespace {\n'
+              '\n'
+              'template <size_t CountPerArrayElement = 1, typename T>\n'
+              'auto CopyVolatileData(const volatile T* v, GLsizei array_eleme'
+              'nt_count = 1)\n'
+              '    -> absl::InlinedVector<T, CountPerArrayElement> {\n'
+              '  if (array_element_count <= 0) {\n'
+              '    return {};\n'
+              '  }\n'
+              '\n'
+              '  size_t total_count = base::CheckMul(static_cast<size_t>(arra'
+              'y_element_count),\n'
+              '                                      CountPerArrayElement)\n'
+              '                           .ValueOrDie();\n'
+              '\n'
+              '  return {v, UNSAFE_BUFFERS(v + total_count)};\n'
+              '}\n'
+              '\n'),
+            ('#include "gpu/command_buffer/service/shared_image/shared_image'
+              '_representation.h"\n',
+             '#include "gpu/command_buffer/service/shared_image/shared_image'
+              '_representation.h"\n'
+              '#include "third_party/abseil-cpp/absl/container/inlined_vector'
+              '.h"\n'),
+            ('#include "base/compiler_specific.h"\n',
+             '#include "base/compiler_specific.h"\n'
+              '#include "base/containers/span.h"\n'),
+            ('#include "base/check.h"\n'
+              '#include "base/bits.h"\n',
+             '#include "base/check.h"\n'),
+            ('#include "base/check.h"\n',
+             '#include "base/bits.h"\n'
+              '#include "base/check.h"\n'),
+        ],
+    },
+    '59f8384340': {
+        'gpu/ipc/service/shared_image_stub.cc': [
+            ('void SharedImageStub::OnAddReference(const Mailbox& mailbox) {'
+              '\n'
+              '  TRACE_EVENT0("gpu", "SharedImageStub::OnUpdateSharedImage");'
+              '\n',
+             'void SharedImageStub::OnAddReference(const Mailbox& mailbox) {'
+              '\n'
+              '  TRACE_EVENT0("gpu", "SharedImageStub::OnAddReference");\n'
+              '  if (!MakeContextCurrent(/*needs_gl=*/true)) {\n'
+              '    OnError();\n'
+              '    return;\n'
+              '  }\n'),
+        ],
+    },
+    'dc6ad9f750': {
+        'gpu/command_buffer/service/shared_image/compound_image_backing.cc': [
+            ('  external_element->content_id_ = ++latest_content_id_;\n',
+             '  external_element->content_id_ = ++latest_content_id_;\n'
+              '  SetClearedRectInternal(external_element->backing->ClearedRec'
+              't());\n'),
+        ],
+        'gpu/command_buffer/service/shared_image/shared_memory_image_backing.cc': [
+            ('                            si_info.alpha_type,\n'
+              '                            shared_memory_wrapper_)) {}\n',
+             '                            si_info.alpha_type,\n'
+              '                            shared_memory_wrapper_)) {\n'
+              '  SetClearedInternal();\n'
+              '}\n'),
+            ('    std::optional<gfx::BufferUsage> buffer_usage)\n'
+              '    : SharedImageBacking(mailbox,\n'
+              '                         si_info,\n'
+              '                         si_info.format.EstimatedSizeInBytes(s'
+              'i_info.size),\n'
+              '                         false,\n'
+              '                         std::move(buffer_usage)),\n',
+             '    std::optional<gfx::BufferUsage> buffer_usage)\n'
+              '    : ClearTrackingSharedImageBacking(\n'
+              '          mailbox,\n'
+              '          si_info,\n'
+              '          si_info.format.EstimatedSizeInBytes(si_info.size),\n'
+              '          false,\n'
+              '          std::move(buffer_usage)),\n'),
+            ('}\n'
+              '\n'
+              'gfx::Rect SharedMemoryImageBacking::ClearedRect() const {\n',
+             '  return gfx::Rect(size());\n'
+              '}\n'
+              '\n'
+              'void SharedMemoryImageBacking::SetClearedRect(const gfx::Rect&'
+              ' cleared_rect) {}\n',
+             '}\n'),
+            ('  CHECK(in_fence.is_null());\n',
+             '  CHECK(in_fence.is_null());\n'
+              '  SetCleared();\n'),
+        ],
+        'gpu/command_buffer/service/shared_image/shared_memory_image_backing.h': [
+            ('  SharedImageBackingType GetType() const override;\n'
+              '  gfx::Rect ClearedRect() const override;\n'
+              '  void SetClearedRect(const gfx::Rect& cleared_rect) override;'
+              '\n',
+             '  SharedImageBackingType GetType() const override;\n'),
+            ('class GPU_GLES2_EXPORT SharedMemoryImageBacking : public Share'
+              'dImageBacking {\n'
+              ' public:\n',
+             'class GPU_GLES2_EXPORT SharedMemoryImageBacking\n'
+              '    : public ClearTrackingSharedImageBacking {\n'
+              ' public:\n'),
+        ],
+    },
+    'af60dd4d6b': {
+        'gpu/command_buffer/service/webgpu_decoder_impl.cc': [
+            ('  Mailbox mailbox = it->second->mailbox();\n'
+              '  wgpu::Texture texture = it->second->texture();\n'
+              '  DCHECK(texture);\n'
+              '  bool is_initialized =\n'
+              '      dawn::native::IsTextureSubresourceInitialized(texture.Ge'
+              't(), 0, 1, 0, 1);\n',
+             '  Mailbox mailbox = it->second->mailbox();\n'
+              '  bool is_initialized = it->second->EndAccess();\n'),
+            ('    wgpu::Texture texture() const override { return texture_.G'
+              'et(); }\n'
+              '    Mailbox mailbox() const override { return mailbox_; }\n',
+             '    wgpu::Texture texture() const override { return texture_.G'
+              'et(); }\n'
+              '    Mailbox mailbox() const override { return mailbox_; }\n'
+              '    bool EndAccess() override { return false; }\n'),
+            ('      texture_.Destroy();\n',
+             '      texture_.Destroy();\n'
+              '      texture_ = nullptr;\n'
+              '      return is_initialized && representation_->IsCleared();\n'),
+            ('\n'
+              '    ~SharedImageRepresentationAndAccessSkiaFallback() override'
+              ' {\n',
+             '\n'
+              '    ~SharedImageRepresentationAndAccessSkiaFallback() override'
+              ' { EndAccess(); }\n'
+              '\n'
+              '    bool EndAccess() final {\n'
+              '      if (!texture_) {\n'
+              '        return representation_->IsCleared();\n'
+              '      }\n'
+              '      bool is_initialized = dawn::native::IsTextureSubresource'
+              'Initialized(\n'
+              '          texture_.Get(), 0, 1, 0, 1);\n'),
+            ('    wgpu::Texture texture() const override { return access_->t'
+              'exture(); }\n'
+              '    Mailbox mailbox() const override { return representation_-'
+              '>mailbox(); }\n',
+             '    wgpu::Texture texture() const override { return access_->t'
+              'exture(); }\n'
+              '    Mailbox mailbox() const override { return representation_-'
+              '>mailbox(); }\n'
+              '    bool EndAccess() override {\n'
+              '      if (!access_) {\n'
+              '        return representation_->IsCleared();\n'
+              '      }\n'
+              '      bool is_initialized = dawn::native::IsTextureSubresource'
+              'Initialized(\n'
+              '          access_->texture().Get(), 0, 1, 0, 1);\n'
+              '      access_.reset();\n'
+              '      return is_initialized && representation_->IsCleared();\n'
+              '    }\n'),
+            ('    virtual wgpu::Texture texture() const = 0;\n'
+              '    virtual Mailbox mailbox() const = 0;\n',
+             '    virtual wgpu::Texture texture() const = 0;\n'
+              '    virtual Mailbox mailbox() const = 0;\n'
+              '    virtual bool EndAccess() = 0;\n'),
+        ],
+        'gpu/ipc/in_process_command_buffer.cc': [
+            ('      gr_cache_use.emplace(gr_shader_cache_, kDisplayComposito'
+              'rClientId);\n',
+             '      gr_cache_use.emplace(gr_shader_cache_, kDisplayComposito'
+              'rClientId);\n'
+              '    } else if (context_state_) {\n'
+              '      context_state_->UseShaderCache(gr_cache_use, kDisplayCom'
+              'positorClientId);\n'
+              '    }\n'),
+            ('    std::optional<raster::GrShaderCache::ScopedCacheUse> gr_ca'
+              'che_use;\n'
+              '    if (gr_shader_cache_)\n',
+             '    std::optional<raster::GrShaderCache::ScopedCacheUse> gr_ca'
+              'che_use;\n'
+              '    if (gr_shader_cache_) {\n'),
+            ('  if (decoder_) {\n',
+             '  if (decoder_) {\n'
+              '    std::optional<raster::GrShaderCache::ScopedCacheUse> gr_ca'
+              'che_use;\n'
+              '    if (gr_shader_cache_) {\n'
+              '      gr_cache_use.emplace(gr_shader_cache_, kDisplayComposito'
+              'rClientId);\n'
+              '    } else if (context_state_) {\n'
+              '      context_state_->UseShaderCache(gr_cache_use, kDisplayCom'
+              'positorClientId);\n'
+              '    }\n'),
+        ],
+    },
+    'c69d1ed6be': {
+        'content/browser/service_worker/service_worker_version.cc': [
+            ('  auto bf_iter = bfcached_controllee_map_.begin();\n'
+              '  while (bf_iter != bfcached_controllee_map_.end()) {\n'
+              '    ServiceWorkerClient* bf_service_worker_client = bf_iter->s'
+              'econd.get();\n'
+              '    ++bf_iter;\n'
+              '    bf_service_worker_client->NotifyControllerLost();\n'
+              '  }\n',
+             '  std::vector<std::string> bfcached_client_uuids;\n'
+              '  bfcached_client_uuids.reserve(bfcached_controllee_map_.size('
+              '));\n'
+              '  for (const auto& [client_uuid, client] : bfcached_controllee'
+              '_map_) {\n'
+              '    bfcached_client_uuids.push_back(client_uuid);\n'
+              '  }\n'
+              '  for (const std::string& client_uuid : bfcached_client_uuids)'
+              ' {\n'
+              '    auto it = bfcached_controllee_map_.find(client_uuid);\n'
+              '    if (it != bfcached_controllee_map_.end() && it->second) {\n'
+              '      it->second->NotifyControllerLost();\n'
+              '    }\n'
+              '  }\n'),
+        ],
+    },
+    'f0d53d2d1c': {
+        'content/browser/service_worker/service_worker_controllee_request_handler.cc': [
+            ('              ServiceWorkerMetrics::EventType::SKIP_EMPTY_FETC'
+              'H_HANDLER,\n'
+              '              reinterpret_cast<uintptr_t>(this)),\n'
+              '          base::Milliseconds(GetServiceWorkerForEmptyFetchHand'
+              'lerDurationMs()));\n',
+             '              ServiceWorkerMetrics::EventType::SKIP_EMPTY_FETC'
+              'H_HANDLER,\n'
+              '              trace_id),\n'
+              '          delay);\n'),
+            ('          blink::mojom::WebFeature::kServiceWorkerSkippedForEm'
+              'ptyFetchHandler);\n',
+             '          blink::mojom::WebFeature::kServiceWorkerSkippedForEm'
+              'ptyFetchHandler);\n'
+              '      const uintptr_t trace_id = reinterpret_cast<uintptr_t>(t'
+              'his);\n'
+              '      const base::TimeDelta delay =\n'
+              '          base::Milliseconds(GetServiceWorkerForEmptyFetchHand'
+              'lerDurationMs());\n'),
+            ('        ServiceWorkerVersion::VersionStatusToString(active_ver'
+              'sion->status()));\n',
+             '        ServiceWorkerVersion::VersionStatusToString(active_ver'
+              'sion->status()));\n'
+              '    CompleteWithoutLoader();\n'
+              '    return;\n'
+              '  }\n'
+              '\n'
+              '  if (registration->is_deleted() ||\n'
+              '      active_version != registration->active_version()) {\n'
+              '    TRACE_EVENT(\n'
+              '        "ServiceWorker",\n'
+              '        "ServiceWorkerControlleeRequestHandler::ContinueWithAc'
+              'tivatedVersion",\n'
+              '        perfetto::Flow::FromPointer(this), "Info",\n'
+              '        "Registration is deleted or active version changed");\n'),
+            ('  if (active_version->status() == ServiceWorkerVersion::ACTIVA'
+              'TING) {\n'
+              '    registration->active_version()->RegisterStatusChangeCallba'
+              'ck(base::BindOnce(\n',
+             '  if (active_version->status() == ServiceWorkerVersion::ACTIVA'
+              'TING) {\n'
+              '    active_version->RegisterStatusChangeCallback(base::BindOnc'
+              'e(\n'),
+            ('\n'
+              '  DCHECK(active_version->status() == ServiceWorkerVersion::ACT'
+              'IVATING ||\n'
+              '         active_version->status() == ServiceWorkerVersion::ACT'
+              'IVATED)\n'
+              '      << ServiceWorkerVersion::VersionStatusToString(active_ve'
+              'rsion->status());\n',
+             '\n'),
+            ('  if (!active_version) {\n'
+              '    TRACE_EVENT(\n'
+              '        "ServiceWorker",\n'
+              '        "ServiceWorkerControlleeRequestHandler::ContinueWithRe'
+              'gistration",\n'
+              '        perfetto::Flow::FromPointer(this), "Info", "ServiceWor'
+              'ker is blocked");\n',
+             '  if (!active_version) {\n'
+              '    TRACE_EVENT(\n'
+              '        "ServiceWorker",\n'
+              '        "ServiceWorkerControlleeRequestHandler::ContinueWithRe'
+              'gistration",\n'
+              '        perfetto::Flow::FromPointer(this), "Info",\n'
+              '        active_version ? "Active version is not activating or '
+              'activated"\n'
+              '                       : "No active version");\n'),
+            ('      registration->active_version();\n'
+              '  if (!active_version) {\n',
+             '      registration->active_version();\n'
+              '  if (!active_version ||\n'
+              '      (active_version->status() != ServiceWorkerVersion::ACTIV'
+              'ATING &&\n'
+              '       active_version->status() != ServiceWorkerVersion::ACTIV'
+              'ATED)) {\n'),
+            ('    registration->ActivateWaitingVersionWhenReady();\n',
+             '    registration->ActivateWaitingVersionWhenReady();\n'
+              '    if (!weak_this) {\n'
+              '      return;\n'
+              '    }\n'
+              '    if (complete_if_invalidated()) {\n'
+              '      return;\n'
+              '    }\n'),
+            ('        perfetto::Flow::FromPointer(this), "Info", "ServiceWor'
+              'ker is blocked");\n'
+              '    CompleteWithoutLoader();\n',
+             '        perfetto::Flow::FromPointer(this), "Info", "ServiceWor'
+              'ker is blocked");\n'
+              '    CompleteWithoutLoader();\n'
+              '    return;\n'
+              '  }\n'
+              '\n'
+              '  if (complete_if_invalidated()) {\n'),
+            ('                                        allow_service_worker);'
+              '\n',
+             '                                        allow_service_worker);'
+              '\n'
+              '  if (!weak_this) {\n'
+              '    return;\n'
+              '  }\n'),
+            ('  service_worker_accessed_callback_.Run(registration->scope(),'
+              '\n',
+             '  base::WeakPtr<ServiceWorkerControlleeRequestHandler> weak_th'
+              'is =\n'
+              '      weak_factory_.GetWeakPtr();\n'
+              '  auto complete_if_invalidated = [&]() {\n'
+              '    if (!context_ || !service_worker_client_ || registration->'
+              'is_deleted()) {\n'
+              '      TRACE_EVENT(\n'
+              '          "ServiceWorker",\n'
+              '          "ServiceWorkerControlleeRequestHandler::ContinueWith'
+              'Registration",\n'
+              '          perfetto::Flow::FromPointer(this), "Info",\n'
+              '          "Context, container host, or registration invalidate'
+              'd");\n'
+              '      CompleteWithoutLoader();\n'
+              '      return true;\n'
+              '    }\n'
+              '    return false;\n'
+              '  };\n'
+              '\n'
+              '  service_worker_accessed_callback_.Run(registration->scope(),'
+              '\n'),
+        ],
+        'content/browser/service_worker/service_worker_registration.cc': [
+            ('  activating_version->SetStatus(ServiceWorkerVersion::ACTIVATE'
+              'D);\n',
+             '  activating_version->SetStatus(ServiceWorkerVersion::ACTIVATE'
+              'D);\n'
+              '  if (!context_ || is_deleted() ||\n'
+              '      active_version() != activating_version.get() ||\n'
+              '      activating_version->status() != ServiceWorkerVersion::AC'
+              'TIVATED) {\n'
+              '    return;\n'
+              '  }\n'),
+            ('    return;\n'
+              '  DCHECK_EQ(ServiceWorkerVersion::ACTIVATING, activating_versi'
+              'on->status());\n',
+             '    return;\n'
+              '  }\n'),
+            ('    return;\n'
+              '  if (active_version() != activating_version.get())\n',
+             '    return;\n'
+              '  }\n'
+              '  if (active_version() != activating_version.get() ||\n'
+              '      activating_version->status() != ServiceWorkerVersion::AC'
+              'TIVATING) {\n'),
+            ('    scoped_refptr<ServiceWorkerVersion> activating_version) {\n'
+              '  if (!context_)\n',
+             '    scoped_refptr<ServiceWorkerVersion> activating_version) {\n'
+              '  if (!context_ || is_uninstalled()) {\n'),
+            ('  in_activate_waiting_version_ = false;\n'
+              '  if (delay) {\n',
+             '  in_activate_reset.reset();\n'
+              '  if (delay) {\n'),
+            ('\n'
+              '  in_activate_waiting_version_ = true;\n',
+             '\n'
+              '  std::optional<base::AutoReset<bool>> in_activate_reset(\n'
+              '      std::in_place, &in_activate_waiting_version_, true);\n'),
+            ('  DCHECK(IsReadyToActivate());\n',
+             '  DCHECK(IsReadyToActivate());\n'
+              '\n'
+              '  scoped_refptr<ServiceWorkerRegistration> protect(this);\n'
+              '\n'),
+            ('#include "base/byte_size.h"\n',
+             '#include "base/auto_reset.h"\n'
+              '#include "base/byte_size.h"\n'),
+            ('#include <utility>\n',
+             '#include <optional>\n'
+              '#include <utility>\n'),
+        ],
+        'content/browser/service_worker/service_worker_version.cc': [
+            ('  } else if (status == ACTIVATED) {\n',
+             '  } else if (status == ACTIVATED) {\n'
+              '    if (status_ != ACTIVATED || !context_) {\n'
+              '      return;\n'
+              '    }\n'
+              '    scoped_refptr<ServiceWorkerRegistration> live_registration'
+              ' =\n'
+              '        context_->GetLiveRegistration(registration_id_);\n'
+              '    if (!live_registration || live_registration->is_deleted())'
+              ' {\n'
+              '      return;\n'
+              '    }\n'),
+            ('  if (status == INSTALLED) {\n'
+              '    embedded_worker_->OnWorkerVersionInstalled();\n',
+             '  if (status == INSTALLED) {\n'
+              '    if (status_ != REDUNDANT) {\n'
+              '      embedded_worker_->OnWorkerVersionInstalled();\n'
+              '    }\n'),
+            ('  status_ = status;\n',
+             '  scoped_refptr<ServiceWorkerVersion> protect(this);\n'
+              '\n'
+              '  status_ = status;\n'),
+        ],
+    },
+    'dd20b9fcde': {
+        'content/browser/preloading/prerender/prerender_host_registry.cc': [
+            ('                  PrerenderFinalStatus::kOtherPrerenderedPageA'
+              'ctivated));\n'
+              '  pending_prerenders_.clear();\n',
+             '                  PrerenderFinalStatus::kOtherPrerenderedPageA'
+              'ctivated));\n'
+              '  if (!weak_this) {\n'
+              '    return false;\n'
+              '  }\n'),
+            ('  CancelHosts(cancelled_prerenders,\n',
+             '  base::WeakPtr<PrerenderHostRegistry> weak_this = weak_factor'
+              'y_.GetWeakPtr();\n'
+              '  pending_prerenders_.clear();\n'
+              '  CancelHosts(cancelled_prerenders,\n'),
+            ('  std::unique_ptr<PrerenderHost> host =\n'
+              '      std::move(prerender_host_by_id_[expected_host_id]);\n'
+              '  prerender_host_by_id_.erase(expected_host_id);\n'
+              '  RemoveFromArrivalOrderQueues(expected_host_id);\n',
+             '  std::unique_ptr<PrerenderHost> host = std::move(it->second);'
+              '\n'
+              '  prerender_host_by_id_.erase(it);\n'
+              '  RemoveFromArrivalOrderQueues(expected_host_id);\n'),
+            ('  auto& prerender_frame_tree = host_ref.GetPrerenderFrameTree('
+              ');\n'
+              '  if (prerender_frame_tree.root()->HasNavigation()) {\n',
+             '  auto& prerender_frame_tree = it->second->GetPrerenderFrameTr'
+              'ee();\n'
+              '  if (prerender_frame_tree.root()->HasNavigation()) {\n'),
+            ('\n'
+              '  if (!CanNavigationActivateHost(navigation_request, host_ref)'
+              ') {\n',
+             '\n'
+              '  base::WeakPtr<PrerenderHostRegistry> weak_this = weak_factor'
+              'y_.GetWeakPtr();\n'
+              '  base::WeakPtr<NavigationRequest> weak_navigation_request =\n'
+              '      navigation_request.GetWeakPtr();\n'
+              '  if (!CanNavigationActivateHost(navigation_request, host_ref)'
+              ' || !weak_this ||\n'
+              '      !weak_navigation_request) {\n'
+              '    return std::nullopt;\n'
+              '  }\n'
+              '\n'
+              '  it = prerender_host_by_id_.find(expected_host_id);\n'
+              '  if (it == prerender_host_by_id_.end()) {\n'),
+            ('\n'
+              '  return CanNavigationActivateHost(navigation_request, *host)\n'
+              '             ? host->prerender_host_id()\n'
+              '             : PrerenderHostId();\n',
+             '\n'
+              '  base::WeakPtr<PrerenderHostRegistry> weak_this = weak_factor'
+              'y_.GetWeakPtr();\n'
+              '  base::WeakPtr<NavigationRequest> weak_navigation_request =\n'
+              '      navigation_request.GetWeakPtr();\n'
+              '  if (!CanNavigationActivateHost(navigation_request, *host) ||'
+              ' !weak_this ||\n'
+              '      !weak_navigation_request || !prerender_host_by_id_.conta'
+              'ins(host_id)) {\n'
+              '    return PrerenderHostId();\n'
+              '  }\n'
+              '  return host_id;\n'),
+            ('  if (!host->GetInitialNavigationId().has_value()) {\n'
+              '    CancelHost(host->prerender_host_id(),\n'
+              '               PrerenderFinalStatus::kActivatedBeforeStarted);'
+              '\n',
+             '  if (!host->GetInitialNavigationId().has_value()) {\n'
+              '    CancelHost(host_id, PrerenderFinalStatus::kActivatedBefore'
+              'Started);\n'),
+            ('  if (!host) {\n'
+              '    return PrerenderHostId();\n'
+              '  }\n',
+             '  if (!host) {\n'
+              '    return PrerenderHostId();\n'
+              '  }\n'
+              '  const PrerenderHostId host_id = host->prerender_host_id();\n'),
+            ('      cancelled_ids.insert(host_id);\n',
+             '      cancelled_ids.insert(host_id);\n'
+              '    }\n'
+              '    if (!weak_this) {\n'
+              '      return cancelled_ids;\n'),
+            ('  std::set<PrerenderHostId> cancelled_ids;\n',
+             '  std::set<PrerenderHostId> cancelled_ids;\n'
+              '  base::WeakPtr<PrerenderHostRegistry> weak_this = weak_factor'
+              'y_.GetWeakPtr();\n'),
+            ('#include "base/functional/bind.h"\n',
+             '#include "base/functional/bind.h"\n'
+              '#include "base/memory/weak_ptr.h"\n'),
+        ],
+        'content/browser/preloading/prerender/prerender_host_registry.h': [
+            ('  PrerenderHostId FindPotentialHostToActivate(\n'
+              '      NavigationRequest& navigation_request);\n'
+              '\n',
+             '  std::optional<ReservedPrerenderHostInfo> ReserveHostToActiva'
+              'te(\n',
+             '  PrerenderHostId FindPotentialHostToActivate(\n'
+              '      NavigationRequest& navigation_request);\n'
+              '\n'
+              '  std::optional<ReservedPrerenderHostInfo> ReserveHostToActiva'
+              'te(\n'),
+            ('  void CancelAllHosts(PrerenderFinalStatus final_status);\n'
+              '\n',
+             '  PrerenderHostId FindPotentialHostToActivate(\n',
+             '  void CancelAllHosts(PrerenderFinalStatus final_status);\n'
+              '\n'
+              '  PrerenderHostId FindPotentialHostToActivate(\n'),
+        ],
+        'content/browser/renderer_host/navigation_request.cc': [
+            ('          *this, candidate_prerender_host_id.value());\n'
+              '  if (!this_ptr) {\n',
+             '          *this, candidate_prerender_host_id.value());\n'
+              '  if (!this_ptr) {\n'
+              '    CHECK(!reserved_prerender_host_info.has_value());\n'),
+            ('  CHECK(!reserved_prerender_host_info_.has_value());\n'
+              '\n',
+             '  base::WeakPtr<NavigationRequest> this_ptr(weak_factory_.GetW'
+              'eakPtr());\n'
+              '  std::optional<ReservedPrerenderHostInfo> reserved_prerender_'
+              'host_info =\n'
+              '      GetPrerenderHostRegistry().ReserveHostToActivate(\n'
+              '          *this, candidate_prerender_host_id.value());\n'
+              '  if (!this_ptr) {\n',
+             '  CHECK(!reserved_prerender_host_info_.has_value());\n'
+              '\n'
+              '  base::WeakPtr<NavigationRequest> this_ptr(weak_factory_.GetW'
+              'eakPtr());\n'
+              '  std::optional<ReservedPrerenderHostInfo> reserved_prerender_'
+              'host_info =\n'
+              '      GetPrerenderHostRegistry().ReserveHostToActivate(\n'
+              '          *this, candidate_prerender_host_id.value());\n'
+              '  if (!this_ptr) {\n'),
+            ('      GetPrerenderHostRegistry().FindPotentialHostToActivate(*'
+              'this);\n',
+             '      GetPrerenderHostRegistry().FindPotentialHostToActivate(*'
+              'this);\n'
+              '  if (!weak_self) {\n'
+              '    CHECK(candidate_prerender_host_id.is_null());\n'
+              '    return false;\n'
+              '  }\n'),
+            ('  PrerenderHostId candidate_prerender_host_id =\n',
+             '  base::WeakPtr<NavigationRequest> weak_self = weak_factory_.G'
+              'etWeakPtr();\n'
+              '  PrerenderHostId candidate_prerender_host_id =\n'),
+        ],
+    },
+    'b463f60c58': {
+        'content/browser/picture_in_picture/picture_in_picture_service_impl.cc': [
+            ('      std::move(immersive_options), &session_remote, &window_s'
+              'ize);\n',
+             '      std::move(immersive_options), &session_remote, &window_s'
+              'ize);\n'
+              '  if (!weak_this) {\n'
+              '    return;\n'
+              '  }\n'),
+            ('  auto result = GetController().StartSession(\n',
+             '  base::WeakPtr<PictureInPictureServiceImpl> weak_this =\n'
+              '      weak_factory_.GetWeakPtr();\n'
+              '  auto result = GetController().StartSession(\n'),
+            ('void PictureInPictureServiceImpl::StartSessionInternal(\n',
+             'base::WeakPtr<PictureInPictureServiceImpl>\n'
+              'PictureInPictureServiceImpl::GetWeakPtr() {\n'
+              '  return weak_factory_.GetWeakPtr();\n'
+              '}\n'
+              '\n'
+              'void PictureInPictureServiceImpl::StartSessionInternal(\n'),
+            ('bool IsFrameActive(RenderFrameHost& rfh) {\n'
+              '  return !rfh.IsInactiveAndDisallowActivation(\n'
+              '      DisallowActivationReasonId::kPictureInPictureService);\n',
+             'bool IsFrameActive(RenderFrameHost& rfh) {\n'
+              '  auto& rfh_impl = static_cast<RenderFrameHostImpl&>(rfh);\n'
+              '  if (rfh_impl.IsInactiveAndDisallowActivation(\n'
+              '          DisallowActivationReasonId::kPictureInPictureService'
+              ')) {\n'
+              '    return false;\n'
+              '  }\n'
+              '\n'
+              '  if (!rfh_impl.IsActive() || !rfh_impl.IsRenderFrameLive() ||'
+              '\n'
+              '      rfh_impl.GetMainFrame()->document_associated_data().is_d'
+              'iscarded() ||\n'
+              '      rfh_impl.GetOutermostMainFrame()\n'
+              '          ->document_associated_data()\n'
+              '          .is_discarded()) {\n'
+              '    return false;\n'
+              '  }\n'
+              '\n'
+              '  WebContents* web_contents = WebContents::FromRenderFrameHost'
+              '(&rfh);\n'
+              '  return web_contents && !web_contents->IsBeingDestroyed();\n'),
+            ('#include "content/browser/picture_in_picture/video_picture_in_'
+              'picture_window_controller_impl.h"\n',
+             '#include "content/browser/picture_in_picture/video_picture_in_'
+              'picture_window_controller_impl.h"\n'
+              '#include "content/browser/renderer_host/document_associated_da'
+              'ta.h"\n'),
+            ('#include "base/functional/bind.h"\n',
+             '#include "base/functional/bind.h"\n'
+              '#include "base/memory/weak_ptr.h"\n'),
+        ],
+        'content/browser/picture_in_picture/picture_in_picture_service_impl.h': [
+            ('      immersive_confirmation_weak_factory_{this};\n',
+             '      immersive_confirmation_weak_factory_{this};\n'
+              '\n'
+              '  base::WeakPtrFactory<PictureInPictureServiceImpl> weak_facto'
+              'ry_{this};\n'),
+            (' private:\n',
+             '  base::WeakPtr<PictureInPictureServiceImpl> GetWeakPtr();\n'
+              '\n'
+              ' private:\n'),
+        ],
+        'content/browser/picture_in_picture/video_picture_in_picture_window_controller_impl.cc': [
+            ('    std::move(on_window_created_notify_observers_callback_).Ru'
+              'n();\n',
+             '    std::move(on_window_created_notify_observers_callback_).Ru'
+              'n();\n'
+              '    if (is_session_invalidated()) {\n'
+              '      return PictureInPictureResult::kNotSupported;\n'
+              '    }\n'),
+            ('  Show();\n',
+             '  Show();\n'
+              '  if (is_session_invalidated()) {\n'
+              '    return PictureInPictureResult::kNotSupported;\n'
+              '  }\n'),
+            ('  }\n'
+              '  DCHECK(window_) << "Picture in Picture requires a valid wind'
+              'ow.";\n',
+             '  }\n'),
+            ('            this);\n',
+             '            this);\n'
+              '    if (is_session_invalidated(/*require_window=*/false)) {\n'
+              '      return PictureInPictureResult::kNotSupported;\n'
+              '    }\n'
+              '    if (!window) {\n'
+              '      is_immersive_ = false;\n'
+              '      on_window_created_notify_observers_callback_.Reset();\n'
+              '      active_session_->Shutdown();\n'
+              '      if (weak_web_contents && active_session_.get() == expect'
+              'ed_session) {\n'
+              '        active_session_ = nullptr;\n'
+              '      }\n'
+              '      *session_remote = mojo::NullRemote();\n'
+              '      *window_size = gfx::Size();\n'
+              '      return PictureInPictureResult::kNotSupported;\n'
+              '    }\n'
+              '    window_ = std::move(window);\n'),
+            ('  if (!window_) {\n'
+              '    window_ =\n',
+             '  if (!window_) {\n'
+              '    auto window =\n'),
+            ('      session_remote->InitWithNewPipeAndPassReceiver(), std::m'
+              'ove(observer));\n',
+             '      session_remote->InitWithNewPipeAndPassReceiver(), std::m'
+              'ove(observer));\n'
+              '  const PictureInPictureSession* const expected_session = acti'
+              've_session_.get();\n'
+              '\n'
+              '  auto is_session_invalidated = [&](bool require_window = true'
+              ') {\n'
+              '    if (!weak_web_contents || web_contents()->IsBeingDestroyed'
+              '() ||\n'
+              '        !weak_service || active_session_.get() != expected_ses'
+              'sion ||\n'
+              '        (require_window && !window_)) {\n'
+              '      if (weak_web_contents && !active_session_) {\n'
+              '        on_window_created_notify_observers_callback_.Reset();\n'
+              '      }\n'
+              '      *session_remote = mojo::NullRemote();\n'
+              '      *window_size = gfx::Size();\n'
+              '      return true;\n'
+              '    }\n'
+              '    return false;\n'
+              '  };\n'),
+            ('  if (result != PictureInPictureResult::kSuccess) {\n'
+              '    is_immersive_ = false;\n',
+             '  if (result != PictureInPictureResult::kSuccess) {\n'
+              '    if (!active_session_) {\n'
+              '      is_immersive_ = false;\n'
+              '    } else if (active_session_.get() == previous_session) {\n'
+              '      is_immersive_ = was_immersive;\n'
+              '    }\n'),
+            ('    if (!weak_web_contents) {\n',
+             '    if (!weak_web_contents) {\n'
+              '      return PictureInPictureResult::kNotSupported;\n'
+              '    }\n'
+              '    if (!weak_service || web_contents()->IsBeingDestroyed()) {'
+              '\n'
+              '      if (!active_session_) {\n'
+              '        is_immersive_ = false;\n'
+              '        on_window_created_notify_observers_callback_.Reset();\n'
+              '        if (result == PictureInPictureResult::kSuccess &&\n'
+              '            !web_contents()->IsBeingDestroyed()) {\n'
+              '          GetWebContentsImpl()->ExitPictureInPicture();\n'
+              '        }\n'
+              '      } else if (active_session_.get() == previous_session) {\n'
+              '        is_immersive_ = was_immersive;\n'
+              '      }\n'),
+            ('                                 : delegate->IsPictureInPictur'
+              'eEnabled())) {\n'
+              '    base::WeakPtr<WebContents> weak_web_contents = web_content'
+              's()->GetWeakPtr();\n',
+             '                                 : delegate->IsPictureInPictur'
+              'eEnabled())) {\n'),
+            ('  is_immersive_ = immersive_options.has_value();\n',
+             '  const bool was_immersive = is_immersive_;\n'
+              '  const PictureInPictureSession* const previous_session = acti'
+              've_session_.get();\n'
+              '  base::WeakPtr<WebContents> weak_web_contents = web_contents('
+              ')->GetWeakPtr();\n'
+              '  base::WeakPtr<PictureInPictureServiceImpl> weak_service =\n'
+              '      service->GetWeakPtr();\n'
+              '\n'
+              '  is_immersive_ = immersive_options.has_value();\n'),
+            ('  window_->ShowInactive();\n',
+             '  window_->ShowInactive();\n'
+              '  if (!weak_web_contents || web_contents()->IsBeingDestroyed()'
+              ' ||\n'
+              '      !active_session_ || !window_) {\n'
+              '    return;\n'
+              '  }\n'),
+            ('  window_->ShowInactive();\n',
+             '  base::WeakPtr<WebContents> weak_web_contents = web_contents('
+              ')->GetWeakPtr();\n'
+              '  window_->ShowInactive();\n'),
+            ('#include "media/base/media_switches.h"\n',
+             '#include "media/base/media_switches.h"\n'
+              '#include "mojo/public/cpp/bindings/pending_remote.h"\n'),
+            ('#include "content/browser/picture_in_picture/document_picture_'
+              'in_picture_window_controller_impl.h"\n',
+             '#include "content/browser/picture_in_picture/document_picture_'
+              'in_picture_window_controller_impl.h"\n'
+              '#include "content/browser/picture_in_picture/picture_in_pictur'
+              'e_service_impl.h"\n'),
+        ],
+    },
+    '150a163542': {
+        'services/network/host_resolver.cc': [
+            ('  std::move(connection_shutdown_callback_).Run(this);\n'
+              '}\n'
+              '\n',
+             '  std::move(connection_shutdown_callback_).Run(this);\n'
+              '}\n'
+              '\n'
+              'void HostResolver::ClearRequests() {\n'
+              '  while (!requests_.empty()) {\n'
+              '    auto request_to_delete = requests_.extract(requests_.begin'
+              '());\n'
+              '  }\n'
+              '}\n'
+              '\n'),
+            ('\n'
+              '  requests_.clear();\n',
+             '\n'
+              '  ClearRequests();\n'),
+            ('  CHECK(found_request != requests_.end());\n'
+              '  requests_.erase(found_request);\n',
+             '  CHECK(found_request != requests_.end());\n'
+              '  auto request_to_delete = requests_.extract(found_request);\n'),
+            ('  receiver_.reset();\n',
+             '  receiver_.reset();\n'
+              '  ClearRequests();\n'),
+            ('#include <optional>\n',
+             '#include <memory>\n'
+              '#include <optional>\n'),
+        ],
+        'services/network/host_resolver.h': [
+            ('  void OnConnectionError();\n',
+             '  void OnConnectionError();\n'
+              '  void ClearRequests();\n'),
+        ],
+    },
+    '4c89c303e4': {
+        'media/mojo/clients/mojo_renderer.cc': [
+            ('  if (cdm_attached_cb_)\n',
+             '  if (track_change_cb_) {\n'
+              '    std::move(track_change_cb_).Run();\n'
+              '  }\n'
+              '\n'
+              '  if (cdm_attached_cb_)\n'),
+            ('  }\n'
+              '  if (!encountered_error_ && remote_renderer_.is_bound()) {\n'
+              '    StartPlayingFrom(time);\n'
+              '  }\n'
+              '  std::move(change_completed_cb).Run();\n',
+             '  }\n'
+              '  std::move(track_change_cb_).Run();\n'),
+            ('\n'
+              'void MojoRenderer::OnFlushedForTrackChange(\n'
+              '    DemuxerStream::Type track_type,\n'
+              '    DemuxerStream* enabled_track,\n'
+              '    base::TimeDelta time,\n'
+              '    base::OnceClosure change_completed_cb) {\n'
+              '  for (const auto& mojo_stream : streams_) {\n'
+              '    if (mojo_stream->type() == track_type) {\n'
+              '      mojo_stream->SetStream(enabled_track);\n'
+              '      break;\n',
+             '\n'
+              'void MojoRenderer::OnFlushedForTrackChange(DemuxerStream::Type'
+              ' track_type,\n'
+              '                                           DemuxerStream* enab'
+              'led_track,\n'
+              '                                           base::TimeDelta tim'
+              'e) {\n'
+              '  DVLOG(1) << __func__;\n'
+              '  CHECK(task_runner_->RunsTasksInCurrentSequence());\n'
+              '  CHECK(track_change_cb_);\n'
+              '\n'
+              '  if (!encountered_error_) {\n'
+              '    for (const auto& mojo_stream : streams_) {\n'
+              '      if (mojo_stream && mojo_stream->type() == track_type) {\n'
+              '        mojo_stream->SetStream(enabled_track);\n'
+              '        break;\n'
+              '      }\n'
+              '    }\n'
+              '    if (remote_renderer_.is_bound()) {\n'
+              '      StartPlayingFrom(time);\n'),
+            ('  target_mojo_stream->PrepareForTrackChange();\n'
+              '  Flush(base::BindOnce(&MojoRenderer::OnFlushedForTrackChange,'
+              '\n'
+              '                       base::Unretained(this), track_type,\n'
+              '                       base::Unretained(enabled_track), GetMed'
+              'iaTime(),\n'
+              '                       std::move(change_completed_cb)));\n',
+             '  target_mojo_stream->PrepareForTrackChange();\n'
+              '  {\n'
+              '    base::AutoLock auto_lock(lock_);\n'
+              '    if (media_time_interpolator_.interpolating()) {\n'
+              '      media_time_interpolator_.StopInterpolating();\n'
+              '    }\n'
+              '  }\n'
+              '\n'
+              '  track_change_cb_ = std::move(change_completed_cb);\n'
+              '  remote_renderer_->Flush(base::BindOnce(\n'
+              '      &MojoRenderer::OnFlushedForTrackChange, base::Unretained'
+              '(this),\n'
+              '      track_type, base::Unretained(enabled_track), GetMediaTim'
+              'e()));\n'),
+            ('  target_mojo_stream->PrepareForTrackChange();\n',
+             '  CHECK(!flush_cb_);\n'
+              '  CHECK(!track_change_cb_);\n'
+              '\n'
+              '  target_mojo_stream->PrepareForTrackChange();\n'),
+            ('  for (const auto& mojo_stream : streams_) {\n'
+              '    if (mojo_stream->type() == track_type) {\n',
+             '  for (const auto& mojo_stream : streams_) {\n'
+              '    if (mojo_stream && mojo_stream->type() == track_type) {\n'),
+            ('  MojoDemuxerStreamImpl* target_mojo_stream = nullptr;\n',
+             '  if (encountered_error_ || !remote_renderer_.is_bound()) {\n'
+              '    std::move(change_completed_cb).Run();\n'
+              '    return;\n'
+              '  }\n'
+              '\n'
+              '  MojoDemuxerStreamImpl* target_mojo_stream = nullptr;\n'),
+            ('  DCHECK(!flush_cb_);\n',
+             '  DCHECK(!flush_cb_);\n'
+              '  CHECK(!track_change_cb_);\n'),
+            ('#include "base/feature_list.h"\n',
+             '#include "base/check.h"\n'
+              '#include "base/feature_list.h"\n'),
+        ],
+        'media/mojo/clients/mojo_renderer.h': [
+            ('  base::OnceClosure flush_cb_;\n',
+             '  base::OnceClosure flush_cb_;\n'
+              '  base::OnceClosure track_change_cb_;\n'),
+            ('                               DemuxerStream* enabled_track,\n'
+              '                               base::TimeDelta time,\n'
+              '                               base::OnceClosure change_comple'
+              'ted_cb);\n',
+             '                               DemuxerStream* enabled_track,\n'
+              '                               base::TimeDelta time);\n'),
+        ],
+    },
+    'a1e52d7212': {
+        'third_party/blink/renderer/core/messaging/message_port.cc': [
+            ('  msg.user_activation = PostMessageHelper::CreateUserActivatio'
+              'nSnapshot(\n',
+             '\n'
+              '  if (!IsEntangled()) {\n'
+              '    return;\n'
+              '  }\n'
+              '\n'
+              '  msg.user_activation = PostMessageHelper::CreateUserActivatio'
+              'nSnapshot(\n'),
+        ],
+        'third_party/blink/renderer/core/workers/dedicated_worker.cc': [
+            ('  transferable_message.user_activation =\n',
+             '\n'
+              '  if (!GetExecutionContext()) {\n'
+              '    return;\n'
+              '  }\n'
+              '\n'
+              '  transferable_message.sender_origin =\n'
+              '      GetExecutionContext()->GetSecurityOrigin()->IsolatedCopy'
+              '();\n'
+              '  transferable_message.user_activation =\n'),
+            ('  transferable_message.message = serialized_message;\n'
+              '  transferable_message.sender_origin =\n'
+              '      GetExecutionContext()->GetSecurityOrigin()->IsolatedCopy'
+              '();\n',
+             '  transferable_message.message = serialized_message;\n'),
+        ],
+        'third_party/blink/renderer/modules/service_worker/service_worker.cc': [
+            ('    return;\n'
+              '\n',
+             '    return;\n'
+              '\n'
+              '  if (!GetExecutionContext()) {\n'
+              '    return;\n'
+              '  }\n'
+              '\n'
+              '  msg.sender_origin =\n'
+              '      GetExecutionContext()->GetSecurityOrigin()->IsolatedCopy'
+              '();\n'
+              '\n'),
+            ('  msg.message = serialized_message;\n'
+              '  msg.sender_origin =\n'
+              '      GetExecutionContext()->GetSecurityOrigin()->IsolatedCopy'
+              '();\n',
+             '  msg.message = serialized_message;\n'),
+        ],
+    },
+    'f968707932': {
+        'third_party/blink/renderer/platform/graphics/filters/fe_displacement_map.cc': [
+            ('      InputEffect(1), OperatingInterpolationSpace());\n',
+             '      InputEffect(1), OperatingInterpolationSpace());\n'
+              '  const SourceGraphic* source = GetFilter()->GetSourceGraphic('
+              ');\n'
+              '  if (source->OriginTainted() || source->ContainsBackdrop()) {'
+              '\n'
+              '    displ = sk_make_sp<ComposePaintFilter>(\n'
+              '        std::move(displ),\n'
+              '        sk_make_sp<XfermodePaintFilter>(SkBlendMode::kClear, n'
+              'ullptr, nullptr));\n'
+              '  }\n'),
+            ('#include "third_party/blink/renderer/platform/graphics/filters'
+              '/paint_filter_builder.h"\n',
+             '#include "third_party/blink/renderer/platform/graphics/filters'
+              '/paint_filter_builder.h"\n'
+              '#include "third_party/blink/renderer/platform/graphics/filters'
+              '/source_graphic.h"\n'),
+        ],
+    },
+    'd9756203d0': {
+        'media/gfx/paint_canvas_video_renderer.cc': [
+            ('  if (params.acquire_texture_backing && cache_->texture_backin'
+              'g) {\n',
+             '  if (params.is_read_back_disallowed) {\n'
+              '    image = cc::PaintImageBuilder::WithCopy(image)\n'
+              '                .set_is_read_back_disallowed(true)\n'
+              '                .TakePaintImage();\n'
+              '  }\n'
+              '\n'
+              '  if (params.acquire_texture_backing && cache_->texture_backin'
+              'g) {\n'),
+        ],
+        'media/gfx/paint_canvas_video_renderer.h': [
+            ('    bool acquire_texture_backing = false;\n',
+             '    bool acquire_texture_backing = false;\n'
+              '    bool is_read_back_disallowed = false;\n'),
+        ],
+        'third_party/blink/renderer/modules/mediastream/web_media_player_ms.cc': [
+            ('  paint_params.acquire_texture_backing = acquire_texture_backi'
+              'ng;\n',
+             '  paint_params.acquire_texture_backing = acquire_texture_backi'
+              'ng;\n'
+              '  paint_params.is_read_back_disallowed = WouldTaintOrigin();\n'),
+        ],
+        'third_party/blink/renderer/platform/media/web_media_player_impl.cc': [
+            ('  paint_params.acquire_texture_backing = acquire_texture_backi'
+              'ng;\n',
+             '  paint_params.acquire_texture_backing = acquire_texture_backi'
+              'ng;\n'
+              '  paint_params.is_read_back_disallowed = WouldTaintOrigin();\n'),
+        ],
+    },
+    '613dae95ad': {
+        'third_party/blink/renderer/core/css/style_rule_import.cc': [
+            ('        cached_style_sheet->GetResponse().IsCorsSameOrigin(),\n'
+              '        Referrer(cached_style_sheet->GetResponse().ResponseUrl'
+              '(),\n'
+              '                 cached_style_sheet->GetReferrerPolicy()),\n',
+             '        cached_style_sheet->GetResponse().IsCorsSameOrigin(),\n'
+              '        cached_style_sheet->GetReferrer(),\n'),
+        ],
+        'third_party/blink/renderer/core/dom/processing_instruction.cc': [
+            ('        style_resource->GetResponse().IsCorsSameOrigin(),\n'
+              '        Referrer(style_resource->GetResponse().ResponseUrl(),\n'
+              '                 style_resource->GetReferrerPolicy()),\n'
+              '        style_resource->Encoding());\n',
+             '        style_resource->GetResponse().IsCorsSameOrigin(),\n'
+              '        style_resource->GetReferrer(), style_resource->Encodin'
+              'g());\n'),
+        ],
+        'third_party/blink/renderer/core/html/link_style.cc': [
+            ('      cached_style_sheet->GetResponse().IsCorsSameOrigin(),\n'
+              '      Referrer(cached_style_sheet->GetResponse().ResponseUrl()'
+              ',\n'
+              '               cached_style_sheet->GetReferrerPolicy()),\n'
+              '      cached_style_sheet->Encoding());\n',
+             '      cached_style_sheet->GetResponse().IsCorsSameOrigin(),\n'
+              '      cached_style_sheet->GetReferrer(), cached_style_sheet->E'
+              'ncoding());\n'),
+        ],
+        'third_party/blink/renderer/core/loader/resource/css_style_sheet_resource.cc': [
+            ('  }\n'
+              '  return referrer_policy;\n',
+             '  }\n'
+              '  const KURL referrer_url =\n'
+              '      GetResponse().IsCorsSameOrigin() ? GetResponse().Respons'
+              'eUrl() : Url();\n'
+              '  return Referrer(referrer_url, referrer_policy);\n'),
+            ('\n'
+              'network::mojom::ReferrerPolicy CSSStyleSheetResource::GetRefer'
+              'rerPolicy()\n'
+              '    const {\n',
+             '\n'
+              'Referrer CSSStyleSheetResource::GetReferrer() const {\n'),
+        ],
+        'third_party/blink/renderer/core/loader/resource/css_style_sheet_resource.h': [
+            ('  void SaveParsedStyleSheet(StyleSheetContents*);\n'
+              '  network::mojom::ReferrerPolicy GetReferrerPolicy() const;\n',
+             '  void SaveParsedStyleSheet(StyleSheetContents*);\n'
+              '  Referrer GetReferrer() const;\n'),
+            ('#include "third_party/blink/renderer/platform/loader/fetch/tex'
+              't_resource_decoder_options.h"\n',
+             '#include "third_party/blink/renderer/platform/loader/fetch/tex'
+              't_resource_decoder_options.h"\n'
+              '#include "third_party/blink/renderer/platform/weborigin/referr'
+              'er.h"\n'),
+        ],
+    },
+    '284568ce54': {
+        'services/network/public/cpp/orb/orb_sniffers.cc': [
+            ('\n'
+              '  data = StripUtf8Bom(data);\n'
+              '  SniffingResult has_parser_breaker = MatchesSignature(\n'
+              '      data, kScriptBreakingPrefixes, base::CompareCase::SENSIT'
+              'IVE);\n',
+             '\n'
+              '  SniffingResult has_parser_breaker =\n'
+              '      MatchesSignature(TrimLeadingWhitespace(StripUtf8Bom(data'
+              ')),\n'
+              '                       kScriptBreakingPrefixes, base::CompareC'
+              'ase::SENSITIVE);\n'),
+        ],
+        'services/network/public/cpp/orb/orb_sniffers.rs': [
+            ('\n'
+              '    let data = strip_utf8_bom(data);\n'
+              '    match matches_signature(data, SCRIPT_BREAKING_PREFIXES, Co'
+              'mpareCase::Sensitive) {\n',
+             '\n'
+              '    match matches_signature(\n'
+              '        strip_utf8_bom(data).trim_ascii_start(),\n'
+              '        SCRIPT_BREAKING_PREFIXES,\n'
+              '        CompareCase::Sensitive,\n'
+              '    ) {\n'),
+        ],
+    },
+    'a08f9e4494': {
+        'services/network/cors/cors_url_loader.cc': [
+            ('  last_response_url_ = redirect_info.new_url;\n',
+             '  should_strip_authorization_on_redirect_ =\n'
+              '      request_.mode != mojom::RequestMode::kNavigate &&\n'
+              '      (request_.headers.HasHeader(net::HttpRequestHeaders::kAu'
+              'thorization) ||\n'
+              '       request_.cors_exempt_headers.HasHeader(\n'
+              '           net::HttpRequestHeaders::kAuthorization)) &&\n'
+              '      !url::IsSameOriginWith(last_response_url_, redirect_info'
+              '.new_url) &&\n'
+              '      base::FeatureList::IsEnabled(\n'
+              '          features::kStripAuthorizationOnCrossOriginRedirect);'
+              '\n'
+              '  last_response_url_ = redirect_info.new_url;\n'),
+            ('  if (ContainsUserAgentHeaderName(headers_update_params.remove'
+              'd_headers) &&\n'
+              '      !headers_update_params.modified_headers.HasHeader(\n',
+             '  if (ContainsHeaderName(headers_update_params.removed_headers'
+              ',\n'
+              '                         net::HttpRequestHeaders::kUserAgent) '
+              '&&\n'
+              '      !headers_update_params.modified_headers.HasHeader(\n'),
+            ('  for (const auto& name : headers_update_params.removed_header'
+              's) {\n',
+             '\n'
+              '  if (should_strip_authorization &&\n'
+              '      !ContainsHeaderName(headers_update_params.removed_header'
+              's,\n'
+              '                          net::HttpRequestHeaders::kAuthorizat'
+              'ion)) {\n'
+              '    headers_update_params.removed_headers.push_back(\n'
+              '        net::HttpRequestHeaders::kAuthorization);\n'
+              '  }\n'
+              '  for (const auto& name : headers_update_params.removed_header'
+              's) {\n'),
+            ('  deferred_redirect_url_.reset();\n',
+             '  deferred_redirect_url_.reset();\n'
+              '  const bool should_strip_authorization =\n'
+              '      std::exchange(should_strip_authorization_on_redirect_, f'
+              'alse);\n'),
+            ('#include "services/network/url_loader_util.h"\n',
+             '#include "services/network/url_loader_util.h"\n'
+              '#include "url/origin.h"\n'),
+            ('#include "base/debug/crash_logging.h"\n',
+             '#include "base/debug/crash_logging.h"\n'
+              '#include "base/feature_list.h"\n'),
+            ('#include <utility>\n',
+             '#include <utility>\n'
+              '#include <vector>\n'),
+            ('#include <sstream>\n',
+             '#include <sstream>\n'
+              '#include <string>\n'),
+        ],
+        'services/network/cors/cors_url_loader.h': [
+            ('  std::unique_ptr<GURL> deferred_redirect_url_;\n'
+              '\n',
+             '  std::unique_ptr<GURL> deferred_redirect_url_;\n'
+              '\n'
+              '  bool should_strip_authorization_on_redirect_ = false;\n'
+              '\n'),
+        ],
+        'services/network/public/cpp/features.cc': [
+            ('BASE_FEATURE(kAvoidCorsURLLoaderRestartOnRedirect,\n',
+             'BASE_FEATURE(kStripAuthorizationOnCrossOriginRedirect,\n'
+              '             base::FEATURE_ENABLED_BY_DEFAULT);\n'
+              '\n'
+              'BASE_FEATURE(kAvoidCorsURLLoaderRestartOnRedirect,\n'),
+        ],
+        'services/network/public/cpp/features.h': [
+            ('BASE_DECLARE_FEATURE(kUpdateRequestForCorsRedirect);\n',
+             'BASE_DECLARE_FEATURE(kUpdateRequestForCorsRedirect);\n'
+              '\n'
+              'COMPONENT_EXPORT(NETWORK_CPP_FLAGS_AND_SWITCHES)\n'
+              'BASE_DECLARE_FEATURE(kStripAuthorizationOnCrossOriginRedirect)'
+              ';\n'),
+        ],
+        'services/network/public/cpp/header_util.cc': [
+            ('\n'
+              'bool ContainsUserAgentHeaderName(base::span<const std::string>'
+              ' header_names) {\n'
+              '  return std::ranges::any_of(header_names, [](const std::strin'
+              'g& name) {\n'
+              '    return base::EqualsCaseInsensitiveASCII(\n'
+              '        name, net::HttpRequestHeaders::kUserAgent);\n'
+              '  });\n',
+             '\n'
+              'bool ContainsHeaderName(base::span<const std::string> header_n'
+              'ames,\n'
+              '                        std::string_view header_name) {\n'
+              '  return std::ranges::any_of(\n'
+              '      header_names, [header_name](const std::string& name) {\n'
+              '        return base::EqualsCaseInsensitiveASCII(name, header_n'
+              'ame);\n'
+              '      });\n'),
+            ('#include <string>\n',
+             '#include <string>\n'
+              '#include <string_view>\n'),
+        ],
+        'services/network/public/cpp/header_util.h': [
+            ('COMPONENT_EXPORT(NETWORK_CPP)\n'
+              'bool ContainsUserAgentHeaderName(base::span<const std::string>'
+              ' header_names);\n',
+             'COMPONENT_EXPORT(NETWORK_CPP)\n'
+              'bool ContainsHeaderName(base::span<const std::string> header_n'
+              'ames,\n'
+              '                        std::string_view header_name);\n'),
+            ('                            std::string* out_forbidden_header_'
+              'name = nullptr);\n'
+              '\n',
+             'COMPONENT_EXPORT(NETWORK_CPP)\n',
+             '                            std::string* out_forbidden_header_'
+              'name = nullptr);\n'
+              '\n'
+              'COMPONENT_EXPORT(NETWORK_CPP)\n'),
+        ],
+    },
+    '0122c40c1c': {
+        'services/network/p2p/socket_tcp.cc': [
+            ('        !net::IsPortAllowedForScheme(remote_address.ip_address'
+              '.port(), "stun");\n'
+              '    if (is_restricted_port) {\n',
+             '        !net::IsPortAllowedForScheme(remote_address.ip_address'
+              '.port(), "stun");\n'
+              '    if (is_restricted_port || !IsValidRemoteAddress(remote_add'
+              'ress)) {\n'),
+            ('          type == P2P_SOCKET_STUN_SSLTCP_CLIENT);\n',
+             '          type == P2P_SOCKET_STUN_SSLTCP_CLIENT);\n'
+              '}\n'
+              '\n'
+              'bool IsValidRemoteAddress(const P2PHostAndIPEndPoint& remote_a'
+              'ddress) {\n'
+              '  if (remote_address.hostname.empty()) {\n'
+              '    return !remote_address.ip_address.address().empty();\n'
+              '  }\n'
+              '  url::CanonHostInfo host_info;\n'
+              '  const std::string canonical_host = net::CanonicalizeHostSupp'
+              'ortsBareIPV6(\n'
+              '      remote_address.hostname, &host_info);\n'
+              '  return host_info.IsIPAddress() ||\n'
+              '         (host_info.family == url::CanonHostInfo::NEUTRAL &&\n'
+              '          net::IsCanonicalizedHostCompliant(canonical_host));\n'),
+            ('#include "url/gurl.h"\n',
+             '#include "url/gurl.h"\n'
+              '#include "url/url_canon.h"\n'),
+            ('#include "net/base/port_util.h"\n',
+             '#include "net/base/port_util.h"\n'
+              '#include "net/base/url_util.h"\n'),
+            ('#include <utility>\n',
+             '#include <string>\n'
+              '#include <utility>\n'),
+        ],
+    },
+    '0d6ec99bf7': {
+        'content/browser/renderer_host/ipc_utils.cc': [
+            ('  if (!IsValidRendererDisposition(params.disposition)) {\n'
+              '    bad_message::ReceivedBadMessage(\n',
+             '  if (!kValidCreateNewWindowDispositions.Has(params.dispositio'
+              'n)) {\n'
+              '    bad_message::ReceivedBadMessage(\n'),
+            ('  if (!IsValidRendererDisposition(params->disposition)) {\n'
+              '    bad_message::ReceivedBadMessage(\n',
+             '  if (!kValidOpenURLDispositions.Has(params->disposition)) {\n'
+              '    bad_message::ReceivedBadMessage(\n'),
+            ('namespace {\n'
+              '\n',
+             '      return false;\n'
+              '  }\n'
+              '}\n',
+             'namespace {\n'
+              '\n'
+              'using DispositionSet = base::EnumSet<ui::mojom::WindowOpenDisp'
+              'osition>;\n'
+              '\n'
+              '\n'
+              'constexpr DispositionSet kValidCreateNewWindowDispositions = {'
+              '\n'
+              '    ui::mojom::WindowOpenDisposition::kNewForegroundTab,\n'
+              '    ui::mojom::WindowOpenDisposition::kNewBackgroundTab,\n'
+              '    ui::mojom::WindowOpenDisposition::kNewPopup,\n'
+              '    ui::mojom::WindowOpenDisposition::kNewWindow,\n'
+              '    ui::mojom::WindowOpenDisposition::kNewPictureInPicture,\n'
+              '    ui::mojom::WindowOpenDisposition::kNewSplitView,\n'
+              '};\n'
+              '\n'
+              'constexpr DispositionSet kValidOpenURLDispositions = base::Uni'
+              'on(\n'
+              '    kValidCreateNewWindowDispositions,\n'
+              '    DispositionSet({ui::mojom::WindowOpenDisposition::kCurrent'
+              'Tab,\n'
+              '                    ui::mojom::WindowOpenDisposition::kSaveToD'
+              'isk}));\n'),
+            ('#include "base/debug/crash_logging.h"\n',
+             '#include "base/containers/enum_set.h"\n'
+              '#include "base/debug/crash_logging.h"\n'),
+        ],
+        'content/browser/renderer_host/ipc_utils.h': [
+            ('bool VerifyOpenURLParams(RenderFrameHostImpl* current_rfh,\n'
+              '                         RenderProcessHost* process,\n'
+              '                         const blink::mojom::OpenURLParamsPtr&'
+              ' params,\n'
+              '                         GURL* out_validated_url,\n'
+              '                         scoped_refptr<network::SharedURLLoade'
+              'rFactory>*\n'
+              '                             out_blob_url_loader_factory);\n'
+              '\n',
+             'CONTENT_EXPORT bool VerifyOpenURLParams(\n'
+              '    RenderFrameHostImpl* current_rfh,\n'
+              '    RenderProcessHost* process,\n'
+              '    const blink::mojom::OpenURLParamsPtr& params,\n'
+              '    GURL* out_validated_url,\n'
+              '    scoped_refptr<network::SharedURLLoaderFactory>*\n'
+              '        out_blob_url_loader_factory);\n'
+              '\n'),
+        ],
+    },
+    'c0b903ad9e': {
+        'components/services/storage/dom_storage/session_storage_impl.cc': [
+            ('  }\n'
+              '\n'
+              '  CHECK_EQ(connection_state_, CONNECTION_FINISHED);\n',
+             '  }\n'),
+            ('      return;\n'
+              '    }\n'
+              '  }\n'
+              '\n',
+             '      return;\n'
+              '    }\n'
+              '    return;\n'
+              '  }\n'
+              '\n'),
+            ('  auto it = namespaces_.find(new_namespace_id);\n'
+              '  if (it != namespaces_.end()) {\n'
+              '    found = true;\n'
+              '    if (it->second->IsPopulated()) {\n',
+             '      receiver_.ReportBadMessage("Cannot clone to already popu'
+              'lated namespace");\n'
+              '      return;\n',
+             '  auto it = namespaces_.find(new_namespace_id);\n'
+              '  const bool found = it != namespaces_.end();\n'
+              '  if ((found && it->second->IsPopulated()) ||\n'
+              '      source_namespace_id == new_namespace_id ||\n'
+              '      HasExistingMetadata(metadata_, new_namespace_id)) {\n'
+              '    if (mojo::IsInMessageDispatch()) {\n'
+              '      mojo::ReportBadMessage("Cannot clone to already populate'
+              'd namespace");\n'),
+            ('    const SessionStorageNamespaceImpl::StorageKeyAreas& clone_'
+              'from_areas) {\n'
+              '  bool found = false;\n',
+             '    const SessionStorageNamespaceImpl::StorageKeyAreas& clone_'
+              'from_areas) {\n'
+              '  CHECK_EQ(connection_state_, CONNECTION_FINISHED);\n'
+              '\n'),
+            ('  if (namespaces_.find(clone_to_namespace_id) != namespaces_.e'
+              'nd()) {\n',
+             '    DCHECK_NE(clone_type, mojom::SessionStorageCloneType::kImm'
+              'ediate);\n',
+             '  if (namespaces_.find(clone_to_namespace_id) != namespaces_.e'
+              'nd()) {\n'),
+            ('\n'
+              '  if (namespaces_.find(clone_to_namespace_id) != namespaces_.e'
+              'nd()) {\n',
+             '\n'
+              '  const bool clone_to_exists = namespaces_.contains(clone_to_n'
+              'amespace_id);\n'
+              '  if (clone_from_namespace_id == clone_to_namespace_id ||\n'
+              '      (clone_to_exists\n'
+              '           ? clone_type == mojom::SessionStorageCloneType::kIm'
+              'mediate\n'
+              '           : HasExistingMetadata(metadata_, clone_to_namespace'
+              '_id))) {\n'
+              '    if (mojo::IsInMessageDispatch()) {\n'
+              '      receiver_.ReportBadMessage("Cannot clone to already popu'
+              'lated namespace");\n'
+              '    }\n'
+              '    return;\n'
+              '  }\n'
+              '\n'
+              '  if (clone_to_exists) {\n'),
+            ('#endif\n',
+             '#endif\n'
+              '\n'
+              'bool HasExistingMetadata(const SessionStorageMetadata& metadat'
+              'a,\n'
+              '                         const std::string& namespace_id) {\n'
+              '  auto it = metadata.namespace_storage_key_map().find(namespac'
+              'e_id);\n'
+              '  return it != metadata.namespace_storage_key_map().end() &&\n'
+              '         !it->second.empty();\n'
+              '}\n'),
+            ('#include "mojo/public/cpp/bindings/callback_helpers.h"\n',
+             '#include "mojo/public/cpp/bindings/callback_helpers.h"\n'
+              '#include "mojo/public/cpp/bindings/message.h"\n'),
+        ],
+        'components/services/storage/dom_storage/session_storage_metadata.cc': [
+            ('  for (const auto& storage_key_map_pair : source_storage_keys)'
+              ' {\n'
+              '    destination_storage_keys.emplace(\n'
+              '        std::piecewise_construct,\n'
+              '        std::forward_as_tuple(storage_key_map_pair.first),\n'
+              '        std::forward_as_tuple(storage_key_map_pair.second));\n',
+             '  for (const auto& storage_key_map_pair : source_storage_keys)'
+              ' {\n'
+              '    CHECK(destination_storage_keys\n'
+              '              .emplace(std::piecewise_construct,\n'
+              '                       std::forward_as_tuple(storage_key_map_p'
+              'air.first),\n'
+              '                       std::forward_as_tuple(storage_key_map_p'
+              'air.second))\n'
+              '              .second);\n'),
+            ('      << "The destination already has data.";\n',
+             '      << "The destination already has data.";\n'
+              '  CHECK(source_namespace != destination_namespace);\n'),
+            ('      destination_storage_keys = destination_namespace->second'
+              ';\n'
+              '  DCHECK_EQ(0ul, destination_storage_keys.size())\n',
+             '      destination_storage_keys = destination_namespace->second'
+              ';\n'
+              '  CHECK(destination_storage_keys.empty())\n'),
+        ],
+    },
+    'a0c38d61a6': {
+        'third_party/libxml/src/HTMLtree.c': [
+            ('            replSize = 5;\n',
+             '            replSize = 5;\n'
+              "        } else if (c == '<') {\n"
+              '            repl = "&lt;";\n'
+              '            replSize = 4;\n'
+              '        } else {\n'
+              '            repl = "&gt;";\n'
+              '            replSize = 4;\n'),
+            ('            replSize = 6;\n'
+              '        } else {\n',
+             '            replSize = 6;\n'
+              "        } else if (c == '&') {\n"),
+            ('\n'
+              '        while ((c > 0x20) && (c < 0x7F) && (c != \'"\') && (c !='
+              " '&')) {\n",
+             '\n'
+              '        while ((c > 0x20) && (c < 0x7F) &&\n'
+              '               (c != \'"\') && (c != \'&\') && (c != \'<\') && (c !='
+              " '>')) {\n"),
+        ],
+    },
+    'a58878f327': {
+        'third_party/libxml/src/HTMLtree.c': [
+            ('            }\n'
+              '\n'
+              '            isRaw = 0;\n',
+             '            }\n'),
+            ('            } else {\n'
+              '                xmlSerializeText(buf, cur->content, SIZE_MAX, '
+              'XML_ESCAPE_HTML);\n',
+             '            } else {\n'
+              '                int isRaw = 0;\n'
+              '\n'
+              '                if ((parent != NULL) &&\n'
+              '                    (parent->type == XML_ELEMENT_NODE) &&\n'
+              '                    (parent->ns == NULL)) {\n'
+              '                    info = htmlTagLookup(parent->name);\n'
+              '                    if ((info != NULL) && (info->dataMode >= D'
+              'ATA_RAWTEXT))\n'
+              '                        isRaw = 1;\n'
+              '                }\n'
+              '\n'
+              '                if (isRaw) {\n'
+              '                    xmlOutputBufferWriteString(buf, (const cha'
+              'r *)cur->content);\n'
+              '                } else {\n'
+              '                    xmlSerializeText(buf, cur->content, SIZE_M'
+              'AX,\n'
+              '                                     XML_ESCAPE_HTML);\n'
+              '                }\n'),
+            ('                break;\n'
+              '            if ((cur->name == (const xmlChar *)xmlStringTextNo'
+              'enc) ||\n'
+              '                (isRaw)) {\n',
+             '                break;\n'
+              '            if (cur->name == (const xmlChar *)xmlStringTextNoe'
+              'nc) {\n'),
+            ('\n'
+              '                if ((info != NULL) && (info->dataMode >= DATA_'
+              'RAWTEXT))\n'
+              '                    isRaw = 1;\n'
+              '\n',
+             '\n'),
+            ('    const htmlElemDesc * info;\n'
+              '    int isRaw = 0;\n',
+             '    const htmlElemDesc * info;\n'),
+        ],
+    },
+    'cde45b4155': {
+        'net/http/http_cache.cc': [
+            ('  if (!(transaction->mode() & Transaction::WRITE)) {\n'
+              '    return false;\n'
+              '  }\n'
+              '\n',
+             '  if (!is_match) {\n'
+              '    return (!writers_ || writers_->IsEmpty()) && done_headers_'
+              'queue_.empty() &&\n'
+              '           readers_.empty();\n'
+              '  }\n'
+              '\n'
+              '  return true;\n',
+             '  if (!(transaction->mode() & Transaction::WRITE)) {\n'
+              '    return false;\n'
+              '  }\n'
+              '\n'
+              '  return (!writers_ || writers_->IsEmpty()) && done_headers_qu'
+              'eue_.empty() &&\n'
+              '         readers_.empty();\n'),
+            ('    Transaction* transaction,\n'
+              '    bool is_partial,\n'
+              '    bool is_match) const {\n',
+             '    Transaction* transaction,\n'
+              '    bool is_partial) const {\n'),
+        ],
+        'net/http/http_cache.h': [
+            ('    bool CanTransactionWriteResponseHeaders(Transaction* trans'
+              'action,\n'
+              '                                            bool is_partial,\n'
+              '                                            bool is_match) con'
+              'st;\n',
+             '    bool CanTransactionWriteResponseHeaders(Transaction* trans'
+              'action,\n'
+              '                                            bool is_partial) c'
+              'onst;\n'),
+        ],
+        'net/http/http_cache_transaction.cc': [
+            ('  bool is_match = response_.headers->response_code() == HTTP_N'
+              'OT_MODIFIED;\n'
+              '  if (entry_ && !entry_->CanTransactionWriteResponseHeaders(\n'
+              '                    this, partial_ != nullptr, is_match)) {\n'
+              '    done_headers_create_new_entry_ = true;\n',
+             '  if (entry_ &&\n'
+              '      !entry_->CanTransactionWriteResponseHeaders(this, partia'
+              'l_ != nullptr)) {\n'
+              '    done_headers_create_new_entry_ = true;\n'),
+            ('                      track_for_state_change_);\n'
+              '  DCHECK(response_.headers);\n',
+             '                      track_for_state_change_);\n'
+              '  DCHECK(response_.headers);\n'
+              '  DCHECK_NE(response_.headers->response_code(), HTTP_NOT_MODIF'
+              'IED);\n'),
+            ('  if (handling_206_ && !CanResume(false)) {\n',
+             '  if (response_.headers->response_code() == HTTP_NOT_MODIFIED)'
+              ' {\n'
+              '    const bool keep_entry =\n'
+              '        entry_ &&\n'
+              '        !entry_->CanTransactionWriteResponseHeaders(this, part'
+              'ial_ != nullptr);\n'
+              '    DoneWithEntry(keep_entry);\n'
+              '    new_response_ = nullptr;\n'
+              '    TransitionToState(STATE_FINISH_HEADERS);\n'
+              '    return OK;\n'
+              '  }\n'
+              '\n'
+              '  if (handling_206_ && !CanResume(false)) {\n'),
+            ('  DCHECK_NE(response_.headers->response_code(), HTTP_NOT_MODIF'
+              'IED);\n'
+              '  DCHECK(entry_->CanTransactionWriteResponseHeaders(this, part'
+              'ial_ != nullptr,\n'
+              '                                                    false));\n',
+             '  DCHECK_NE(response_.headers->response_code(), HTTP_NOT_MODIF'
+              'IED);\n'
+              '  DCHECK(entry_->CanTransactionWriteResponseHeaders(this, part'
+              'ial_ != nullptr));\n'),
+        ],
+    },
+    'bb38f7977d': {
+        'base/synchronization/waitable_event_apple.cc': [
+            ('  MACH_CHECK(kr == KERN_SUCCESS || kr == MACH_SEND_TIMED_OUT, '
+              'kr) << "mach_msg";\n',
+             '  MACH_CHECK(kr == KERN_SUCCESS || kr == MACH_SEND_TIMED_OUT, '
+              'kr) << "mach_msg";\n'
+              '  if (kr == MACH_SEND_TIMED_OUT) {\n'
+              '    mach_msg_destroy(&msg.header);\n'
+              '  }\n'),
+            ('  options.flags = MPO_INSERT_SEND_RIGHT;\n',
+             '  options.flags = MPO_INSERT_SEND_RIGHT;\n'
+              '  options.flags |= MPO_QLIMIT;\n'),
+        ],
+    },
+    '15806bcf6a': {
+        'content/browser/renderer_host/navigation_request.cc': [
+            ('  SetState(WILL_FAIL_REQUEST);\n'
+              '  processing_navigation_throttle_ = false;\n',
+             '  pending_entry_ref_.reset();\n',
+             '  SetState(WILL_FAIL_REQUEST);\n'
+              '  processing_navigation_throttle_ = false;\n'
+              '\n'
+              '  base::WeakPtr<NavigationRequest> weak_self = weak_factory_.G'
+              'etWeakPtr();\n'
+              '  pending_entry_ref_.reset();\n'
+              '  if (!weak_self) {\n'
+              '    return;\n'
+              '  }\n'),
+        ],
+    },
+}
+
+for files in LATER.values():
+    for name, edits in files.items():
+        CUTS.setdefault(name, []).extend(edits)
 
 
 def cut(text, edit):

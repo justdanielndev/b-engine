@@ -68,9 +68,12 @@ std::string Written(const std::vector<Chip::Key>& keys, bool whole) {
                               .Set("name", key.name)
                               .Set("full", key.full)
                               .Set("made", key.made.InSecondsFSinceUnixEpoch())
-                              .Set("hidden", key.hidden);
-    if (whole) {
-      one.Set("user", Coded(key.user));
+                              .Set("hidden", key.hidden)
+                              .Set("given", key.given)
+                              .Set("checked", key.checked)
+                              .Set("synced", key.synced)
+                              .Set("user", Coded(key.user));
+    if (whole || key.synced) {
       one.Set("sealed", Coded(key.sealed));
     }
     list.Append(std::move(one));
@@ -102,7 +105,10 @@ std::optional<std::vector<Chip::Key>> Parsed(const std::string& text) {
     keys.push_back({*id, *site, *user, *name, *full, *sealed,
                     base::Time::FromSecondsSinceUnixEpoch(
                         one->FindDouble("made").value_or(0)),
-                    one->FindBool("hidden").value_or(false)});
+                    one->FindBool("hidden").value_or(false),
+                    one->FindBool("given").value_or(false),
+                    one->FindBool("checked").value_or(true),
+                    one->FindBool("synced").value_or(false)});
   }
   return keys;
 }
@@ -133,9 +139,11 @@ void WriteKeys(const base::FilePath& file,
 
 device::AuthenticatorData Statement(
     const std::string& site,
+    bool checked,
+    bool synced,
     std::optional<device::AttestedCredentialData> data) {
-  return device::AuthenticatorData(crypto::hash::Sha256(site), true, true,
-                                   false, false, 0, std::move(data),
+  return device::AuthenticatorData(crypto::hash::Sha256(site), true, checked,
+                                   synced, synced, 0, std::move(data),
                                    std::nullopt);
 }
 
@@ -170,6 +178,11 @@ device::AuthenticatorSupportedOptions Supported() {
           kSupportedAndConfigured;
   options.supports_user_presence = true;
   return options;
+}
+
+bool Checks(const device::CtapGetAssertionRequest& request) {
+  return request.user_verification ==
+         device::UserVerificationRequirement::kRequired;
 }
 
 bool Listed(const std::vector<device::PublicKeyCredentialDescriptor>& list,
@@ -245,17 +258,34 @@ void Chip::Save() {
   }
 }
 
-std::vector<Chip::Key> Chip::Find(const std::string& site) const {
+std::vector<Chip::Key> Chip::Find(const std::string& site,
+                                  bool checked) const {
   std::vector<Key> found;
   std::ranges::copy_if(keys_, std::back_inserter(found), [&](const Key& key) {
-    return key.site == site && !key.hidden;
+    return key.site == site && !key.hidden && (key.checked || !checked);
   });
   return found;
 }
 
+bool Chip::Give(Key key) {
+  const auto old = std::ranges::find(keys_, key.id, &Key::id);
+  if (old != keys_.end()) {
+    if (old->site != key.site || old->user != key.user ||
+        old->synced != key.synced || (!old->given && !old->synced)) {
+      return false;
+    }
+    key.made = old->made;
+    key.hidden = old->hidden;
+    key.given = old->given;
+  }
+  Add(std::move(key));
+  return true;
+}
+
 void Chip::Add(Key key) {
   std::erase_if(keys_, [&](const Key& old) {
-    return old.site == key.site && old.user == key.user;
+    return old.id == key.id || (old.site == key.site && old.user == key.user &&
+                                !old.given && !key.given);
   });
   keys_.push_back(std::move(key));
   Save();
@@ -336,7 +366,7 @@ void ChipAuthenticator::MakeCredential(
                             std::nullopt);
     return;
   }
-  for (const Chip::Key& key : Chip::Get().Find(request.rp.id)) {
+  for (const Chip::Key& key : Chip::Get().Find(request.rp.id, false)) {
     if (Listed(request.exclude_list, key.id)) {
       std::move(callback).Run(
           MakeCredentialStatus::kUserConsentButCredentialExcluded,
@@ -356,6 +386,10 @@ void ChipAuthenticator::Made(device::CtapMakeCredentialRequest request,
                              Blob sealed,
                              Blob point) {
   request_ = 0;
+  const bool synced = point.size() == 66 && point.back() == 1;
+  if (synced) {
+    point.pop_back();
+  }
   std::unique_ptr<device::PublicKey> open =
       sealed.empty() || point.size() != 65
           ? nullptr
@@ -370,24 +404,29 @@ void ChipAuthenticator::Made(device::CtapMakeCredentialRequest request,
   Chip::Get().Add({id, request.rp.id, request.user.id,
                    request.user.name.value_or(std::string()),
                    request.user.display_name.value_or(std::string()),
-                   std::move(sealed), base::Time::Now()});
+                   std::move(sealed), base::Time::Now(), false, false, true,
+                   synced});
   device::AuthenticatorMakeCredentialResponse response(
       device::FidoTransportProtocol::kInternal,
       device::AttestationObject(
-          Statement(request.rp.id,
+          Statement(request.rp.id, true, synced,
                     device::AttestedCredentialData(
                         std::array<uint8_t, device::kAaguidLength>{}, id,
                         std::move(open))),
           std::make_unique<device::NoneAttestationStatement>()));
   response.is_resident_key = true;
   response.transports = {device::FidoTransportProtocol::kInternal};
+  if (synced) {
+    response.transports->Put(device::FidoTransportProtocol::kHybrid);
+  }
   std::move(callback).Run(MakeCredentialStatus::kSuccess, std::move(response));
 }
 
 void ChipAuthenticator::GetAssertion(device::CtapGetAssertionRequest request,
                                      device::CtapGetAssertionOptions options,
                                      GetAssertionCallback callback) {
-  std::vector<Chip::Key> keys = Chip::Get().Find(request.rp_id);
+  std::vector<Chip::Key> keys =
+      Chip::Get().Find(request.rp_id, Checks(request));
   const auto key = std::ranges::find(keys, chosen_, &Chip::Key::id);
   if (key == keys.end() ||
       (!request.allow_list.empty() && !Listed(request.allow_list, key->id))) {
@@ -396,7 +435,7 @@ void ChipAuthenticator::GetAssertion(device::CtapGetAssertionRequest request,
     return;
   }
   device::AuthenticatorData statement =
-      Statement(request.rp_id, std::nullopt);
+      Statement(request.rp_id, key->checked, key->synced, std::nullopt);
   const Blob data = ToSign(statement, request.client_data_hash);
   request_ = Sign(
       tab_, request.rp_id, key->name, key->sealed, data,
@@ -420,7 +459,9 @@ void ChipAuthenticator::GetAssertion(device::CtapGetAssertionRequest request,
             response.credential = device::PublicKeyCredentialDescriptor(
                 device::CredentialType::kPublicKey, key.id);
             response.user_entity = device::PublicKeyCredentialUserEntity(
-                key.user, key.name, key.full);
+                key.user,
+                key.checked ? std::make_optional(key.name) : std::nullopt,
+                key.checked ? std::make_optional(key.full) : std::nullopt);
             response.user_selected = true;
             responses.push_back(std::move(response));
             std::move(callback).Run(GetAssertionStatus::kSuccess,
@@ -435,7 +476,7 @@ void ChipAuthenticator::GetPlatformCredentialInfoForRequest(
     const device::CtapGetAssertionOptions& options,
     GetPlatformCredentialInfoForRequestCallback callback) {
   std::vector<device::DiscoverableCredentialMetadata> found;
-  for (const Chip::Key& key : Chip::Get().Find(request.rp_id)) {
+  for (const Chip::Key& key : Chip::Get().Find(request.rp_id, Checks(request))) {
     if (request.allow_list.empty() || Listed(request.allow_list, key.id)) {
       found.emplace_back(GetType(), key.site, key.id,
                          device::PublicKeyCredentialUserEntity(
@@ -513,6 +554,33 @@ void EnginePasskeys(void* context,
         done(context, engine::Text(list));
       },
       base::Unretained(context), base::Unretained(done)));
+}
+
+void EngineGivePasskey(const EnginePasskey* passkey,
+                       void* context,
+                       void (*done)(void* context, EngineText problem)) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  engine::Chip::Key key = {engine::Bytes(passkey->id),
+                           std::string(engine::View(passkey->site)),
+                           engine::Bytes(passkey->user),
+                           std::string(engine::View(passkey->name)),
+                           std::string(engine::View(passkey->full)),
+                           engine::Bytes(passkey->key),
+                           base::Time::Now(),
+                           false,
+                           true,
+                           passkey->checked,
+                           passkey->synced};
+  engine::Chip::Get().WhenReady(base::BindOnce(
+      [](engine::Chip::Key key, void* context,
+         void (*done)(void*, EngineText), bool ok) {
+        ok = ok && !key.id.empty() && !key.site.empty() &&
+             !key.sealed.empty() &&
+             engine::Chip::Get().Give(std::move(key));
+        const std::string problem = ok ? "" : "refused";
+        done(context, engine::Text(problem));
+      },
+      std::move(key), base::Unretained(context), base::Unretained(done)));
 }
 
 void EngineForgetPasskey(EngineText id) {

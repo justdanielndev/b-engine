@@ -25,6 +25,7 @@
 #include "engine/engine.h"
 #include "engine/fields.mojom.h"
 #include "engine/media.h"
+#include "engine/seen.h"
 #include "mojo/public/cpp/bindings/pending_associated_receiver.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/gfx/geometry/point.h"
@@ -113,6 +114,8 @@ class Tab : public content::WebContentsDelegate,
   bool Hidden() const;
   void Guard(const GURL& url);
   void Changed(uint32_t changes);
+  void LookForKept(SeenCallback done);
+  std::unique_ptr<blink::URLLoaderThrottle> KeptOnly() const;
   void Unsaved(base::OnceCallback<void(bool)> done);
   void Thaw();
   bool locked() const { return locked_; }
@@ -123,6 +126,7 @@ class Tab : public content::WebContentsDelegate,
 
   bool Busy();
   void Unload(Rested how);
+  void ShowKept(int step, Seen how, base::Time when);
   void DropShot();
   Visited* Visits();
   std::string History();
@@ -319,6 +323,8 @@ class Tab : public content::WebContentsDelegate,
   std::unique_ptr<Media> media_;
   std::unique_ptr<Picking> picking_;
   int keeping_ = 0;
+  Seen seen_ = Seen::kNot;
+  base::Time seen_at_;
   std::optional<base::Time> kept_;
   content::WeakDocumentPtr menu_frame_;
   gfx::Point menu_at_;

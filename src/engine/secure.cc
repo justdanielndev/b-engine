@@ -415,6 +415,10 @@ void KeepPlain(EngineTab tab, const GURL& url) {
   }
 }
 
+bool IsPlainOnly(const GURL& url) {
+  return PlainOnly().contains(url.GetHost());
+}
+
 std::unique_ptr<content::URLLoaderRequestInterceptor> Upgrade(
     int64_t navigation) {
   return std::make_unique<Upgrader>(navigation);

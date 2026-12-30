@@ -1,0 +1,20 @@
+module engine.mojom;
+
+import "ui/gfx/geometry/mojom/geometry.mojom";
+
+interface Picked {
+  Said(bool good, bool over, string text);
+};
+
+interface Picking {
+  Change(gfx.mojom.Rect box, string detail);
+};
+
+interface Picks {
+  Open(uint32 kind,
+       gfx.mojom.Rect box,
+       string detail,
+       pending_receiver<Picking> picking,
+       pending_remote<Picked> picked);
+  Tip(gfx.mojom.Rect box, string text, bool from_right);
+};

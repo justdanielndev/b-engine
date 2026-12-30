@@ -1,5 +1,7 @@
+#include "engine/pick_host.h"
 #include "engine/rest.h"
 #include "engine/tab.h"
+#include "third_party/blink/public/common/loader/url_loader_throttle.h"
 
 #include <algorithm>
 #include <cmath>
@@ -821,16 +823,8 @@ void Tab::Do(EngineAction action) {
       history.Reload(content::ReloadType::NORMAL, true);
       return;
     case EngineKept:
-      if (problem_ && history.GetLastCommittedEntry() &&
-          !history.GetLastCommittedEntry()->GetHasPostData()) {
-        content::NavigationEntry* entry = history.GetLastCommittedEntry();
-        auto context = content::NavigationEntryRestoreContext::Create();
-        entry->SetPageState(blink::PageState::CreateFromURL(entry->GetURL()),
-                            context.get());
-        keeping_ = entry->GetUniqueID();
-        history.SetNeedsReload();
-        history.LoadIfNecessary();
-      }
+      LookForKept(base::BindOnce(&Tab::ShowKept, weak_.GetWeakPtr(),
+                                 history.GetLastCommittedEntryIndex()));
       return;
     case EngineStop:
       contents_->Stop();
@@ -937,6 +931,41 @@ void Tab::Do(EngineAction action) {
   }
 }
 
+void Tab::LookForKept(SeenCallback done) {
+  if (problem_ && !contents_->GetController().GetPendingEntry()) {
+    LookForSeen(contents_.get(), std::move(done));
+  } else {
+    std::move(done).Run(Seen::kNot, base::Time());
+  }
+}
+
+void Tab::ShowKept(int step, Seen how, base::Time when) {
+  content::NavigationController& history = contents_->GetController();
+  content::NavigationEntry* entry = history.GetLastCommittedEntry();
+  if (!problem_ || !entry || entry->GetHasPostData() ||
+      history.GetPendingEntry() ||
+      history.GetLastCommittedEntryIndex() != step) {
+    return;
+  }
+  auto context = content::NavigationEntryRestoreContext::Create();
+  entry->SetPageState(blink::PageState::CreateFromURL(entry->GetURL()),
+                      context.get());
+  keeping_ = entry->GetUniqueID();
+  seen_ = how;
+  seen_at_ = when;
+  history.SetNeedsReload();
+  history.LoadIfNecessary();
+}
+
+std::unique_ptr<blink::URLLoaderThrottle> Tab::KeptOnly() const {
+  const content::NavigationEntry* entry =
+      contents_->GetController().GetPendingEntry();
+  return keeping_ && seen_ != Seen::kNot && entry &&
+                 entry->GetUniqueID() == keeping_
+             ? OnlySeen(seen_)
+             : nullptr;
+}
+
 void Tab::Unload(Rested how) {
   if (contents_->WasDiscarded() || how == Rested::kGone ||
       (how == Rested::kNot && Busy())) {
@@ -959,6 +988,10 @@ bool Tab::Busy() {
   return contents_->GetVisibility() == content::Visibility::VISIBLE ||
          contents_->IsBeingCaptured() || Capturing(id_) ||
          contents_->HasPictureInPictureVideo();
+}
+
+std::string Dated(base::Time when) {
+  return base::NumberToString(when.InMillisecondsSinceUnixEpoch() / 1000);
 }
 
 uint32_t Tab::State() {
@@ -1047,6 +1080,12 @@ std::string Tab::Read(EngineChange what) {
       return picking_ ? picking_->found() : std::string();
     case EngineCopied:
       return copied_;
+    case EngineTip:
+      return TipOf(contents_.get());
+    case EngineRefused: {
+      const int status = RefusedRest(contents_.get());
+      return status ? base::NumberToString(status) : std::string();
+    }
     case EngineSize:
       return size_.IsEmpty() ? std::string()
                              : base::StringPrintf("%d,%d", size_.width(),
@@ -1365,8 +1404,13 @@ void Tab::Guard(const GURL& url) {
 }
 
 void Tab::DidStartNavigation(content::NavigationHandle* handle) {
+  WatchRest(contents_.get());
   if (handle->IsInPrimaryMainFrame() && !handle->IsRendererInitiated()) {
     pestered_ = 0;
+  }
+  if (handle->IsInPrimaryMainFrame() &&
+      handle->GetReloadType() != content::ReloadType::NONE) {
+    keeping_ = 0;
   }
   if (handle->IsInPrimaryMainFrame() && !handle->IsSameDocument() &&
       Routes::Get().Has(
@@ -1834,6 +1878,8 @@ void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
            problem_ != 0);
   ahead_.Arrived();
   LeaveQuestions(id_);
+  LeavePicks(contents_.get());
+  ArriveRest(contents_.get());
   locked_ = Addons::Relocks(handle);
   problem_ = handle->IsErrorPage() ? handle->GetNetErrorCode() : 0;
   if (!handle->IsRendererInitiated()) {
@@ -1847,7 +1893,8 @@ void Tab::DidFinishNavigation(content::NavigationHandle* handle) {
   if (keeping && !handle->IsErrorPage() && handle->WasResponseCached() &&
       handle->GetNavigationEntry() && handle->GetResponseHeaders() &&
       handle->GetNavigationEntry()->GetUniqueID() == keeping) {
-    kept_ = handle->GetResponseHeaders()->GetDateValue().value_or(base::Time());
+    kept_ = handle->GetResponseHeaders()->GetDateValue().value_or(
+        seen_at_.is_null() ? base::Time::Now() : seen_at_);
   }
   const bool reloaded = handle->GetReloadType() != content::ReloadType::NONE;
   if (!reloaded) {
@@ -2724,6 +2771,48 @@ void EngineUnsaved(EngineTab tab, void* context, EngineTextDone done) {
         done(context, engine::Text(yes ? "yes" : "no"));
       },
       base::Unretained(context), base::Unretained(done)));
+}
+
+void EngineSeen(EngineTab tab, void* context, EngineTextDone done) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  engine::Tab* found = engine::Tab::Find(tab);
+  if (!found) {
+    done(context, {});
+    return;
+  }
+  found->LookForKept(base::BindOnce(
+      [](void* context, EngineTextDone done, engine::Seen how,
+         base::Time when) {
+        const std::string text =
+            how == engine::Seen::kNot ? std::string() : engine::Dated(when);
+        done(context, engine::Text(text));
+      },
+      base::Unretained(context), base::Unretained(done)));
+}
+
+void EngineRested(EngineTab tab, void* context, EngineTextDone done) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  engine::Tab* found = engine::Tab::Find(tab);
+  if (!found) {
+    done(context, {});
+    return;
+  }
+  engine::DateRest(
+      found->web_contents(),
+      base::BindOnce(
+          [](void* context, EngineTextDone done, base::Time when) {
+            const std::string text =
+                when.is_null() ? std::string() : engine::Dated(when);
+            done(context, engine::Text(text));
+          },
+          base::Unretained(context), base::Unretained(done)));
+}
+
+void EngineForgetRest(EngineTab tab) {
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  if (engine::Tab* found = engine::Tab::Find(tab)) {
+    engine::ForgetRest(found->web_contents());
+  }
 }
 
 void EngineLinkTo(EngineTab tab, void* context, EngineTextDone done) {

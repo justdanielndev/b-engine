@@ -12,6 +12,8 @@
 #include "engine/rest_inside.h"
 #include "mojo/public/cpp/bindings/associated_receiver.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_registry.h"
+#include "third_party/blink/public/web/web_local_frame.h"
+#include "third_party/blink/public/web/web_local_frame_client.h"
 
 namespace engine {
 namespace {
@@ -33,6 +35,9 @@ class Rests : public content::RenderFrameObserver, public mojom::Rest {
   void OnDestruct() override { delete this; }
 
   void Write(WriteCallback callback) override {
+    if (auto* client = render_frame()->GetWebFrame()->Client()) {
+      client->NotifyCurrentHistoryItemChanged();
+    }
     blink::RestPage(
         render_frame()->GetWebFrame(),
         base::BindOnce(

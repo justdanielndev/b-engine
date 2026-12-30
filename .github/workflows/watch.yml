@@ -1,0 +1,19 @@
+name: watch
+on:
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            CHROMIUM_VERSION
+            watch.py
+          sparse-checkout-cone-mode: false
+      - run: python3 watch.py

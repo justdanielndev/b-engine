@@ -32,9 +32,11 @@ _EngineFind
 _EngineFindStop
 _EngineForgetPasskey
 _EngineForgetVisits
+_EngineForgetRest
 _EngineFree
 _EngineFonts
 _EngineGet
+_EngineGivePasskey
 _EngineGo
 _EngineHear
 _EngineImage
@@ -76,6 +78,7 @@ _EngineReplace
 _EngineReply
 _EngineResolver
 _EngineRestAddon
+_EngineRested
 _EngineRestore
 _EngineRevoked
 _EngineRoute
@@ -83,6 +86,7 @@ _EngineRouteSite
 _EngineRun
 _EngineSave
 _EngineSavePage
+_EngineSeen
 _EngineSay
 _EngineSeek
 _EngineServe
@@ -104,6 +108,7 @@ _EngineSweep
 _EngineUnsaved
 _EngineTabs
 _EngineTold
+_EngineTry
 _EngineRunScripts
 _EngineScreens
 _EngineCastTo

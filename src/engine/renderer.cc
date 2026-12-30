@@ -51,6 +51,7 @@
 #include "engine/rest_frame.h"
 #include "engine/rest_inside.h"
 #include "engine/fields.mojom.h"
+#include "engine/pick_page.h"
 #include "engine/hidden.h"
 #include "engine/hidden.mojom.h"
 #include "mojo/public/cpp/bindings/self_owned_receiver.h"
@@ -1006,6 +1007,7 @@ class Renderer : public AddonRenderer,
     blink::WebCustomElement::AddEmbedderCustomElementName(
         blink::WebString::FromAscii("controlledframe"));
     blink::g_wanted_keys = &Wants;
+    StartPicks();
     if (blink::RestsOn()) {
       blink::StartRests();
     }

@@ -1,6 +1,8 @@
 #include "engine/rest.h"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <map>
 #include <optional>
 #include <set>
@@ -13,6 +15,8 @@
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/read_only_shared_memory_region.h"
 #include "base/memory/ref_counted.h"
@@ -20,11 +24,14 @@
 #include "base/no_destructor.h"
 #include "base/pickle.h"
 #include "base/strings/strcat.h"
+#include "base/synchronization/atomic_flag.h"
+#include "base/synchronization/lock.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/system/sys_info.h"
 #include "base/task/thread_pool.h"
 #include "base/timer/timer.h"
+#include "base/values.h"
 #include "content/public/browser/back_forward_cache.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/devtools_agent_host.h"
@@ -50,12 +57,15 @@
 #include "crypto/random.h"
 #include "engine/client.h"
 #include "engine/host.h"
+#include "engine/kept.h"
 #include "engine/mate.h"
 #include "engine/rest.mojom.h"
 #include "engine/rest_lent.h"
 #include "engine/sealed.h"
+#include "engine/tab.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
 #include "mojo/public/cpp/bindings/callback_helpers.h"
+#include "mojo/public/cpp/bindings/receiver_set.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "mojo/public/cpp/bindings/self_owned_receiver.h"
 #include "mojo/public/cpp/system/data_pipe.h"
@@ -66,11 +76,14 @@
 #include "net/base/schemeful_site.h"
 #include "net/cert/cert_status_flags.h"
 #include "net/cert/x509_certificate.h"
+#include "net/cookies/canonical_cookie.h"
+#include "net/cookies/cookie_change_dispatcher.h"
 #include "net/cookies/cookie_options.h"
 #include "net/cookies/cookie_partition_key.h"
 #include "net/cookies/cookie_partition_key_collection.h"
 #include "net/http/http_response_headers.h"
 #include "net/ssl/ssl_info.h"
+#include "services/network/public/cpp/request_destination.h"
 #include "services/network/public/cpp/resource_request.h"
 #include "services/network/public/cpp/url_loader_completion_status.h"
 #include "services/network/public/mojom/cookie_manager.mojom.h"
@@ -78,6 +91,7 @@
 #include "services/network/public/mojom/url_response_head.mojom.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
 #include "third_party/blink/public/common/page_state/page_state.h"
+#include "third_party/blink/public/mojom/loader/resource_load_info.mojom.h"
 #include "third_party/zstd/src/lib/zstd.h"
 #include "ui/gfx/geometry/rect.h"
 
@@ -97,12 +111,29 @@ constexpr base::TimeDelta kEnding = base::Seconds(3);
 constexpr base::TimeDelta kSensitive = base::Hours(24);
 constexpr base::TimeDelta kMoment = base::Milliseconds(20);
 constexpr int kPatience = 50;
+constexpr int kForm = 0x72657332;
+constexpr base::TimeDelta kTrying = base::Seconds(10);
 constexpr char kBody[] = "<!doctype html>";
 
 bool g_allowed = false;
 int g_lending = 0;
-int g_cleared = 0;
+std::atomic<int> g_cleared = 0;
 std::set<int>& Written() {
+  static base::NoDestructor<std::set<int>> all;
+  return *all;
+}
+
+base::Lock& Door() {
+  static base::NoDestructor<base::Lock> door;
+  return *door;
+}
+using Stale = base::RefCountedData<base::AtomicFlag>;
+
+std::set<int>& Spoiled() {
+  static base::NoDestructor<std::set<int>> all;
+  return *all;
+}
+std::set<int>& Parting() {
   static base::NoDestructor<std::set<int>> all;
   return *all;
 }
@@ -113,6 +144,7 @@ struct Page {
   std::string address;
   std::string lock;
   std::string signs;
+  std::vector<std::string> marks;
   bool posted = false;
   base::Time when;
   Heads heads;
@@ -151,9 +183,12 @@ std::string FileOf(const std::string& name, const GURL& url) {
 
 void Erase(const std::string& which) {
   base::ThreadPool::PostTask(
-      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+      FROM_HERE,
+      {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
+       base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
       base::BindOnce(
           [](const base::FilePath& place, const std::string& which) {
+            base::AutoLock alone(Door());
             base::FileEnumerator all(place, false, base::FileEnumerator::FILES);
             for (base::FilePath one = all.Next(); !one.empty();
                  one = all.Next()) {
@@ -172,9 +207,13 @@ bool Save(const base::FilePath& file,
           const std::string& address,
           const std::string& lock,
           const std::string& signs,
+          const std::vector<std::string>& marks,
+          base::Time when,
           bool posted,
           const Heads& heads,
-          base::ReadOnlySharedMemoryRegion memory) {
+          base::ReadOnlySharedMemoryRegion memory,
+          scoped_refptr<Stale> stale,
+          int cleared) {
   base::ReadOnlySharedMemoryMapping place = memory.Map();
   if (!place.IsValid() || !base::CreateDirectory(file.DirName()))
     return false;
@@ -189,12 +228,15 @@ bool Save(const base::FilePath& file,
   }
   const base::span<const uint8_t> bytes(place);
   base::Pickle head;
+  head.WriteInt(kForm);
   head.WriteString(address);
   head.WriteString(lock);
   head.WriteString(signs);
+  head.WriteInt(static_cast<int>(marks.size()));
+  for (const std::string& one : marks)
+    head.WriteString(one);
   head.WriteBool(posted);
-  head.WriteInt64(
-      base::Time::Now().ToDeltaSinceWindowsEpoch().InMicroseconds());
+  head.WriteInt64(when.ToDeltaSinceWindowsEpoch().InMicroseconds());
   head.WriteInt(static_cast<int>(heads.size()));
   for (const auto& [url, one] : heads) {
     head.WriteString(url);
@@ -215,7 +257,9 @@ bool Save(const base::FilePath& file,
       base::as_byte_span(file.BaseName().value()));
   sealed.insert(sealed.end(), text.begin(), text.end());
   const base::FilePath part = file.AddExtension("part");
-  if (!base::WriteFile(part, sealed) ||
+  const bool written = base::WriteFile(part, sealed);
+  base::AutoLock alone(Door());
+  if (!written || stale->data.IsSet() || g_cleared != cleared ||
       !base::ReplaceFile(part, file, nullptr)) {
     base::DeleteFile(part);
     return false;
@@ -242,11 +286,20 @@ std::optional<Page> Fetch(const base::FilePath& file,
   const base::Pickle head = base::Pickle::WithUnownedBuffer(*text);
   base::PickleIterator in(head);
   Page page;
-  int count = 0;
+  int form = 0, marks = 0, count = 0;
   int64_t when = 0;
-  if (!in.ReadString(&page.address) || !in.ReadString(&page.lock) ||
-      !in.ReadString(&page.signs) || !in.ReadBool(&page.posted) ||
-      !in.ReadInt64(&when) || !in.ReadInt(&count) || count < 0)
+  if (!in.ReadInt(&form) || form != kForm || !in.ReadString(&page.address) ||
+      !in.ReadString(&page.lock) || !in.ReadString(&page.signs) ||
+      !in.ReadInt(&marks) || marks < 0)
+    return std::nullopt;
+  for (int n = 0; n < marks; ++n) {
+    std::string one;
+    if (!in.ReadString(&one))
+      return std::nullopt;
+    page.marks.push_back(std::move(one));
+  }
+  if (!in.ReadBool(&page.posted) || !in.ReadInt64(&when) ||
+      !in.ReadInt(&count) || count < 0)
     return std::nullopt;
   page.when = base::Time::FromDeltaSinceWindowsEpoch(base::Microseconds(when));
   for (int n = 0; n < count; ++n) {
@@ -370,21 +423,53 @@ network::mojom::URLResponseHeadPtr HeadOf(const std::vector<uint8_t>& bytes) {
   return head;
 }
 
+bool IsCheck(std::string_view name) {
+  static constexpr std::string_view kWhole[] = {
+      "__cf_bm", "_cfuvid", "cf_clearance", "ak_bmsc", "bm_sv",        "bm_sz",
+      "bm_mi",   "_abck",   "datadome",     "reese84", "aws-waf-token"};
+  static constexpr std::string_view kStart[] = {"incap_ses_", "visid_incap_",
+                                                "nlbi_", "__ddg"};
+  return std::ranges::contains(kWhole, name) ||
+         std::ranges::any_of(kStart, [&](std::string_view start) {
+           return name.starts_with(start);
+         });
+}
+
+struct Signed {
+  std::string sum;
+  std::vector<std::string> marks;
+  base::Time when;
+};
+std::string MarkOfCookie(const net::CanonicalCookie& one) {
+  return base::StrCat({one.Name(), ";", one.Domain(), one.Path(),
+                       one.IsPartitioned() ? ";own" : ""});
+}
 void Signs(content::WebContents* contents,
-           base::OnceCallback<void(const std::string&)> done) {
+           base::OnceCallback<void(std::optional<Signed>)> done) {
   net::CookieOptions all = net::CookieOptions::MakeAllInclusive();
-  auto sum = base::BindOnce([](const net::CookieAccessResultList& cookies,
-                               const net::CookieAccessResultList& left) {
-               std::vector<std::string> own;
-               for (const net::CookieWithAccessResult& one : cookies)
-                 if (one.cookie.IsHttpOnly())
-                   own.push_back(base::StrCat(
-                       {one.cookie.Name(), "=", one.cookie.Value(), ";",
-                        one.cookie.Domain(), one.cookie.Path()}));
-               std::ranges::sort(own);
-               return base::HexEncode(
-                   crypto::hash::Sha256(base::JoinString(own, "\n")));
-             }).Then(std::move(done));
+  auto sum = mojo::WrapCallbackWithDefaultInvokeIfNotRun(std::move(done),
+                                                         std::nullopt);
+  auto see = base::BindOnce(
+      [](base::Time when, base::OnceCallback<void(std::optional<Signed>)> done,
+         const net::CookieAccessResultList& cookies,
+         const net::CookieAccessResultList& left) {
+        Signed now;
+        now.when = when;
+        std::vector<std::string> own;
+        for (const net::CookieWithAccessResult& one : cookies)
+          if (one.cookie.IsHttpOnly()) {
+            own.push_back(
+                base::StrCat({one.cookie.Name(), "=", one.cookie.Value(), ";",
+                              one.cookie.Domain(), one.cookie.Path()}));
+            if (!IsCheck(one.cookie.Name()))
+              now.marks.push_back(MarkOfCookie(one.cookie));
+          }
+        std::ranges::sort(own);
+        now.sum =
+            base::HexEncode(crypto::hash::Sha256(base::JoinString(own, "\n")));
+        std::move(done).Run(std::move(now));
+      },
+      base::Time::Now(), std::move(sum));
   const GURL url = contents->GetLastCommittedURL();
   const auto own = net::CookiePartitionKey::FromStorageKeyComponents(
       net::SchemefulSite(url),
@@ -393,9 +478,141 @@ void Signs(content::WebContents* contents,
       ->GetStoragePartition()
       ->GetCookieManagerForBrowserProcess()
       ->GetCookieList(url, all, net::CookiePartitionKeyCollection(own),
-                      mojo::WrapCallbackWithDefaultInvokeIfNotRun(
-                          std::move(sum), net::CookieAccessResultList(),
-                          net::CookieAccessResultList()));
+                      std::move(see));
+}
+
+class Gone : public network::mojom::CookieChangeListener {
+ public:
+  static Gone& Get() {
+    static base::NoDestructor<Gone> gone;
+    return *gone;
+  }
+
+  void Watch(content::StoragePartition* partition) {
+    Open();
+    const std::string space = SpaceOf(partition);
+    if (!watched_.insert(space).second)
+      return;
+    mojo::PendingRemote<network::mojom::CookieChangeListener> listener;
+    ears_.Add(this, listener.InitWithNewPipeAndPassReceiver(), space);
+    partition->GetCookieManagerForBrowserProcess()->AddGlobalChangeListener(
+        std::move(listener));
+  }
+
+  void WhenOpen(base::OnceClosure then) {
+    Open();
+    if (open_)
+      std::move(then).Run();
+    else
+      waiting_.push_back(std::move(then));
+  }
+  bool Since(content::StoragePartition* partition,
+             const std::string& mark,
+             base::Time when) const {
+    const auto at = all_.find(SpaceOf(partition) + "\n" + mark);
+    return at != all_.end() && at->second >= when;
+  }
+  void Clear() {
+    all_.clear();
+    Keep();
+  }
+
+ private:
+  friend class base::NoDestructor<Gone>;
+  Gone() {
+    ears_.set_disconnect_handler(base::BindRepeating(
+        [](Gone* gone) { gone->watched_.erase(gone->ears_.current_context()); },
+        base::Unretained(this)));
+  }
+  ~Gone() override = default;
+
+  static base::FilePath File() { return Folder().Append("Gone"); }
+  static std::string SpaceOf(content::StoragePartition* partition) {
+    return partition->GetConfig().partition_domain() + "/" +
+           partition->GetConfig().partition_name();
+  }
+
+  void OnCookieChange(const net::CookieChangeInfo& change) override {
+    switch (change.cause) {
+      case net::CookieChangeCause::EXPLICIT:
+      case net::CookieChangeCause::UNKNOWN_DELETION:
+      case net::CookieChangeCause::EXPIRED:
+      case net::CookieChangeCause::EVICTED:
+      case net::CookieChangeCause::EXPIRED_OVERWRITE:
+        break;
+      default:
+        return;
+    }
+    if (!change.cookie.IsHttpOnly() || IsCheck(change.cookie.Name()))
+      return;
+    all_[ears_.current_context() + "\n" + MarkOfCookie(change.cookie)] =
+        base::Time::Now();
+    if (!later_.IsRunning())
+      later_.Start(FROM_HERE, kSoon,
+                   base::BindOnce(&Gone::Keep, base::Unretained(this)));
+  }
+
+  void Open() {
+    if (std::exchange(opening_, true))
+      return;
+    const auto key = KeyFor("gone");
+    files_->PostTaskAndReplyWithResult(
+        FROM_HERE,
+        base::BindOnce(&ReadKept, File(),
+                       std::vector<uint8_t>(key.begin(), key.end())),
+        base::BindOnce(&Gone::Take, base::Unretained(this)));
+  }
+  void Take(const std::string& text) {
+    if (const std::optional<base::DictValue> read =
+            base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC)) {
+      for (const auto [mark, when] : *read)
+        if (when.is_double() || when.is_int())
+          all_.try_emplace(
+              mark, base::Time::FromSecondsSinceUnixEpoch(when.GetDouble()));
+    }
+    open_ = true;
+    for (base::OnceClosure& one : std::exchange(waiting_, {}))
+      std::move(one).Run();
+  }
+  void Keep() {
+    if (!open_ || !Seals())
+      return;
+    std::vector<std::pair<base::Time, std::string>> order;
+    for (const auto& [mark, when] : all_)
+      order.emplace_back(when, mark);
+    std::ranges::sort(order, std::greater<>());
+    base::DictValue out;
+    for (const auto& [when, mark] : order) {
+      if (out.size() >= kMostGone || base::Time::Now() - when > kGoneFor)
+        all_.erase(mark);
+      else
+        out.Set(mark, when.InSecondsFSinceUnixEpoch());
+    }
+    const auto key = KeyFor("gone");
+    files_->PostTask(
+        FROM_HERE, base::BindOnce(&WriteKept, File(),
+                                  std::vector<uint8_t>(key.begin(), key.end()),
+                                  base::WriteJson(out).value_or("{}")));
+  }
+
+  static constexpr base::TimeDelta kSoon = base::Milliseconds(300);
+  static constexpr base::TimeDelta kGoneFor = base::Days(90);
+  static constexpr size_t kMostGone = 3000;
+  std::map<std::string, base::Time> all_;
+  std::set<std::string> watched_;
+  std::vector<base::OnceClosure> waiting_;
+  bool opening_ = false;
+  bool open_ = false;
+  mojo::ReceiverSet<network::mojom::CookieChangeListener, std::string> ears_;
+  base::OneShotTimer later_;
+  const scoped_refptr<base::SequencedTaskRunner> files_ =
+      base::ThreadPool::CreateSequencedTaskRunner(
+          {base::MayBlock(), base::TaskShutdownBehavior::BLOCK_SHUTDOWN});
+};
+
+bool IsNo(int status) {
+  return std::ranges::contains(std::array{401, 403, 407, 419, 429, 440, 498},
+                               status);
 }
 
 bool Shared(content::StoragePartition* partition,
@@ -453,6 +670,8 @@ class Rest : public content::WebContentsObserver,
         web_contents()->GetPrimaryMainFrame()->GetProcess()->GetDeprecatedID();
     Written().insert(written_);
     cleared_ = g_cleared;
+    forgotten_ = false;
+    stale_ = base::MakeRefCounted<Stale>();
     writing_ = true;
     spent_ = false;
     done_ = std::move(done);
@@ -516,9 +735,38 @@ class Rest : public content::WebContentsObserver,
     return true;
   }
 
+  void Forget() {
+    forgotten_ = true;
+    if (writing_)
+      stale_->data.Set();
+    if (const std::string name = NameOf(web_contents());
+        !name.empty() && !writing_)
+      Erase(name);
+    Fail();
+  }
+
+  void Arrived() {
+    born_.reset();
+    Signs(web_contents(),
+          base::BindOnce(
+              [](base::WeakPtr<Rest> rest, content::WeakDocumentPtr page,
+                 std::optional<Signed> signs) {
+                if (rest && page.AsRenderFrameHostIfValid() ==
+                                rest->web_contents()->GetPrimaryMainFrame())
+                  rest->born_ = std::move(signs);
+              },
+              weak_.GetWeakPtr(),
+              web_contents()->GetPrimaryMainFrame()->GetWeakDocumentPtr()));
+  }
+  bool forgotten() const { return forgotten_; }
+  int refused() const { return refused_; }
+
   void Sleep() {
     sleeps_ = true;
     looked_ = Looking::kNot;
+
+    Parting().insert(
+        web_contents()->GetPrimaryMainFrame()->GetProcess()->GetDeprecatedID());
     web_contents()->GetPrimaryMainFrame()->GetProcess()->Shutdown(
         content::RESULT_CODE_KILLED);
     web_contents()->GetController().SetNeedsReload();
@@ -624,13 +872,13 @@ class Rest : public content::WebContentsObserver,
     auto keep = base::BindOnce(&Rest::Keep, weak_.GetWeakPtr(), address,
                                std::move(heads), std::move(memory));
     if (!minds_)
-      return std::move(keep).Run(std::string());
+      return Signs(web_contents(), std::move(keep));
 
     base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
         FROM_HERE,
         base::BindOnce(
             [](base::WeakPtr<Rest> rest,
-               base::OnceCallback<void(const std::string&)> keep) {
+               base::OnceCallback<void(std::optional<Signed>)> keep) {
               if (rest)
                 Signs(rest->web_contents(), std::move(keep));
             },
@@ -641,17 +889,25 @@ class Rest : public content::WebContentsObserver,
   void Keep(const std::string& address,
             Heads heads,
             base::ReadOnlySharedMemoryRegion memory,
-            const std::string& signs) {
-    if (!writing_ || !Here())
+            std::optional<Signed> signs) {
+    if (!writing_ || !Here() || !signs)
       return Wrote(false);
+
+    if (born_ && std::ranges::any_of(born_->marks, [&](const std::string& one) {
+          return !std::ranges::contains(signs->marks, one) ||
+                 Gone::Get().Since(Partition(), one, born_->when);
+        })) {
+      return Wrote(false);
+    }
     base::ThreadPool::PostTaskAndReplyWithResult(
         FROM_HERE,
         {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
          base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
         base::BindOnce(
             &Save, Place().Append(file_), KeyBytes(), address,
-            LockOf(web_contents()->GetPrimaryMainFrame()->GetProcess()), signs,
-            posted_, std::move(heads), std::move(memory)),
+            LockOf(web_contents()->GetPrimaryMainFrame()->GetProcess()),
+            minds_ ? signs->sum : std::string(), signs->marks, signs->when,
+            posted_, std::move(heads), std::move(memory), stale_, cleared_),
         base::BindOnce(&Rest::Wrote, weak_.GetWeakPtr()));
   }
 
@@ -667,7 +923,9 @@ class Rest : public content::WebContentsObserver,
     asked_.reset();
     Written().erase(written_);
     const bool here = Here();
-    if (!good || !here || cleared_ != g_cleared)
+    if (!good)
+      stale_->data.Set();
+    if (!good || !here || cleared_ != g_cleared || forgotten_)
       Erase(file_.substr(0, file_.find('.')));
 
     if (!here)
@@ -698,27 +956,47 @@ class Rest : public content::WebContentsObserver,
       return;
     }
     waited_ = 0;
-    if (cleared_ != g_cleared)
+    if (page && !Fresh())
       page.reset();
-    if (page && !page->signs.empty()) {
+    if (page && (!page->signs.empty() || !page->marks.empty())) {
       auto check =
           base::BindOnce(&Rest::Checked, weak_.GetWeakPtr(), std::move(page));
-      Signs(web_contents(), std::move(check));
+      Gone::Get().WhenOpen(base::BindOnce(
+          [](base::WeakPtr<Rest> rest,
+             base::OnceCallback<void(std::optional<Signed>)> check) {
+            if (rest)
+              Signs(rest->web_contents(), std::move(check));
+          },
+          weak_.GetWeakPtr(), std::move(check)));
       return;
     }
     Use(std::move(page));
   }
 
-  void Checked(std::optional<Page> page, const std::string& signs) {
+  void Checked(std::optional<Page> page, std::optional<Signed> signs) {
     const base::TimeDelta age = base::Time::Now() - page->when;
-    if (signs != page->signs || age > kSensitive || age.is_negative()) {
+    if (!signs || std::ranges::any_of(page->marks, [&](const std::string& one) {
+          return !std::ranges::contains(signs->marks, one) ||
+                 Gone::Get().Since(Partition(), one, page->when);
+        })) {
+      page.reset();
+    } else if (!page->signs.empty() &&
+               (signs->sum != page->signs || age > kSensitive ||
+                age.is_negative())) {
       page.reset();
     }
     Use(std::move(page));
   }
+  content::StoragePartition* Partition() const {
+    return web_contents()->GetPrimaryMainFrame()->GetStoragePartition();
+  }
+  bool Fresh() const { return cleared_ == g_cleared && !forgotten_; }
 
   void Use(std::optional<Page> page) {
     looked_ = Looking::kDone;
+    if (page && !Fresh())
+      page.reset();
+    forgotten_ = false;
     content::NavigationController& history = web_contents()->GetController();
     content::NavigationEntry* entry = history.GetLastCommittedEntry();
     if (page && history.NeedsReload() && entry &&
@@ -764,25 +1042,41 @@ class Rest : public content::WebContentsObserver,
     Drop();
     web_contents()->Stop();
 
-    content::RenderProcessHost* own =
-        web_contents()->GetPrimaryMainFrame()->GetProcess();
-    sleeps_ =
-        lent.contains(own->GetDeprecatedID()) && own->IsInitializedAndNotDead();
-    for (int id : lent)
-      if (content::RenderProcessHost* process =
-              content::RenderProcessHost::FromID(id))
-        process->Shutdown(content::RESULT_CODE_KILLED);
-    if (sleeps_)
-      late_.Start(FROM_HERE, kEnding,
-                  base::BindOnce(&Rest::Plain, base::Unretained(this)));
-    else
-      Plain();
+    ending_ = lent;
+    Spoiled().insert(lent.begin(), lent.end());
+    sleeps_ = true;
+    late_.Start(FROM_HERE, kEnding,
+                base::BindOnce(&Rest::Plain, base::Unretained(this)));
+    Ended();
+  }
+
+  void Ended() {
+    if (!late_.IsRunning() || !sleeps_ || Wakes())
+      return;
+    bool alive = false;
+    for (int id : ending_) {
+      content::RenderProcessHost* process =
+          content::RenderProcessHost::FromID(id);
+      if (!process || !process->IsInitializedAndNotDead())
+        continue;
+      alive = true;
+      process->Shutdown(content::RESULT_CODE_KILLED);
+    }
+    if (!alive) {
+      for (int id : ending_)
+        Spoiled().erase(id);
+      return Plain();
+    }
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE, base::BindOnce(&Rest::Ended, weak_.GetWeakPtr()), kMoment);
   }
 
   void Plain() {
     late_.Stop();
     sleeps_ = false;
     content::NavigationController& history = web_contents()->GetController();
+    if (history.GetPendingEntry())
+      return;
     if (content::NavigationEntry* entry = history.GetLastCommittedEntry()) {
       auto context = content::NavigationEntryRestoreContext::Create();
       entry->SetPageState(state_, context.get());
@@ -799,7 +1093,7 @@ class Rest : public content::WebContentsObserver,
           FROM_HERE, base::BindOnce(&Rest::Fail, weak_.GetWeakPtr()));
     else if (late_.IsRunning() && sleeps_)
       base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-          FROM_HERE, base::BindOnce(&Rest::Plain, weak_.GetWeakPtr()));
+          FROM_HERE, base::BindOnce(&Rest::Ended, weak_.GetWeakPtr()));
   }
 
   void Woke(bool good) {
@@ -812,6 +1106,12 @@ class Rest : public content::WebContentsObserver,
   void DidFinishNavigation(content::NavigationHandle* handle) override {
     if (!handle->IsInPrimaryMainFrame() || handle->IsSameDocument())
       return;
+    if (handle->HasCommitted()) {
+      woke_ = base::TimeTicks();
+      refused_ = 0;
+      Parting().erase(
+          handle->GetRenderFrameHost()->GetProcess()->GetDeprecatedID());
+    }
     if (handle->HasCommitted() && looked_ == Looking::kNot && !sleeps_ &&
         !writing_) {
       looked_ = Looking::kDone;
@@ -853,10 +1153,27 @@ class Rest : public content::WebContentsObserver,
       return;
     }
     committed_ = true;
+    woke_ = base::TimeTicks::Now();
     handle->GetRenderFrameHost()->GetRemoteAssociatedInterfaces()->GetInterface(
         &asked_);
     asked_->Wait(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
         base::BindOnce(&Rest::Woke, weak_.GetWeakPtr()), false));
+  }
+
+  void ResourceLoadComplete(
+      content::RenderFrameHost* frame,
+      const content::GlobalRequestID& request,
+      const GURL& url,
+      const blink::mojom::ResourceLoadInfo& info) override {
+    if (woke_.is_null() || refused_ ||
+        info.request_destination !=
+            network::mojom::RequestDestination::kEmpty ||
+        !IsNo(info.http_status_code) ||
+        base::TimeTicks::Now() - woke_ > kTrying ||
+        DomainOf(url) != DomainOf(web_contents()->GetLastCommittedURL()))
+      return;
+    refused_ = info.http_status_code;
+    Host().changed(Tab::IdOf(web_contents()), EngineRefused);
   }
 
   void ReadyToCommitNavigation(content::NavigationHandle* handle) override {
@@ -867,12 +1184,18 @@ class Rest : public content::WebContentsObserver,
   }
 
   std::optional<Page> page_;
+  bool forgotten_ = false;
+  std::optional<Signed> born_;
+  scoped_refptr<Stale> stale_;
+  base::TimeTicks woke_;
+  int refused_ = 0;
   blink::PageState state_;
   std::string file_;
   content::WeakDocumentPtr here_;
   int written_ = -1;
   int cleared_ = 0;
   std::set<int> lent_;
+  std::set<int> ending_;
   bool committed_ = false;
   bool writing_ = false;
   bool spent_ = false;
@@ -977,11 +1300,14 @@ bool ChoosesRest() {
 
 bool IsTaken(content::RenderProcessHost* process) {
   return Written().contains(process->GetDeprecatedID()) ||
+         Spoiled().contains(process->GetDeprecatedID()) ||
          Given().contains(process->GetDeprecatedID());
 }
 
 bool WantsOther(content::RenderProcessHost* process) {
-  bool wants = Written().contains(process->GetDeprecatedID());
+  bool wants = Written().contains(process->GetDeprecatedID()) ||
+               (Spoiled().contains(process->GetDeprecatedID()) &&
+                process->IsInitializedAndNotDead());
   if (g_lending && process->IsInitializedAndNotDead()) {
     process->ForEachRenderFrameHost([&](content::RenderFrameHost* frame) {
       content::WebContents* contents =
@@ -995,7 +1321,14 @@ bool WantsOther(content::RenderProcessHost* process) {
   return wants;
 }
 
+bool IsParting(content::RenderProcessHost* process) {
+  return Parting().contains(process->GetDeprecatedID()) &&
+         process->IsInitializedAndNotDead();
+}
+
 void LendRest(content::RenderProcessHost* process) {
+  Parting().erase(process->GetDeprecatedID());
+  Spoiled().erase(process->GetDeprecatedID());
   if (!g_lending)
     return;
 
@@ -1107,8 +1440,56 @@ void SweepRests(const std::vector<std::string>& names) {
 
 void ForgetRests(const std::string& domain) {
   ++g_cleared;
+  if (domain.empty() && g_allowed)
+    Gone::Get().Clear();
   if (Seals())
     Erase(domain.empty() ? std::string() : "." + MarkOf(domain));
+}
+
+void WatchRest(content::WebContents* contents) {
+  if (g_allowed && !contents->GetBrowserContext()->IsOffTheRecord())
+    Gone::Get().Watch(contents->GetPrimaryMainFrame()->GetStoragePartition());
+}
+
+void ArriveRest(content::WebContents* contents) {
+  if (g_allowed && !contents->GetBrowserContext()->IsOffTheRecord() &&
+      contents->GetLastCommittedURL().SchemeIsHTTPOrHTTPS())
+    Rest::Of(contents)->Arrived();
+}
+
+void ForgetRest(content::WebContents* contents) {
+  if (g_allowed)
+    Rest::Of(contents)->Forget();
+}
+
+int RefusedRest(content::WebContents* contents) {
+  Rest* rest = Rest::FromWebContents(contents);
+  return rest ? rest->refused() : 0;
+}
+
+void DateRest(content::WebContents* contents,
+              base::OnceCallback<void(base::Time)> done) {
+  const std::string name = NameOf(contents);
+  Rest* rest = Rest::FromWebContents(contents);
+  if (!g_allowed || name.empty() || (rest && rest->forgotten())) {
+    std::move(done).Run(base::Time());
+    return;
+  }
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(
+          [](const base::FilePath& place, const std::string& pattern) {
+            base::Time when;
+            base::FileEnumerator all(place, false, base::FileEnumerator::FILES,
+                                     pattern);
+            for (base::FilePath one = all.Next(); !one.empty();
+                 one = all.Next())
+              if (one.Extension() != ".part")
+                when = std::max(when, all.GetInfo().GetLastModifiedTime());
+            return when;
+          },
+          Place(), name + ".*"),
+      std::move(done));
 }
 
 std::unique_ptr<content::URLLoaderRequestInterceptor> AnswerRest(
