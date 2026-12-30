@@ -42,3 +42,4 @@ rtc_disable_trace_events = true
 is_desktop_android = true
 use_v8_context_snapshot = false
 include_both_v8_snapshots = false
+exclude_unwind_tables = true
