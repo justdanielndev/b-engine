@@ -1,4 +1,13 @@
 CHANGES = {
+    'serve.cc': [
+        ('    const std::string body(base::as_string_view(*bytes));\n',
+         '    std::string body(base::as_string_view(*bytes));\n'
+         '    if (const size_t at = body.find("<title>");\n'
+         '        path == "devtools_app.html" && at != std::string::npos) {\n'
+         '      body.insert(at, "<meta name=\\"viewport\\" "\n'
+         '                      "content=\\"width=device-width\\">");\n'
+         '    }\n'),
+    ],
     'capture.cc': [
         ('#include "base/mac/mac_util.h"\n',
          ''),

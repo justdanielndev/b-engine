@@ -17,6 +17,7 @@ import org.chromium.components.embedder_support.view.ContentView;
 import org.chromium.components.embedder_support.view.ContentViewRenderView;
 import org.chromium.content_public.browser.Visibility;
 import org.chromium.content_public.browser.WebContents;
+import org.chromium.content_public.browser.WebContentsAccessibility;
 import org.chromium.ui.base.ActivityWindowAndroid;
 import org.chromium.ui.base.IntentRequestTracker;
 import org.chromium.ui.base.ViewAndroidDelegate;
@@ -66,6 +67,9 @@ public final class EngineView extends FrameLayout {
             Fields fields = new Fields(view);
             page.setDelegates(
                     "", fields, view, mWindow, WebContents.createDefaultInternalsHolder());
+
+            WebContentsAccessibility reader = WebContentsAccessibility.fromWebContents(page);
+            if (reader != null) reader.setIsAutoDisableAccessibilityCandidate(true);
             fields.mProvider =
                     new AutofillProvider(new WeakReference<>(mActivity), view, page, "Engine");
             Engine.autofill(tab);

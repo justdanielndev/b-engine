@@ -313,7 +313,13 @@ EngineHost MakeHost() {
                            J(d->file), J(d->address), d->received, d->total,
                            static_cast<jint>(d->state), d->secret);
   };
-  h.printed = [](EngineTab, EngineText, EngineText) {};
+  h.printed = [](EngineTab tab, EngineText title, EngineText pdf) {
+    JNIEnv* env = AttachCurrentThread();
+    Java_Engine_onPrinted(
+        env, static_cast<jlong>(tab), J(title),
+        base::android::ToJavaByteArray(
+            env, std::string(pdf.bytes ? pdf.bytes : "", pdf.length)));
+  };
   h.passkey = [](EngineRequest, EnginePasskeyState) {};
   h.sign = [](EngineTab, EngineRequest request, const EngineSign*) {
     EngineReply(request, {}, {});
@@ -590,6 +596,12 @@ static void JNI_Engine_FloatSize(JNIEnv* env,
                                  jint width,
                                  jint height) {
   SizeScreen(static_cast<EngineTab>(tab), width, height);
+}
+static jlong JNI_Engine_Inspect(JNIEnv* env, jlong tab, jint x, jint y) {
+  return static_cast<jlong>(EngineInspect(static_cast<EngineTab>(tab), x, y));
+}
+static void JNI_Engine_Print(JNIEnv* env, jlong tab) {
+  EnginePrint(static_cast<EngineTab>(tab));
 }
 static void JNI_Engine_Seek(JNIEnv* env, jlong tab, jdouble seconds) {
   EngineSeek(static_cast<EngineTab>(tab), seconds);

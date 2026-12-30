@@ -54,6 +54,8 @@ public final class Engine {
         default void notice(Notice notice) {}
         default void unnotice(String id) {}
 
+        default void printed(long tab, String title, byte[] pdf) {}
+
         default void floated(long tab, boolean on, int width, int height) {}
 
         default void download(Download download) {}
@@ -164,6 +166,13 @@ public final class Engine {
     public static void find(long tab, String text, boolean forward, boolean again) {
         EngineJni.get().find(tab, text, forward, again);
     }
+
+    public static long inspect(long tab, int x, int y) {
+        return EngineJni.get().inspect(tab, x, y);
+    }
+    public static void print(long tab) {
+        EngineJni.get().print(tab);
+    }
     public static void seek(long tab, double seconds) {
         EngineJni.get().seek(tab, seconds);
     }
@@ -247,6 +256,10 @@ public final class Engine {
         if (sHost != null) sHost.unnotice(id);
     }
     @CalledByNative
+    private static void onPrinted(long tab, String title, byte[] pdf) {
+        if (sHost != null) sHost.printed(tab, title, pdf);
+    }
+    @CalledByNative
     private static void onFloated(long tab, boolean on, int width, int height) {
         if (sHost != null) sHost.floated(tab, on, width, height);
     }
@@ -273,6 +286,8 @@ public final class Engine {
         void zoom(long tab, double percent);
         void find(long tab, String text, boolean forward, boolean again);
         void findStop(long tab);
+        long inspect(long tab, int x, int y);
+        void print(long tab);
         void seek(long tab, double seconds);
         void save(long tab, String address);
         void download(long download, int action);
