@@ -262,6 +262,14 @@ CHANGES = {
 }
 
 PATCHES = [
+    ('ui/base/resource/resource_bundle.cc',
+     '    data = GetRawDataResource(resource_id);\n'
+     '    if (data->empty()) {\n',
+     '    data = GetRawDataResource(resource_id);\n'
+     '    if (data->empty()) {\n'
+     '      return std::u16string();\n'
+     '    }\n'
+     '    if (data->empty()) {\n'),
     ('media/mojo/services/gpu_mojo_media_client.cc',
      '  return engine::HiddenKeys(frame_interfaces);\n',
      '  return engine::HiddenKeys(CreatePlatformCdmFactory(frame_interfa'

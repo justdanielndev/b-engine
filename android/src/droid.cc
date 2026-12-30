@@ -1,5 +1,6 @@
 #include <jni.h>
 
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -23,6 +24,7 @@
 #include "base/no_destructor.h"
 #include "base/posix/global_descriptors.h"
 #include "base/process/current_process.h"
+#include "cc/slim/surface_layer.h"
 #include "components/android_autofill/browser/android_autofill_client.h"
 #include "components/android_autofill/browser/autofill_provider.h"
 #include "components/cdm/common/android_cdm_registration.h"
@@ -65,6 +67,9 @@
 #include "net/ssl/client_cert_store.h"
 #include "services/device/public/cpp/geolocation/geolocation_system_permission_manager.h"
 #include "third_party/skia/include/core/SkBitmap.h"
+#include "ui/android/view_android.h"
+#include "ui/android/window_android.h"
+#include "ui/android/window_android_compositor.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/resource/resource_bundle.h"
 #include "ui/gfx/image/image.h"
@@ -319,13 +324,78 @@ EngineHost MakeHost() {
   h.visited = [](EngineText, EngineText, EngineText, EngineText) {};
   h.said = [](EngineTab, EngineRequest, EngineRequest, EngineText, EngineText) {
   };
-  h.floated = [](EngineTab, void*, int32_t, int32_t) {};
+  h.floated = [](EngineTab tab, void* view, int32_t width, int32_t height) {
+    Java_Engine_onFloated(AttachCurrentThread(), static_cast<jlong>(tab),
+                          view || width > 0, width, height);
+  };
   h.swiped = [](EngineTab, EngineSwipe, double) { return false; };
   h.want = [](const EngineWant*) { return false; };
   h.addon = [](EngineText, EngineTab) {};
   h.play = [](EngineTab, EngineRequest, EngineCast, EngineText) {};
   return h;
 }
+
+class Film : public Screen {
+ public:
+  explicit Film(EngineTab tab)
+      : tab_(tab), layer_(cc::slim::SurfaceLayer::Create()) {
+    layer_->SetIsDrawable(true);
+    layer_->SetStretchContentToFillBounds(true);
+    layer_->SetHideLayerAndSubtree(true);
+    All()[tab_] = this;
+  }
+  ~Film() override {
+    layer_->RemoveFromParent();
+    if (auto* compositor = Compositor(); compositor && sink_.is_valid())
+      compositor->RemoveChildFrameSink(sink_);
+    if (All()[tab_] == this)
+      All().erase(tab_);
+  }
+
+  static std::map<EngineTab, Film*>& All() {
+    static base::NoDestructor<std::map<EngineTab, Film*>> all;
+    return *all;
+  }
+
+  void* View() override { return this; }
+  gfx::Size Size() override { return layer_->bounds(); }
+
+  void Show(const viz::SurfaceId& surface) override {
+    Tab* tab = Tab::Find(tab_);
+    ui::ViewAndroid* page =
+        tab ? tab->web_contents()->GetNativeView() : nullptr;
+    if (!page || !page->GetLayer())
+      return;
+    if (auto* compositor = Compositor();
+        compositor && sink_ != surface.frame_sink_id()) {
+      compositor->AddChildFrameSink(surface.frame_sink_id());
+      if (sink_.is_valid())
+        compositor->RemoveChildFrameSink(sink_);
+      sink_ = surface.frame_sink_id();
+    }
+    layer_->SetSurfaceId(surface, cc::DeadlinePolicy::UseDefaultDeadline());
+    if (!layer_->parent())
+      page->GetLayer()->AddChild(layer_);
+  }
+
+  void Fit(const gfx::Size& size) {
+    layer_->SetBounds(size);
+    layer_->SetHideLayerAndSubtree(size.IsEmpty());
+  }
+
+ private:
+  ui::WindowAndroidCompositor* Compositor() {
+    Tab* tab = Tab::Find(tab_);
+    ui::ViewAndroid* page =
+        tab ? tab->web_contents()->GetNativeView() : nullptr;
+    ui::WindowAndroid* window = page ? page->GetWindowAndroid() : nullptr;
+    return window ? window->GetCompositor() : nullptr;
+  }
+
+  const EngineTab tab_;
+  const scoped_refptr<cc::slim::SurfaceLayer> layer_;
+  viz::FrameSinkId sink_;
+};
 
 class NoIdentities : public net::ClientCertStore {
  public:
@@ -392,9 +462,12 @@ std::unique_ptr<device::GeolocationSystemPermissionManager> MakeLocation() {
 std::unique_ptr<net::ClientCertStore> MakeIdentities() {
   return std::make_unique<NoIdentities>();
 }
-void SizeScreen(EngineTab, int, int) {}
-std::unique_ptr<Screen> MakeScreen(EngineTab, const gfx::Size&) {
-  return nullptr;
+void SizeScreen(EngineTab tab, int width, int height) {
+  if (auto film = Film::All().find(tab); film != Film::All().end())
+    film->second->Fit(gfx::Size(width, height));
+}
+std::unique_ptr<Screen> MakeScreen(EngineTab tab, const gfx::Size&) {
+  return std::make_unique<Film>(tab);
 }
 bool ChipPlaysAv1() {
   return false;
@@ -511,6 +584,12 @@ static void JNI_Engine_Find(JNIEnv* env,
                             jboolean again) {
   const std::string words = ConvertJavaStringToUTF8(env, text);
   EngineFind(static_cast<EngineTab>(tab), T(words), forward, again);
+}
+static void JNI_Engine_FloatSize(JNIEnv* env,
+                                 jlong tab,
+                                 jint width,
+                                 jint height) {
+  SizeScreen(static_cast<EngineTab>(tab), width, height);
 }
 static void JNI_Engine_Seek(JNIEnv* env, jlong tab, jdouble seconds) {
   EngineSeek(static_cast<EngineTab>(tab), seconds);

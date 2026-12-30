@@ -2,6 +2,8 @@ package b.engine;
 
 import android.app.Activity;
 import android.util.SparseArray;
+import android.view.Gravity;
+import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewStructure;
@@ -33,6 +35,9 @@ public final class EngineView extends FrameLayout {
     private final Map<Long, Fields> mFields = new HashMap<>();
     private final Activity mActivity;
     private long mFront;
+    private boolean mSmall;
+    private int mWidth;
+    private int mHeight;
 
     public EngineView(Activity activity) {
         super(activity);
@@ -73,6 +78,37 @@ public final class EngineView extends FrameLayout {
         page.updateWebContentsVisibility(Visibility.VISIBLE);
         mSurface.setCurrentWebContents(page);
         view.requestFocus();
+    }
+
+    public void small(boolean on) {
+        if (on == mSmall) return;
+        mSmall = on;
+        FrameLayout.LayoutParams size = on
+                ? new FrameLayout.LayoutParams(mWidth, mHeight, Gravity.TOP | Gravity.START)
+                : FULL;
+        mSurface.setLayoutParams(size);
+        ContentView page = mPages.get(mFront);
+        if (page != null) page.setLayoutParams(size);
+        refit();
+    }
+
+    public void refit() {
+        Engine.floatSize(mFront, mSmall ? getWidth() : 0, mSmall ? getHeight() : 0);
+    }
+
+    public SurfaceView surface() {
+        return mSurface.getSurfaceView();
+    }
+
+    @Override
+    protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
+        super.onSizeChanged(width, height, oldWidth, oldHeight);
+        if (mSmall) {
+            refit();
+        } else {
+            mWidth = width;
+            mHeight = height;
+        }
     }
 
     public void drop(long tab) {

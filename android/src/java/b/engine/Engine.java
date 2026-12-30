@@ -54,6 +54,8 @@ public final class Engine {
         default void notice(Notice notice) {}
         default void unnotice(String id) {}
 
+        default void floated(long tab, boolean on, int width, int height) {}
+
         default void download(Download download) {}
         void failed();
     }
@@ -184,6 +186,9 @@ public final class Engine {
     public static void menuAct(long tab, int action) {
         EngineJni.get().menuAct(tab, action);
     }
+    static void floatSize(long tab, int width, int height) {
+        EngineJni.get().floatSize(tab, width, height);
+    }
     static void autofill(long tab) {
         EngineJni.get().autofill(tab);
     }
@@ -242,6 +247,10 @@ public final class Engine {
         if (sHost != null) sHost.unnotice(id);
     }
     @CalledByNative
+    private static void onFloated(long tab, boolean on, int width, int height) {
+        if (sHost != null) sHost.floated(tab, on, width, height);
+    }
+    @CalledByNative
     private static void onDownload(long id, String file, String address, long received, long total,
             int state, boolean secret) {
         if (sHost != null)
@@ -259,6 +268,7 @@ public final class Engine {
         String read(long tab, int what);
         void answer(long request, boolean yes, String text);
         void autofill(long tab);
+        void floatSize(long tab, int width, int height);
         void go(long tab, int steps);
         void zoom(long tab, double percent);
         void find(long tab, String text, boolean forward, boolean again);

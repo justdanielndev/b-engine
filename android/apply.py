@@ -74,6 +74,8 @@ def build_file(text):
     deps = [d for d in library[2].split('\n')
             if not any(n in d for n in NONE)]
     pak = re.search(r'repack\("pak"\) \{.*?\n\}\n', text, re.S)[0]
+    pak = once(pak, '  sources = [\n', '  sources = [\n    "$root_gen_dir/components/strings/components_strings_en-US.pak",\n', 'pak')
+    pak = once(pak, '  deps = [\n', '  deps = [\n    "//components/strings:components_strings",\n', 'pak')
     head = text[text.index('mojom("mojom")'):
                 text.index('source_set("library")')]
     head = head.replace('    "//components/remote_cocoa/common:mojo",\n', '')
