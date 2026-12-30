@@ -110,6 +110,7 @@ def share(number, of, to):
         with tarfile.open(fileobj=pack.stdin, mode='w|') as t:
             for name in ['about.json', *made]:
                 t.add(os.path.join(OUT, name), name)
+                t.inodes.clear()
     if pack.returncode:
         raise SystemExit(pack.returncode)
 
@@ -124,6 +125,9 @@ def join(folder, to):
                                   stdout=subprocess.PIPE) as pack:
                 with tarfile.open(fileobj=pack.stdout, mode='r|') as t:
                     for item in t:
+                        there = os.path.join(OUT, item.name)
+                        if os.path.lexists(there):
+                            os.remove(there)
                         t.extract(item, OUT, filter='tar')
                         if item.name != 'about.json':
                             os.utime(os.path.join(OUT, item.name),

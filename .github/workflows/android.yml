@@ -1,10 +1,15 @@
 name: Android
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        type: string
 permissions:
   contents: read
 concurrency: android
 jobs:
   source:
+    if: ${{ !inputs.from }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -46,6 +51,10 @@ jobs:
           compression-level: 0
   join:
     needs: share
+    if: ${{ !cancelled() && (inputs.from || needs.share.result == 'success') }}
+    permissions:
+      actions: read
+      contents: read
     runs-on: ubuntu-24.04
     timeout-minutes: 355
     steps:
@@ -57,6 +66,8 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: source
+          run-id: ${{ inputs.from || github.run_id }}
+          github-token: ${{ github.token }}
       - run: |
           mkdir work
           zstd -dqc source.tar.zst | tar -C work -x
@@ -65,6 +76,8 @@ jobs:
         with:
           pattern: share-*
           path: shares
+          run-id: ${{ inputs.from || github.run_id }}
+          github-token: ${{ github.token }}
       - run: python3 android/build.py work join shares packed
       - uses: actions/upload-artifact@v7
         with:
@@ -73,13 +86,14 @@ jobs:
           retention-days: 5
   clean:
     needs: join
-    if: always()
+    if: ${{ !cancelled() && needs.join.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       actions: write
     env:
       GH_TOKEN: ${{ github.token }}
+      FROM: ${{ inputs.from || github.run_id }}
     steps:
       - run: |
-          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[] | select(.name == "source" or (.name | startswith("share-"))) | .id' |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$FROM/artifacts" --jq '.artifacts[] | select(.name == "source" or (.name | startswith("share-"))) | .id' |
             while read -r id; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"; done
