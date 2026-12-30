@@ -262,6 +262,9 @@ CHANGES = {
 }
 
 PATCHES = [
+    ('base/version_info/version_info.cc',
+     '  return base::android::apk_info::package_version_name();\n',
+     '  return "@VERSION@";\n'),
     ('ui/base/resource/resource_bundle.cc',
      '    data = GetRawDataResource(resource_id);\n'
      '    if (data->empty()) {\n',

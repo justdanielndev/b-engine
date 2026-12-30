@@ -48,6 +48,12 @@ if (engine_made == "") {
     deps = [ ":library" ]
     configs -= [ "//build/config/android:hide_all_but_jni_onload" ]
     configs += [ "//build/config/android:hide_all_but_jni" ]
+    configs -= [ "//build/config/compiler:thinlto_optimize_default" ]
+    configs += [
+      "//build/config/compiler:thinlto_optimize_max",
+      "//build/config/compiler:chrome_orderfile_config",
+    ]
+    ldflags = [ "-Wl,--hash-style=gnu" ]
     java_targets = [ ":holder" ]
 
     add_stubs_for_missing_jni = true

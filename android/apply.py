@@ -58,7 +58,9 @@ def google(source, pristine):
                 raise SystemExit(f'{name}: {edit[0].strip()[:80]}')
             text = done
         texts[name] = text
+    version = read(os.path.join(ENGINE, 'CHROMIUM_VERSION')).strip()
     for name, old, new in edits['PATCHES']:
+        new = new.replace('@VERSION@', version)
         texts[name] = once(texts.get(name) or pristine(name), old, new, name)
     texts[cuts['SHARED']] = cuts['shared_files']()
     for name, text in texts.items():
