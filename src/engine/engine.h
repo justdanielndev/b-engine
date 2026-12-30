@@ -252,6 +252,9 @@ typedef enum : uint32_t {
   EnginePasskeyBluetoothDenied,
   EnginePasskeyPhoneFound,
   EnginePasskeyPhoneReady,
+  EnginePasskeyDone,
+  EnginePasskeyKnown,
+  EnginePasskeyFailed,
 } EnginePasskeyState;
 
 typedef enum : uint32_t {
@@ -493,6 +496,7 @@ ENGINE_EXPORT void EngineFindStop(EngineTab tab);
 ENGINE_EXPORT EngineTab EngineInspect(EngineTab tab, int32_t x, int32_t y);
 ENGINE_EXPORT void EngineLock(EngineTab tab, bool on);
 ENGINE_EXPORT void EnginePrint(EngineTab tab);
+ENGINE_EXPORT void EnginePaper(double width, double height, double margin);
 ENGINE_EXPORT void EngineSave(EngineTab tab, EngineText address);
 ENGINE_EXPORT void EngineReplace(EngineTab tab, EngineText word);
 ENGINE_EXPORT void EngineDownloadDo(EngineRequest download,

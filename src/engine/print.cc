@@ -1,5 +1,6 @@
 #include "engine/print.h"
 
+#include <algorithm>
 #include <optional>
 #include <string>
 #include <utility>
@@ -22,8 +23,13 @@
 namespace engine {
 namespace {
 
+std::optional<Paper>& Chosen() {
+  static std::optional<Paper> paper;
+  return paper;
+}
+
 printing::mojom::PrintPagesParamsPtr Settings() {
-  const Paper paper = GetPaper();
+  const Paper paper = Chosen() ? *Chosen() : GetPaper();
   auto settings = print_to_pdf::GetPrintPagesParams(
       GURL(), false, false, false, 1.0, paper.width / 72, paper.height / 72,
       paper.top / 72, paper.bottom / 72, paper.left / 72, paper.right / 72,
@@ -148,4 +154,14 @@ void Printer::Done(DidPrintDocumentCallback callback,
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(Printer);
 
+}
+
+void EnginePaper(double width, double height, double margin) {
+  if (width < 72 || height < 72 || margin < 0 ||
+      margin * 2 > std::min(width, height) - 36) {
+    engine::Chosen().reset();
+    return;
+  }
+  engine::Chosen() =
+      engine::Paper{width, height, margin, margin, margin, margin};
 }

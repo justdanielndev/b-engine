@@ -84,7 +84,10 @@ class Tab : public content::WebContentsDelegate,
   bool Pesters();
   void Wish() { pestered_ = 0; }
   bool Pick(bool on);
-  void PopupBlocked() { Changed(EnginePopup); }
+  void PopupBlocked(const GURL& target) {
+    popup_ = target;
+    Changed(EnginePopup);
+  }
   void ShowBadge(std::string text);
   void Copied(std::string text) {
     copied_ = std::move(text);
@@ -116,6 +119,7 @@ class Tab : public content::WebContentsDelegate,
 
  private:
   std::string copied_;
+  GURL popup_;
 
   bool Busy();
   void Unload(Rested how);
@@ -123,6 +127,7 @@ class Tab : public content::WebContentsDelegate,
   Visited* Visits();
   std::string History();
   std::string Certificate();
+  std::string Protocol();
 
   content::PreloadingEligibility IsPrerender2Supported(
       content::WebContents& contents,

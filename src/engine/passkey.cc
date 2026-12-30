@@ -138,6 +138,20 @@ Passkey::~Passkey() {
   Forget(second_);
 }
 
+void Passkey::OnTransactionSuccessful(
+    RequestSource source,
+    device::FidoRequestType type,
+    device::AuthenticatorType authenticator) {
+  End(EnginePasskeyDone);
+}
+
+bool Passkey::DoesBlockRequestOnFailure(InterestingFailureReason reason) {
+  End(reason == InterestingFailureReason::kKeyAlreadyRegistered
+          ? EnginePasskeyKnown
+          : EnginePasskeyFailed);
+  return false;
+}
+
 void Passkey::StartObserving(device::FidoRequestHandlerBase* handler) {
   handler->SetObserver(this);
 }
@@ -254,6 +268,7 @@ void Passkey::OnTransportAvailabilityEnumerated(
   question_ = Ask(tab_.Run(), EngineAskPasskey, site_, detail,
                   base::BindOnce(&Passkey::Chosen, weak_.GetWeakPtr(),
                                  std::move(found)));
+  asked_ = question_;
   if (!phone || !phone_) {
     return;
   }
@@ -319,6 +334,13 @@ void Passkey::Heard(device::cablev2::Event event) {
 void Passkey::Tell(EnginePasskeyState state) {
   if (question_) {
     Host().passkey(question_, state);
+  }
+}
+
+void Passkey::End(EnginePasskeyState state) {
+  if (asked_) {
+    Host().passkey(asked_, state);
+    asked_ = 0;
   }
 }
 

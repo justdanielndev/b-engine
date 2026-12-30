@@ -101,6 +101,8 @@
 #include "net/cert/x509_certificate.h"
 #include "net/cert/x509_util.h"
 #include "net/http/http_response_headers.h"
+#include "net/ssl/ssl_cipher_suite_names.h"
+#include "net/ssl/ssl_connection_status_flags.h"
 #include "services/network/public/cpp/is_potentially_trustworthy.h"
 #include "services/service_manager/public/cpp/interface_provider.h"
 #include "third_party/blink/public/common/context_menu_data/context_menu_data.h"
@@ -1037,6 +1039,10 @@ std::string Tab::Read(EngineChange what) {
       return media_ ? media_->Read() : std::string();
     case EngineCertificate:
       return Certificate();
+    case EnginePopup:
+      return popup_.SchemeIsHTTPOrHTTPS() ? popup_.spec() : std::string();
+    case EngineSecurity:
+      return Protocol();
     case EnginePicked:
       return picking_ ? picking_->found() : std::string();
     case EngineCopied:
@@ -1070,6 +1076,19 @@ std::string Tab::Read(EngineChange what) {
     default:
       return std::string();
   }
+}
+
+std::string Tab::Protocol() {
+  content::NavigationEntry* entry =
+      contents_->GetController().GetVisibleEntry();
+  if (!entry || !entry->GetSSL().certificate) {
+    return std::string();
+  }
+  const char* name = nullptr;
+  net::SSLVersionToString(
+      &name,
+      net::SSLConnectionStatusToVersion(entry->GetSSL().connection_status));
+  return name;
 }
 
 std::string Tab::Certificate() {

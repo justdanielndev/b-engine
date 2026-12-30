@@ -56,6 +56,7 @@ _EngineOpenSpace
 _EngineOwn
 _EnginePack
 _EnginePasskeys
+_EnginePaper
 _EnginePick
 _EnginePicture
 _EnginePressAddon

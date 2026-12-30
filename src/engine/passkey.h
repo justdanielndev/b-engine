@@ -90,6 +90,11 @@ class Passkey : public content::AuthenticatorRequestClientDelegate {
   CreatePlatformDiscoveries() override;
 
  private:
+  void OnTransactionSuccessful(
+      RequestSource source,
+      device::FidoRequestType type,
+      device::AuthenticatorType authenticator) override;
+  bool DoesBlockRequestOnFailure(InterestingFailureReason reason) override;
   void StartObserving(device::FidoRequestHandlerBase* handler) override;
   void StopObserving(device::FidoRequestHandlerBase* handler) override;
   void SelectAccount(
@@ -110,6 +115,7 @@ class Passkey : public content::AuthenticatorRequestClientDelegate {
   void Heard(device::cablev2::Event event);
   void Phone();
   void Tell(EnginePasskeyState state);
+  void End(EnginePasskeyState state);
   void Cancel();
   void Chosen(std::vector<device::DiscoverableCredentialMetadata> found,
               bool yes,
@@ -127,6 +133,7 @@ class Passkey : public content::AuthenticatorRequestClientDelegate {
   UIPresentation presentation_ = UIPresentation::kModal;
   EngineRequest question_ = 0;
   EngineRequest second_ = 0;
+  EngineRequest asked_ = 0;
   base::OnceClosure cancel_;
   base::OnceClosure not_found_;
   base::RepeatingClosure again_;

@@ -23,7 +23,7 @@ KEEPS = {'EngineSet': 1, 'EngineAllowCookies': 1, 'EngineCarefulWith': 1,
          'EngineStyle': 1, 'EngineFree': 0, 'EngineFonts': 0, 'EngineAway': 0,
          'EngineReserve': 0, 'EngineKnown': 0, 'EngineTold': 1, 'EngineKin': 0,
          'EngineRoute': 0, 'EnginePrivately': 0, 'EngineRouteSite': 1,
-         'EngineAskOthers': 0, 'EngineResolver': 0, 'EngineServe': 1}
+         'EngineAskOthers': 0, 'EnginePaper': 0, 'EngineResolver': 0, 'EngineServe': 1}
 LOCAL = {'EngineSite', 'EngineIsSite', 'EngineTidy'}
 SURE = {'EngineClear', 'EngineForgetVisits', 'EngineForgetPasskey',
         'EngineRevoked', 'EngineAskAgain'}

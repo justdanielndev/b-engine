@@ -15,6 +15,7 @@
 #include "content/public/renderer/render_frame_observer_tracker.h"
 #include "engine/fields.mojom.h"
 #include "mojo/public/cpp/bindings/associated_receiver_set.h"
+#include "net/base/url_util.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_registry.h"
 #include "third_party/blink/public/mojom/forms/form_control_type.mojom-shared.h"
 #include "third_party/blink/public/platform/web_string.h"
@@ -27,6 +28,7 @@
 #include "third_party/blink/public/web/web_node.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/rect_f.h"
+#include "url/gurl.h"
 
 namespace engine {
 namespace {
@@ -70,6 +72,22 @@ bool TakesText(const blink::WebFormControlElement& field) {
     default:
       return false;
   }
+}
+
+bool InAddress(const blink::WebDocument& page, const std::string& value) {
+  const std::string_view words =
+      base::TrimWhitespaceASCII(value, base::TRIM_ALL);
+  if (words.empty()) {
+    return false;
+  }
+  const GURL address(page.Url());
+  for (net::QueryIterator at(address); !at.IsAtEnd(); at.Advance()) {
+    if (base::TrimWhitespaceASCII(at.GetUnescapedValue(), base::TRIM_ALL) ==
+        words) {
+      return true;
+    }
+  }
+  return false;
 }
 
 bool HasText(const blink::WebElement& one) {
@@ -171,7 +189,8 @@ class Peek : public content::RenderFrameObserver,
         continue;
       }
       seen->secret |= secret;
-      if (TakesText(one) && (!empty || one == focused)) {
+      if (TakesText(one) && (!empty || one == focused) &&
+          (secret || !InAddress(page, one.Value().Utf8()))) {
         cover(one);
       }
     }

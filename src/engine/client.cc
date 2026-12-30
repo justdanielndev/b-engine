@@ -733,7 +733,7 @@ bool Client::CanCreateWindow(content::RenderFrameHost* opener,
   if (Tab* tab =
           Tab::Find(Tab::IdOf(content::WebContents::FromRenderFrameHost(
               opener)))) {
-    tab->PopupBlocked();
+    tab->PopupBlocked(target);
   }
   return false;
 }
