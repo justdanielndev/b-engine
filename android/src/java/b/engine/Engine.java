@@ -2,7 +2,9 @@ package b.engine;
 
 import android.app.Application;
 import android.content.Context;
+import android.provider.Settings;
 
+import org.chromium.base.ApplicationState;
 import org.chromium.base.ApplicationStatus;
 import org.chromium.base.CommandLine;
 import org.chromium.base.ContextUtils;
@@ -11,11 +13,13 @@ import org.chromium.base.library_loader.LibraryLoader;
 import org.chromium.base.library_loader.LibraryProcessType;
 import org.chromium.blink.mojom.Authenticator;
 import org.chromium.build.annotations.NullMarked;
+import org.chromium.base.memory.MemoryPressureMonitor;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.components.webauthn.AuthenticatorFactory;
 import org.chromium.components.webauthn.WebauthnMode;
 import org.chromium.components.webauthn.WebauthnModeProvider;
 import org.chromium.content_public.browser.BrowserStartupController;
+import org.chromium.content_public.browser.ChildProcessLauncherHelper;
 import org.chromium.content_public.browser.InterfaceRegistrar;
 import org.chromium.content_public.browser.WebContents;
 import org.chromium.net.NetworkChangeNotifier;
@@ -24,17 +28,23 @@ import org.jni_zero.CalledByNative;
 import org.jni_zero.JNINamespace;
 import org.jni_zero.NativeMethods;
 
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.function.Consumer;
+
 @JNINamespace("engine")
 @NullMarked
 public final class Engine {
-    public static final int ADDRESS = 1, TITLE = 1 << 1, LOADING = 1 << 2, CRASH = 1 << 9,
-                            MATCHES = 1 << 10, PROBLEM = 1 << 11, PROGRESS = 1 << 16,
-                            PAINTED = 1 << 24;
-    public static final int BACK = 0, FORWARD = 1, RELOAD = 2, STOP = 3, SHOW = 4, HIDE = 5;
+    public static final int ADDRESS = 1, TITLE = 1 << 1, LOADING = 1 << 2, FULLSCREEN = 1 << 8,
+                            CRASH = 1 << 9, MATCHES = 1 << 10, PROBLEM = 1 << 11,
+                            PROGRESS = 1 << 16, PAINTED = 1 << 24;
+    public static final int BACK = 0, FORWARD = 1, RELOAD = 2, STOP = 3, SHOW = 4, HIDE = 5,
+                            UNLOAD = 7;
     public static final int IS_LOADING = 1, CAN_GO_BACK = 1 << 1, CAN_GO_FORWARD = 1 << 2,
-                            IS_CRASHED = 1 << 7;
-    public static final int MUTE = 8, UNMUTE = 9, PLAY = 24, PAUSE_MEDIA = 25, NEXT = 26,
-                            PREVIOUS = 27, POP_OUT = 28, POP_IN = 29;
+                            IS_FULLSCREEN = 1 << 6, IS_CRASHED = 1 << 7;
+    public static final int MUTE = 8, UNMUTE = 9, EXIT_FULLSCREEN = 10, PLAY = 24, PAUSE_MEDIA = 25,
+                            NEXT = 26, PREVIOUS = 27, POP_OUT = 28, POP_IN = 29;
 
     public static final int MEDIA = 1 << 18;
 
@@ -55,6 +65,8 @@ public final class Engine {
         default void unnotice(String id) {}
 
         default void printed(long tab, String title, byte[] pdf) {}
+
+        default void said(long tab, long script, long page, String site, String value) {}
 
         default void floated(long tab, boolean on, int width, int height) {}
 
@@ -101,6 +113,14 @@ public final class Engine {
         if (ContextUtils.getProcessName().contains(":")) return;
         NetworkChangeNotifier.init();
         NetworkChangeNotifier.setAutoDetectConnectivityState(true);
+
+        MemoryPressureMonitor.INSTANCE.registerComponentCallbacks();
+        ApplicationStatus.registerApplicationStateListener(state -> {
+            if (state == ApplicationState.HAS_RUNNING_ACTIVITIES)
+                MemoryPressureMonitor.INSTANCE.enablePolling();
+            else if (state == ApplicationState.HAS_STOPPED_ACTIVITIES)
+                MemoryPressureMonitor.INSTANCE.disablePolling();
+        });
     }
 
     public static void run(
@@ -108,6 +128,7 @@ public final class Engine {
         sHost = host;
         if (!CommandLine.isInitialized()) CommandLine.init(null);
         LibraryLoader.getInstance().ensureInitialized();
+        ChildProcessLauncherHelper.warmUpOnAnyThread(context);
         if (!EngineJni.get().prepare(folder, languages, key)) {
             host.failed();
             return;
@@ -118,6 +139,7 @@ public final class Engine {
             if (frame != null)
                 registry.addInterface(Authenticator.MANAGER, new AuthenticatorFactory(frame, null));
         });
+        look(context);
         BrowserStartupController.getInstance().startBrowserProcessesAsync(
                 LibraryProcessType.PROCESS_BROWSER, true, false, false,
                 new BrowserStartupController.StartupCallback() {
@@ -125,6 +147,10 @@ public final class Engine {
                     public void onSuccess(
                             BrowserStartupController.@Nullable StartupMetrics metrics) {
                         sStarted = true;
+
+                        ChildProcessLauncherHelper.initialize();
+                        ChildProcessLauncherHelper.startBindingManagement(
+                                ContextUtils.getApplicationContext());
                         tellReady();
                     }
 
@@ -133,6 +159,13 @@ public final class Engine {
                         host.failed();
                     }
                 });
+    }
+
+    public static void look(Context context) {
+        boolean echo = Settings.System.getInt(
+                               context.getContentResolver(), Settings.System.TEXT_SHOW_PASSWORD, 1)
+                == 1;
+        EngineJni.get().look(context.getResources().getConfiguration().fontScale, echo);
     }
 
     public static long open(boolean secret) {
@@ -170,6 +203,45 @@ public final class Engine {
     public static long inspect(long tab, int x, int y) {
         return EngineJni.get().inspect(tab, x, y);
     }
+
+    public static long addScript(String code, boolean frames, boolean secret) {
+        return EngineJni.get().addScript(code, frames, secret);
+    }
+    public static void removeScript(long script) {
+        EngineJni.get().removeScript(script);
+    }
+
+    public static void say(long page, String code) {
+        EngineJni.get().say(page, code);
+    }
+
+    @CalledByNative
+    private static void onSaid(long tab, long script, long page, String site, String value) {
+        if (sHost != null) sHost.said(tab, script, page, site, value);
+    }
+
+    public static void pack(long tab, Consumer<byte[]> done) {
+        EngineJni.get().pack(tab, carried(done));
+    }
+
+    public static void unpack(long tab, byte[] parcel, Consumer<String> done) {
+        EngineJni.get().unpack(
+                tab, parcel, carried(d -> done.accept(new String(d, StandardCharsets.UTF_8))));
+    }
+    private static final Map<Long, Consumer<byte[]>> sCarried = new HashMap<>();
+    private static long sCarry;
+
+    private static long carried(Consumer<byte[]> done) {
+        sCarried.put(++sCarry, done);
+        return sCarry;
+    }
+
+    @CalledByNative
+    private static void onCarried(long number, byte[] text) {
+        Consumer<byte[]> done = sCarried.remove(number);
+        if (done != null) done.accept(text);
+    }
+
     public static void print(long tab) {
         EngineJni.get().print(tab);
     }
@@ -200,6 +272,9 @@ public final class Engine {
     }
     static void autofill(long tab) {
         EngineJni.get().autofill(tab);
+    }
+    static void keyboard(long tab, int width, int height, int covered) {
+        EngineJni.get().keyboard(tab, width, height, covered);
     }
     static @Nullable WebContents page(long tab) {
         return EngineJni.get().page(tab);
@@ -286,6 +361,7 @@ public final class Engine {
         void zoom(long tab, double percent);
         void find(long tab, String text, boolean forward, boolean again);
         void findStop(long tab);
+        void look(float text, boolean echo);
         long inspect(long tab, int x, int y);
         void print(long tab);
         void seek(long tab, double seconds);
@@ -294,6 +370,12 @@ public final class Engine {
         void noticed(String id, String site, boolean persistent, boolean clicked);
         void clear(String site, boolean data, boolean cache, double seconds);
         void menuAct(long tab, int action);
+        long addScript(String code, boolean frames, boolean secret);
+        void removeScript(long script);
+        void say(long page, String code);
+        void pack(long tab, long number);
+        void unpack(long tab, byte[] parcel, long number);
+        void keyboard(long tab, int width, int height, int covered);
         @Nullable
         WebContents page(long tab);
     }

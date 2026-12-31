@@ -66,6 +66,7 @@
 #include "net/http/http_cache.h"
 #include "net/ssl/client_cert_store.h"
 #include "services/device/public/cpp/geolocation/geolocation_system_permission_manager.h"
+#include "third_party/blink/public/common/web_preferences/web_preferences.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/android/view_android.h"
 #include "ui/android/window_android.h"
@@ -74,6 +75,8 @@
 #include "ui/base/resource/resource_bundle.h"
 #include "ui/gfx/image/image.h"
 
+#include "engine/curves.h"
+#include "engine/droid_jni/Curves_jni.h"
 #include "engine/droid_jni/Engine_jni.h"
 
 namespace engine {
@@ -161,6 +164,25 @@ class NoStats : public base::RecordHistogramChecker {
 
 class DroidClient : public Client {
  public:
+  static float& TextSize() {
+    static float size = 1;
+    return size;
+  }
+  static bool& Echo() {
+    static bool echo = false;
+    return echo;
+  }
+
+  void OverrideWebPreferences(content::WebContents* contents,
+                              content::SiteInstance& site,
+                              blink::web_pref::WebPreferences* prefs) override {
+    Client::OverrideWebPreferences(contents, site, prefs);
+    prefs->font_scale_factor = TextSize();
+    prefs->password_echo_enabled_touch = Echo();
+  }
+
+  bool ShouldUseGmsCoreGeolocationProvider() override { return true; }
+
   void GetAdditionalMappedFilesForChildProcess(
       const base::CommandLine& line,
       int child,
@@ -178,8 +200,14 @@ class Main : public content::ContentMainDelegate {
     content::Compositor::Initialize();
     base::CommandLine* line = base::CommandLine::ForCurrentProcess();
     if (!line->HasSwitch(switches::kProcessType)) {
-      line->AppendSwitchASCII(switches::kDisableFeatures, kOff);
-      line->AppendSwitchASCII(switches::kEnableFeatures, kOn);
+      const auto both = [line](const char* which, const char* ours) {
+        const std::string theirs = line->GetSwitchValueASCII(which);
+        line->RemoveSwitch(which);
+        line->AppendSwitchASCII(
+            which, theirs.empty() ? std::string(ours) : theirs + "," + ours);
+      };
+      both(switches::kDisableFeatures, kOff);
+      both(switches::kEnableFeatures, kOn);
     }
     return std::nullopt;
   }
@@ -328,7 +356,11 @@ EngineHost MakeHost() {
     EngineReply(request, {}, {});
   };
   h.visited = [](EngineText, EngineText, EngineText, EngineText) {};
-  h.said = [](EngineTab, EngineRequest, EngineRequest, EngineText, EngineText) {
+  h.said = [](EngineTab tab, EngineRequest script, EngineRequest page,
+              EngineText site, EngineText value) {
+    JNIEnv* env = AttachCurrentThread();
+    Java_Engine_onSaid(env, static_cast<jlong>(tab), static_cast<jlong>(script),
+                       static_cast<jlong>(page), J(site), J(value));
   };
   h.floated = [](EngineTab tab, void* view, int32_t width, int32_t height) {
     Java_Engine_onFloated(AttachCurrentThread(), static_cast<jlong>(tab),
@@ -597,8 +629,105 @@ static void JNI_Engine_FloatSize(JNIEnv* env,
                                  jint height) {
   SizeScreen(static_cast<EngineTab>(tab), width, height);
 }
+static std::vector<uint8_t> Raw(JNIEnv* env, const JavaRef<jbyteArray>& from) {
+  std::vector<uint8_t> to;
+  if (from) {
+    base::android::JavaByteArrayToByteVector(env, from, &to);
+  }
+  return to;
+}
+static ScopedJavaLocalRef<jbyteArray> JNI_Curves_SignPublic(
+    JNIEnv* env,
+    const JavaRef<jbyteArray>& seed) {
+  return base::android::ToJavaByteArray(env, SignPublic(Raw(env, seed)));
+}
+static ScopedJavaLocalRef<jbyteArray> JNI_Curves_Sign(
+    JNIEnv* env,
+    const JavaRef<jbyteArray>& seed,
+    const JavaRef<jbyteArray>& data) {
+  return base::android::ToJavaByteArray(env,
+                                        Sign(Raw(env, seed), Raw(env, data)));
+}
+static jboolean JNI_Curves_Signed(JNIEnv* env,
+                                  const JavaRef<jbyteArray>& key,
+                                  const JavaRef<jbyteArray>& mark,
+                                  const JavaRef<jbyteArray>& data) {
+  return Signed(Raw(env, key), Raw(env, mark), Raw(env, data));
+}
+static ScopedJavaLocalRef<jbyteArray> JNI_Curves_BoxPublic(
+    JNIEnv* env,
+    const JavaRef<jbyteArray>& seed) {
+  return base::android::ToJavaByteArray(env, BoxPublic(Raw(env, seed)));
+}
+static ScopedJavaLocalRef<jbyteArray> JNI_Curves_Wrap(
+    JNIEnv* env,
+    const JavaRef<jbyteArray>& key) {
+  return base::android::ToJavaByteArray(env, Wrap(Raw(env, key)));
+}
+static ScopedJavaLocalRef<jbyteArray> JNI_Curves_Unwrap(
+    JNIEnv* env,
+    const JavaRef<jbyteArray>& seed,
+    const JavaRef<jbyteArray>& start) {
+  return base::android::ToJavaByteArray(
+      env, Unwrap(Raw(env, seed), Raw(env, start)));
+}
+static void JNI_Engine_Keyboard(JNIEnv* env,
+                                jlong tab,
+                                jint width,
+                                jint height,
+                                jint covered) {
+  Tab* one = Tab::Find(static_cast<EngineTab>(tab));
+  if (!one)
+    return;
+  one->KeyboardOver(covered);
+  one->web_contents()->GetNativeView()->NotifyVirtualKeyboardOverlayRect(
+      covered > 0 ? gfx::Rect(0, height - covered, width, covered)
+                  : gfx::Rect());
+}
+static void JNI_Engine_Look(JNIEnv* env, jfloat text, jboolean echo) {
+  DroidClient::TextSize() = text;
+  DroidClient::Echo() = echo;
+}
 static jlong JNI_Engine_Inspect(JNIEnv* env, jlong tab, jint x, jint y) {
   return static_cast<jlong>(EngineInspect(static_cast<EngineTab>(tab), x, y));
+}
+
+static void Carried(void* number, EngineText text) {
+  JNIEnv* env = AttachCurrentThread();
+  Java_Engine_onCarried(
+      env, static_cast<jlong>(reinterpret_cast<intptr_t>(number)),
+      base::android::ToJavaByteArray(
+          env, std::string(text.bytes ? text.bytes : "", text.length)));
+}
+static jlong JNI_Engine_AddScript(JNIEnv* env,
+                                  const JavaRef<jstring>& code,
+                                  jboolean frames,
+                                  jboolean secret) {
+  const std::string words = ConvertJavaStringToUTF8(env, code);
+  return static_cast<jlong>(EngineAddScript(T(words), frames, secret));
+}
+static void JNI_Engine_RemoveScript(JNIEnv* env, jlong script) {
+  EngineRemoveScript(static_cast<EngineRequest>(script));
+}
+static void JNI_Engine_Say(JNIEnv* env,
+                           jlong page,
+                           const JavaRef<jstring>& code) {
+  const std::string words = ConvertJavaStringToUTF8(env, code);
+  EngineSay(static_cast<EngineRequest>(page), T(words));
+}
+static void JNI_Engine_Pack(JNIEnv* env, jlong tab, jlong number) {
+  EnginePack(static_cast<EngineTab>(tab),
+             reinterpret_cast<void*>(static_cast<intptr_t>(number)), &Carried);
+}
+static void JNI_Engine_Unpack(JNIEnv* env,
+                              jlong tab,
+                              const JavaRef<jbyteArray>& parcel,
+                              jlong number) {
+  const std::vector<uint8_t> raw = Raw(env, parcel);
+  EngineUnpack(
+      static_cast<EngineTab>(tab),
+      EngineText{reinterpret_cast<const char*>(raw.data()), raw.size()},
+      reinterpret_cast<void*>(static_cast<intptr_t>(number)), &Carried);
 }
 static void JNI_Engine_Print(JNIEnv* env, jlong tab) {
   EnginePrint(static_cast<EngineTab>(tab));
@@ -668,6 +797,12 @@ void EnginePasskeys(void* context,
   done(context, {});
 }
 void EngineForgetPasskey(EngineText) {}
+void EngineGivePasskey(const EnginePasskey*,
+                       void* context,
+                       void (*done)(void* context, EngineText problem)) {
+  constexpr char kNo[] = "refused";
+  done(context, EngineText{kNo, sizeof(kNo) - 1});
+}
 
 bool NativeInitializationHook(base::android::LibraryProcessType) {
   return engine::Begin();
@@ -679,4 +814,5 @@ JNI_EXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
   return JNI_VERSION_1_4;
 }
 
+DEFINE_JNI(Curves)
 DEFINE_JNI(Engine)

@@ -19,6 +19,8 @@ declare_args() {
 @HEAD@
 source_set("library") {
   sources = [
+    "curves.cc",
+    "curves.h",
     "droid.cc",
 @SOURCES@
   ]
@@ -40,7 +42,10 @@ source_set("library") {
 
 @PAK@
 generate_jni("droid_jni") {
-  sources = [ "java/b/engine/Engine.java" ]
+  sources = [
+    "java/b/engine/Curves.java",
+    "java/b/engine/Engine.java",
+  ]
 }
 
 if (engine_made == "") {
@@ -80,10 +85,13 @@ if (engine_made != "") {
 
 android_library("engine_java") {
   sources = [
+    "java/b/engine/Curves.java",
     "java/b/engine/Engine.java",
     "java/b/engine/EngineView.java",
+    "java/b/engine/Pull.java",
   ]
   srcjar_deps = [ ":droid_jni" ]
+  resources_package = "b.engine.look"
   deps = [
     "//base:base_java",
     "//build/android:build_java",
@@ -94,10 +102,14 @@ android_library("engine_java") {
     "//content/public/android:content_java",
     "//mojo/public/java:bindings_java",
     "//services/service_manager/public/java:service_manager_java",
+    "//third_party/android_deps:material_design_java",
+    "//third_party/blink/public/mojom:android_mojo_bindings_java",
     "//third_party/blink/public/mojom:authenticator_mojo_bindings_java",
     "//net/android:net_java",
     "//third_party/jni_zero:jni_zero_java",
     "//ui/android:ui_java",
+    "//third_party/androidx:androidx_annotation_annotation_java",
+    "//ui/base/ime/mojom:mojom_java",
   ]
 }
 

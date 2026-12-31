@@ -17,6 +17,11 @@ mac.HOST.update(checkout_android=True, checkout_linux=True,
                 checkout_mac=False, checkout_arm64=True, checkout_x64=True,
                 host_os='linux', host_cpu='x64')
 
+NEWER = {'160.0.8195.88': {
+    'third_party/angle': '16726d10624a49687bca823e2b353ab3e344af45',
+    'third_party/dawn': '5c58a85e0f1582f85c6ef2d6ee34c809cab4d577',
+}}
+
 
 def version_of(package):
     if 'version' in package:
@@ -66,6 +71,8 @@ def main():
     items = {p.removeprefix('src/'): i for p, i in found.items()
              if p.startswith('src/')}
     repos = {p: i['url'] for p, i in items.items() if 'url' in i}
+    for path, revision in NEWER.get(version, {}).items():
+        repos[path] = repos[path].rsplit('@', 1)[0] + '@' + revision
     for path in (p.removeprefix('src/') for p in deps.get('recursedeps', [])):
         if path not in repos or not any(w.startswith(path + '/')
                                         for w in wanted):

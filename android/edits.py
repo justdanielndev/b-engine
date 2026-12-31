@@ -1,4 +1,38 @@
 CHANGES = {
+    'tab.h': [
+        ('  bool IsBackForwardCacheSupported(content::WebContents& contents) override;\n',
+         '  bool IsBackForwardCacheSupported(content::WebContents& contents) override;\n'
+         '  int GetVirtualKeyboardHeight(content::WebContents* contents) override;\n'),
+        ('  static Tab* Find(EngineTab id);\n',
+         '  static Tab* Find(EngineTab id);\n'
+         '  void KeyboardOver(int height) { keyboard_ = height; }\n'),
+        ('  bool fullscreen_ = false;\n',
+         '  bool fullscreen_ = false;\n'
+         '  int keyboard_ = 0;\n'),
+    ],
+    'tab.cc': [
+        ('bool Tab::IsBackForwardCacheSupported(content::WebContents& contents) {\n',
+         'int Tab::GetVirtualKeyboardHeight(content::WebContents* contents) {\n'
+         '  return keyboard_;\n'
+         '}\n'
+         '\n'
+         'bool Tab::IsBackForwardCacheSupported(content::WebContents& contents) {\n'),
+        ('              if (path.IsAbsolute() && !path.ReferencesParent()) {\n'
+         '                files.push_back(\n',
+         '              std::u16string called;\n'
+         '              if (path.IsContentUri()) {\n'
+         '                base::MaybeGetFileDisplayName(path, &called);\n'
+         '              }\n'
+         '              if ((path.IsAbsolute() || path.IsContentUri()) &&\n'
+         '                  !path.ReferencesParent()) {\n'
+         '                files.push_back(\n'),
+        ('                            path, std::u16string(),\n',
+         '                            path, called,\n'),
+        ('#include "base/files/file_enumerator.h"\n',
+         '#include "base/android/content_uri_utils.h"\n'
+         '#include "base/files/file_enumerator.h"\n'
+         '#include "base/files/file_path.h"\n'),
+    ],
     'serve.cc': [
         ('    const std::string body(base::as_string_view(*bytes));\n',
          '    std::string body(base::as_string_view(*bytes));\n'
@@ -271,6 +305,172 @@ CHANGES = {
 }
 
 PATCHES = [
+    ('build/config/compiler/BUILD.gn',
+     '  clang_use_default_sample_profile =\n'
+     '      chrome_pgo_phase == 0 &&',
+     '  arm_newer_only = true\n'
+     '\n'
+     '  clang_use_default_sample_profile =\n'
+     '      chrome_pgo_phase == 0 &&'),
+    ('build/config/compiler/BUILD.gn',
+     '  asmflags = cflags\n'
+     '\n'
+     '  if (is_desktop_android && current_cpu == "arm64") {\n',
+     '  asmflags = cflags\n'
+     '\n'
+     '  if (arm_newer_only && is_desktop_android && current_cpu == "arm64") {\n'),
+    ('gpu/command_buffer/service/shared_image/dawn_egl_image_representation.cc',
+     '#include "build/build_config.h"\n',
+     '#include <dawn/native/DawnNative.h>\n'
+     '#include <dawn/native/OpenGLBackend.h>\n'
+     '\n'
+     '#include "build/build_config.h"\n'),
+    ('gpu/command_buffer/service/shared_image/dawn_egl_image_representation.cc',
+     '#include <dawn/native/OpenGLBackend.h>\n'
+     '\n'
+     'namespace {\n',
+     'namespace {\n'),
+    ('gpu/command_buffer/service/shared_image/dawn_egl_image_representation.cc',
+     '  if (dawn::native::IsTextureSubresourceInitialized(texture_.Get(), 0, 1, 0,\n'
+     '                                                    1)) {\n'
+     '    SetCleared();\n',
+     '  if (!IsCleared() && dawn::native::IsTextureSubresourceInitialized(\n'
+     '                          texture_.Get(), 0, 1, 0, 1)) {\n'
+     '    if (!dawn::native::IsDeviceLost(device_.Get())) {\n'
+     '      device_.GetQueue().Submit(0, nullptr);\n'
+     '    }\n'
+     '    if (!dawn::native::IsDeviceLost(device_.Get())) {\n'
+     '      SetCleared();\n'
+     '    }\n'),
+    ('gpu/command_buffer/service/shared_image/dawn_gl_texture_representation.cc',
+     '#include <dawn/native/OpenGLBackend.h>\n',
+     '#include <dawn/native/DawnNative.h>\n'
+     '#include <dawn/native/OpenGLBackend.h>\n'),
+    ('gpu/command_buffer/service/shared_image/dawn_gl_texture_representation.cc',
+     '  if (dawn::native::IsTextureSubresourceInitialized(texture_.Get(), 0, 1, 0,\n'
+     '                                                    1)) {\n'
+     '    SetCleared();\n',
+     '  if (!IsCleared() && dawn::native::IsTextureSubresourceInitialized(\n'
+     '                          texture_.Get(), 0, 1, 0, 1)) {\n'
+     '    if (!dawn::native::IsDeviceLost(device_.Get())) {\n'
+     '      device_.GetQueue().Submit(0, nullptr);\n'
+     '    }\n'
+     '    if (!dawn::native::IsDeviceLost(device_.Get())) {\n'
+     '      SetCleared();\n'
+     '    }\n'),
+    ('gpu/command_buffer/service/shared_image/egl_image_backing.cc',
+     '      use_passthrough_(use_passthrough) {\n',
+     '      use_passthrough_(use_passthrough),\n'
+     '      check_graphics_reset_status_after_readback_(\n'
+     '          workarounds.check_graphics_reset_status_after_readback) {\n'),
+    ('gpu/command_buffer/service/shared_image/egl_image_backing.cc',
+     '        format(), plane, size(), use_passthrough_, nullptr);\n',
+     '        format(), plane, size(), use_passthrough_, nullptr,\n'
+     '        check_graphics_reset_status_after_readback_);\n'),
+    ('gpu/command_buffer/service/shared_image/egl_image_backing.h',
+     '};\n',
+     '  const bool check_graphics_reset_status_after_readback_;\n'
+     '};\n'),
+    ('gpu/command_buffer/service/shared_image/gl_texture_holder.cc',
+     '#include <optional>\n',
+     '#include <algorithm>\n'
+     '#include <optional>\n'),
+    ('gpu/command_buffer/service/shared_image/gl_texture_holder.cc',
+     '#include "base/memory/raw_ptr.h"\n',
+     '#include "base/containers/span.h"\n'
+     '#include "base/memory/raw_ptr.h"\n'),
+    ('gpu/command_buffer/service/shared_image/gl_texture_holder.cc',
+     '#include "ui/gl/gl_context.h"\n',
+     '#include "ui/gfx/skia_span_util.h"\n'
+     '#include "ui/gl/gl_context.h"\n'),
+    ('gpu/command_buffer/service/shared_image/gl_texture_holder.cc',
+     'GLTextureHolder::GLTextureHolder(viz::SharedImageFormat format,\n'
+     '                                 int plane_index,\n'
+     '                                 const gfx::Size& size,\n'
+     '                                 bool is_passthrough,\n'
+     '                                 gl::ProgressReporter* progress_reporter)\n',
+     'GLTextureHolder::GLTextureHolder(\n'
+     '    viz::SharedImageFormat format,\n'
+     '    int plane_index,\n'
+     '    const gfx::Size& size,\n'
+     '    bool is_passthrough,\n'
+     '    gl::ProgressReporter* progress_reporter,\n'
+     '    bool check_graphics_reset_status_after_readback)\n'),
+    ('gpu/command_buffer/service/shared_image/gl_texture_holder.cc',
+     '      progress_reporter_(progress_reporter) {\n',
+     '      check_graphics_reset_status_after_readback_(\n'
+     '          check_graphics_reset_status_after_readback),\n'
+     '      progress_reporter_(progress_reporter) {\n'),
+    ('gpu/command_buffer/service/shared_image/gl_texture_holder.cc',
+     '  if (!unpack_buffer.empty()) {\n',
+     '  if (check_graphics_reset_status_after_readback_ &&\n'
+     '      context_->CheckStickyGraphicsResetStatus() != GL_NO_ERROR) {\n'
+     '    SetContextLost();\n'
+     '    DCHECK(pixmap.writable_addr());\n'
+     '    std::ranges::fill(gfx::SkPixmapToWritableSpan(pixmap), 0);\n'
+     '    return false;\n'
+     '  }\n'
+     '\n'
+     '  if (!unpack_buffer.empty()) {\n'),
+    ('gpu/command_buffer/service/shared_image/gl_texture_holder.h',
+     '                  gl::ProgressReporter* progress_reporter);\n',
+     '                  gl::ProgressReporter* progress_reporter,\n'
+     '                  bool check_graphics_reset_status_after_readback = false);\n'),
+    ('gpu/command_buffer/service/shared_image/gl_texture_holder.h',
+     '\n'
+     '  raw_ptr<gles2::Texture> texture_ = nullptr;\n',
+     '  const bool check_graphics_reset_status_after_readback_;\n'
+     '\n'
+     '  raw_ptr<gles2::Texture> texture_ = nullptr;\n'),
+    ('gpu/command_buffer/service/shared_image/gl_texture_image_backing.cc',
+     '    bool framebuffer_attachment_angle) {\n',
+     '    bool framebuffer_attachment_angle,\n'
+     '    bool check_graphics_reset_status_after_readback) {\n'),
+    ('gpu/command_buffer/service/shared_image/gl_texture_image_backing.cc',
+     '        format(), plane, size(), is_passthrough_, progress_reporter));\n',
+     '        format(), plane, size(), is_passthrough_, progress_reporter,\n'
+     '        check_graphics_reset_status_after_readback));\n'),
+    ('gpu/command_buffer/service/shared_image/gl_texture_image_backing.h',
+     '      bool framebuffer_attachment_angle);\n',
+     '      bool framebuffer_attachment_angle,\n'
+     '      bool check_graphics_reset_status_after_readback);\n'),
+    ('gpu/command_buffer/service/shared_image/gl_texture_image_backing_factory.cc',
+     '  result->InitializeGLTexture(GetFormatInfo(si_info.format), pixel_data,\n'
+     '                              progress_reporter_, framebuffer_attachment_angle);\n',
+     '  result->InitializeGLTexture(\n'
+     '      GetFormatInfo(si_info.format), pixel_data, progress_reporter_,\n'
+     '      framebuffer_attachment_angle,\n'
+     '      workarounds_.check_graphics_reset_status_after_readback);\n'),
+    ('mojo/core/channel.cc',
+     "    delegate_ = nullptr;\n  }\n  delayed_messages_.clear();\n}\n",
+     "    delegate_ = nullptr;\n  }\n}\n"),
+    ('mojo/core/channel.cc',
+     "Channel::DelayedMessage::DelayedMessage() = default;\n",
+     "void Channel::ClearDelayedMessagesOnIOThread() {\n  delayed_messages_.clear();\n}\n\nChannel::DelayedMessage::DelayedMessage() = default;\n"),
+    ('mojo/core/channel.h',
+     "  bool DispatchDelayedMessages();\n",
+     "  bool DispatchDelayedMessages();\n\n  void ClearDelayedMessagesOnIOThread();\n"),
+    ('mojo/core/channel_posix.cc',
+     '    } else {\n      socket_.reset();\n    }\n  }\n',
+     '    } else {\n      socket_.reset();\n    }\n  }\n  ClearDelayedMessagesOnIOThread();\n'),
+    ('third_party/dawn/src/dawn/native/vulkan/CommandBufferVk.cpp',
+     "    VkRenderingInfoKHR renderInfo;\n",
+     "    VkRenderingInfoKHR renderInfo = {};\n"),
+    ('third_party/dawn/src/dawn/native/vulkan/CommandBufferVk.cpp',
+     "        auto& colorAttachment = colorAttachments[i];\n        colorAttachment.sType",
+     "        auto& colorAttachment = colorAttachments[i];\n        colorAttachment = {};\n        colorAttachment.sType"),
+    ('third_party/dawn/src/dawn/native/vulkan/CommandBufferVk.cpp',
+     "    VkRenderingAttachmentInfoKHR depthAttachment;\n    VkRenderingAttachmentInfoKHR stencilAttachment;\n",
+     "    VkRenderingAttachmentInfoKHR depthAttachment = {};\n    VkRenderingAttachmentInfoKHR stencilAttachment = {};\n"),
+    ('third_party/dawn/src/dawn/native/vulkan/CommandBufferVk.cpp',
+     "            VkClearValue clearValue;\n            clearValue.depthStencil.depth",
+     "            VkClearValue clearValue = {};\n            clearValue.depthStencil.depth"),
+    ('third_party/dawn/src/dawn/native/vulkan/CommandBufferVk.cpp',
+     "                    VkFramebufferCreateInfo createInfo;\n",
+     "                    VkFramebufferCreateInfo createInfo = {};\n"),
+    ('third_party/dawn/src/dawn/native/vulkan/CommandBufferVk.cpp',
+     "    VkRenderPassBeginInfo beginInfo;\n",
+     "    VkRenderPassBeginInfo beginInfo = {};\n"),
     ('base/version_info/version_info.cc',
      '  return base::android::apk_info::package_version_name();\n',
      '  return "@VERSION@";\n'),
