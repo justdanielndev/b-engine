@@ -305,6 +305,10 @@ CHANGES = {
 }
 
 PATCHES = [
+    ('third_party/angle/src/libANGLE/renderer/gl/TextureGL.cpp',
+     '        if (!needsAllocation && features.recreateMipmapLevelsBeforeGenerate.enabled &&\n',
+     '        if (!needsAllocation && !mState.getImmutableFormat() &&\n'
+     '            features.recreateMipmapLevelsBeforeGenerate.enabled &&\n'),
     ('build/config/compiler/BUILD.gn',
      '  clang_use_default_sample_profile =\n'
      '      chrome_pgo_phase == 0 &&',
