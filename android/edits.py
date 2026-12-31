@@ -312,7 +312,7 @@ PATCHES = [
     ('build/config/compiler/BUILD.gn',
      '  clang_use_default_sample_profile =\n'
      '      chrome_pgo_phase == 0 &&',
-     '  arm_newer_only = true\n'
+     '  arm_newer_only = false\n'
      '\n'
      '  clang_use_default_sample_profile =\n'
      '      chrome_pgo_phase == 0 &&'),

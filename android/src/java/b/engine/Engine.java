@@ -204,6 +204,17 @@ public final class Engine {
         return EngineJni.get().inspect(tab, x, y);
     }
 
+    public static boolean kin(String ranges) {
+        return EngineJni.get().kin(ranges);
+    }
+
+    public static boolean askOthers(String servers) {
+        return EngineJni.get().askOthers(servers);
+    }
+
+    public static boolean resolver(String servers) {
+        return EngineJni.get().resolver(servers);
+    }
     public static long addScript(String code, boolean frames, boolean secret) {
         return EngineJni.get().addScript(code, frames, secret);
     }
@@ -357,6 +368,9 @@ public final class Engine {
         void answer(long request, boolean yes, String text);
         void autofill(long tab);
         void floatSize(long tab, int width, int height);
+        boolean kin(String ranges);
+        boolean askOthers(String servers);
+        boolean resolver(String servers);
         void go(long tab, int steps);
         void zoom(long tab, double percent);
         void find(long tab, String text, boolean forward, boolean again);

@@ -609,6 +609,20 @@ static void JNI_Engine_Autofill(JNIEnv* env, jlong tab) {
       one->web_contents());
   provider->MaybeInitKeyboardSuppressor();
 }
+static jboolean JNI_Engine_Kin(JNIEnv* env, const JavaRef<jstring>& ranges) {
+  const std::string text = base::android::ConvertJavaStringToUTF8(env, ranges);
+  return EngineKin({text.data(), text.size()});
+}
+static jboolean JNI_Engine_AskOthers(JNIEnv* env,
+                                     const JavaRef<jstring>& servers) {
+  const std::string text = base::android::ConvertJavaStringToUTF8(env, servers);
+  return EngineAskOthers({text.data(), text.size()});
+}
+static jboolean JNI_Engine_Resolver(JNIEnv* env,
+                                    const JavaRef<jstring>& servers) {
+  const std::string text = base::android::ConvertJavaStringToUTF8(env, servers);
+  return EngineResolver({text.data(), text.size()});
+}
 static void JNI_Engine_Go(JNIEnv* env, jlong tab, jint steps) {
   EngineGo(static_cast<EngineTab>(tab), steps);
 }
