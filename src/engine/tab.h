@@ -296,6 +296,7 @@ class Tab : public content::WebContentsDelegate,
   bool repeated_ = false;
   bool insists_ = false;
   base::TimeTicks touched_at_;
+  base::TimeTicks opened_for_;
   std::string shield_;
   std::string motion_;
   std::string wanted_;

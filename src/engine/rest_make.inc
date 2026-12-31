@@ -1791,6 +1791,14 @@ void DoCall(const v8::FunctionCallbackInfo<v8::Value>& info) {
     g_broken = true;
     return;
   }
+  if (kind == "busy") {
+    ScriptWrappable* it = Behind(isolate, info[1]);
+    const std::string_view name = ToWrapperTypeInfo(it)->interface_name;
+    return info.GetReturnValue().Set(
+        name == "IDBTransaction"
+            ? static_cast<IDBTransaction*>(it)->HasPendingActivity()
+            : static_cast<IDBRequest*>(it)->HasPendingActivity());
+  }
   if (kind == "stops") {
     auto* signal = static_cast<AbortSignal*>(Behind(isolate, info[1]));
     int ears = 0;

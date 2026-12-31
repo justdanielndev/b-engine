@@ -21,6 +21,7 @@
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/time/time.h"
 #include "content/public/browser/browser_thread.h"
 #include "engine/tab.h"
 
@@ -32,6 +33,10 @@ namespace {
 
 constexpr size_t kFileKey = 32;
 constexpr uint64_t kRequests = uint64_t{1} << 51;
+constexpr ptrdiff_t kMostOpen = 40;
+constexpr double kAtOnce = 60;
+constexpr double kEachSecond = 10;
+constexpr size_t kLongestDetail = 72 << 20;
 
 struct State {
   EngineHost host = {};
@@ -65,6 +70,47 @@ std::set<std::string, std::less<>>& Chords() {
 std::map<EngineRequest, Question>& Questions() {
   static base::NoDestructor<std::map<EngineRequest, Question>> questions;
   return *questions;
+}
+
+struct Pace {
+  double left = kAtOnce;
+  base::TimeTicks at = base::TimeTicks::Now();
+};
+
+std::map<EngineTab, Pace>& Paces() {
+  static base::NoDestructor<std::map<EngineTab, Pace>> all;
+  return *all;
+}
+
+bool Repeats(EngineTab tab,
+             EngineQuestion kind,
+             std::string_view site,
+             std::string_view detail) {
+  const bool single = kind == EngineAskApp || kind == EngineAskHandler ||
+                      kind == EngineAskScreen || kind == EngineAskShare;
+  const bool same = kind == EngineAskPermission || kind == EngineAskFolder;
+  return (single || same) &&
+         std::ranges::any_of(Questions(), [&](const auto& one) {
+           return one.second.tab == tab && one.second.kind == kind &&
+                  (single ||
+                   (one.second.site == site && one.second.detail == detail));
+         });
+}
+
+bool Floods(EngineTab tab) {
+  Pace& pace = Paces()[tab];
+  const base::TimeTicks now = base::TimeTicks::Now();
+  pace.left = std::min(
+      kAtOnce, pace.left + (now - pace.at).InSecondsF() * kEachSecond);
+  pace.at = now;
+  if (pace.left < 1 ||
+      std::ranges::count_if(Questions(), [&](const auto& one) {
+        return one.second.tab == tab && one.second.kind;
+      }) >= kMostOpen) {
+    return true;
+  }
+  --pace.left;
+  return false;
 }
 
 void Drop(base::FunctionRef<bool(const Question&)> match, bool tell) {
@@ -205,7 +251,9 @@ EngineRequest Ask(EngineTab tab,
                   Answer answer) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
   const EngineRequest request = NextRequest();
-  if (tab && !Tab::Find(tab)) {
+  if ((tab && !Tab::Find(tab)) || detail.size() > kLongestDetail ||
+      (tab && question != EngineAskDownload &&
+       (Repeats(tab, question, site, detail) || Floods(tab)))) {
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(std::move(answer), false, std::string(kLater)));
     return request;
@@ -262,6 +310,7 @@ void Forget(EngineRequest request) {
 }
 
 void ForgetQuestions(EngineTab tab) {
+  Paces().erase(tab);
   Drop([&](const Question& question) { return question.tab == tab; }, true);
 }
 
@@ -277,8 +326,7 @@ void LeaveQuestions(EngineTab tab) {
   Drop(
       [&](const Question& question) {
         return question.tab == tab && question.kind != EngineAskDownload &&
-               question.kind != EngineAskSavePassword &&
-               question.kind != EngineAskHandler;
+               question.kind != EngineAskSavePassword;
       },
       true);
 }

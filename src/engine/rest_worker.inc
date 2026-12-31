@@ -253,6 +253,8 @@ void KeepInside(WorkerThread* thread, WorkerKept* kept) {
     }
     if (!AddressesHere().empty())
       strange.Add();
+    if (HasLocks(global->navigator()))
+      strange.Add();
     if (v8::Cleaning(isolate))
       strange.Add();
     out.WriteInt(values.size());

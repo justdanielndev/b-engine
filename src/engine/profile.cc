@@ -625,14 +625,17 @@ class Marks : public quarantine::mojom::Quarantine {
   quarantine::QuarantineImpl real_;
 };
 
-download::QuarantineConnectionCallback
-Downloads::GetQuarantineConnectionCallback() {
+download::QuarantineConnectionCallback MarkFiles() {
   return base::BindRepeating(
       [](mojo::PendingReceiver<quarantine::mojom::Quarantine> receiver) {
-        mojo::MakeSelfOwnedReceiver(
-            std::make_unique<Marks>(),
-            std::move(receiver));
+        mojo::MakeSelfOwnedReceiver(std::make_unique<Marks>(),
+                                    std::move(receiver));
       });
+}
+
+download::QuarantineConnectionCallback
+Downloads::GetQuarantineConnectionCallback() {
+  return MarkFiles();
 }
 
 Notices::Notices() = default;

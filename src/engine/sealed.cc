@@ -11,6 +11,7 @@
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_view_util.h"
 #include "base/task/thread_pool.h"
 #include "base/threading/sequence_local_storage_slot.h"
 #include "components/os_crypt/async/common/encryptor.h"
@@ -19,6 +20,7 @@
 #include "crypto/process_bound_string.h"
 #include "engine/client.h"
 #include "engine/host.h"
+#include "engine/kept.h"
 #include "engine/sealed_files.h"
 #include "mojo/public/cpp/bindings/self_owned_receiver.h"
 #include "net/base/net_errors.h"
@@ -91,14 +93,23 @@ bool KeyFits() {
   const std::string mine =
       Seals() ? base::HexEncode(base::span(KeyFor("check")).first<16>())
               : std::string();
-  if (base::PathExists(file)) {
-    std::string kept;
-    return base::ReadFileToString(file, &kept) && kept == mine;
+  const base::FilePath second = Folder().Append("Check.copy");
+  const auto fits = [&mine](const base::FilePath& one) {
+    const std::optional<std::vector<uint8_t>> kept = ReadPlain(one, 1024);
+    return kept && base::as_string_view(*kept) == mine;
+  };
+  const bool here = base::PathExists(file) || base::PathExists(second);
+  if (here && !fits(file) && !fits(second)) {
+    return false;
   }
-  if (!mine.empty()) {
+  if (mine.empty() || !base::CreateDirectory(Folder())) {
+    return true;
+  }
+  for (const base::FilePath& one : {file, second}) {
     const base::FilePath part = Folder().Append(".Check");
-    if (base::CreateDirectory(Folder()) && base::WriteFile(part, mine)) {
-      base::ReplaceFile(part, file, nullptr);
+    if (!fits(one) && base::WriteFile(part, mine)) {
+      base::DeletePathRecursively(one);
+      base::ReplaceFile(part, one, nullptr);
     }
   }
   return true;

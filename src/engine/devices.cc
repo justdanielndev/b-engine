@@ -571,6 +571,19 @@ class Hids : public content::HidDelegate,
   mojo::AssociatedReceiver<device::mojom::HidManagerClient> client_{this};
 };
 
+bool IsKey(const device::mojom::UsbDeviceInfo& device) {
+  static constexpr std::pair<uint16_t, uint16_t> kKeys[] = {
+      {0x096e, 0x0850}, {0x096e, 0x0852}, {0x096e, 0x0853}, {0x096e, 0x0854},
+      {0x096e, 0x0856}, {0x096e, 0x0858}, {0x096e, 0x085a}, {0x096e, 0x085b},
+      {0x096e, 0x0880}, {0x09c3, 0x0023}, {0x10c4, 0x8acf}, {0x18d1, 0x5026},
+      {0x1a44, 0x00bb}, {0x1d50, 0x60fc}, {0x1e0d, 0xf1ae}, {0x1e0d, 0xf1d0},
+      {0x1ea8, 0xf025}, {0x20a0, 0x4287}, {0x24dc, 0x0101}, {0x2581, 0xf1d0},
+      {0x2abe, 0x1002}, {0x2ccf, 0x0880}};
+  return device.vendor_id == 0x1050 ||
+         std::ranges::contains(
+             kKeys, std::pair(device.vendor_id, device.product_id));
+}
+
 class Usbs : public content::UsbDelegate,
              public device::mojom::UsbDeviceManagerClient {
  public:
@@ -646,7 +659,8 @@ class Usbs : public content::UsbDelegate,
                        options) {
       Names names;
       for (const auto& [guid, device] : self->devices_) {
-        if (device::UsbDeviceFilterMatchesAny(options->filters, *device) &&
+        if (!IsKey(*device) &&
+            device::UsbDeviceFilterMatchesAny(options->filters, *device) &&
             (options->exclusion_filters.empty() ||
              !device::UsbDeviceFilterMatchesAny(options->exclusion_filters,
                                                 *device))) {
@@ -670,7 +684,7 @@ class Usbs : public content::UsbDelegate,
               blink::mojom::WebUsbService::GetPermissionCallback callback,
               const std::string& id) {
     auto found = devices_.find(id);
-    if (found == devices_.end()) {
+    if (found == devices_.end() || IsKey(*found->second)) {
       std::move(callback).Run(nullptr);
       return;
     }

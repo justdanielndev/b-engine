@@ -21,6 +21,7 @@
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "engine/host.h"
+#include "engine/kept.h"
 #include "engine/tab.h"
 #include "ui/base/window_open_disposition.h"
 #include "url/gurl.h"
@@ -48,7 +49,9 @@ scoped_refptr<base::SequencedTaskRunner> Disk() {
 
 base::DictValue ReadPreferences() {
   std::string text;
-  base::ReadFileToString(PreferencesFile(), &text);
+  if (const auto kept = ReadPlain(PreferencesFile(), 16 << 20)) {
+    text = std::string(base::as_string_view(*kept));
+  }
   return base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC)
       .value_or(base::DictValue());
 }

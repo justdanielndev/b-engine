@@ -1,5 +1,7 @@
 #include "engine/kept.h"
 
+#include <sys/stat.h>
+
 #include <optional>
 
 #include "base/containers/span.h"
@@ -18,13 +20,19 @@ constexpr size_t kNonce = 12;
 
 }
 
+std::optional<std::vector<uint8_t>> ReadPlain(const base::FilePath& file,
+                                              int64_t most) {
+  struct stat info;
+  if (lstat(file.value().c_str(), &info) || !S_ISREG(info.st_mode) ||
+      info.st_size > most) {
+    return std::nullopt;
+  }
+  return base::ReadFileToBytes(file);
+}
+
 std::string ReadKept(const base::FilePath& file,
                      const std::vector<uint8_t>& key) {
-  std::optional<int64_t> size = base::GetFileSize(file);
-  if (!size || *size > kLargest || *size < static_cast<int64_t>(kNonce)) {
-    return std::string();
-  }
-  const std::optional<std::vector<uint8_t>> all = base::ReadFileToBytes(file);
+  const std::optional<std::vector<uint8_t>> all = ReadPlain(file, kLargest);
   if (!all || all->size() < kNonce) {
     return std::string();
   }

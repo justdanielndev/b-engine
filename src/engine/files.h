@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "base/memory/weak_ptr.h"
+#include "base/time/time.h"
 #include "content/public/browser/file_system_access_permission_context.h"
 #include "ui/shell_dialogs/select_file_policy.h"
 
@@ -29,6 +30,12 @@ class Files : public content::FileSystemAccessPermissionContext {
            const base::FilePath& path,
            bool write) const;
   void Allow(const url::Origin& origin, const base::FilePath& path, bool write);
+  void Refuse(const url::Origin& origin,
+              const base::FilePath& path,
+              bool write);
+  bool Refused(const url::Origin& origin,
+               const base::FilePath& path,
+               bool write) const;
   void Forget(std::string_view host);
   base::WeakPtr<Files> Weak() { return weak_.GetWeakPtr(); }
 
@@ -85,6 +92,8 @@ class Files : public content::FileSystemAccessPermissionContext {
 
  private:
   std::set<std::tuple<url::Origin, base::FilePath, bool>> allowed_;
+  std::map<std::tuple<url::Origin, base::FilePath, bool>, base::TimeTicks>
+      refused_;
   std::map<std::pair<url::Origin, std::string>, content::PathInfo> last_;
   base::WeakPtrFactory<Files> weak_{this};
 };

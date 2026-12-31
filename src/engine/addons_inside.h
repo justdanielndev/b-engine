@@ -183,6 +183,8 @@ void DropHolds(const extensions::ExtensionId& id);
 void AddPrivacyCalls(ExtensionFunctionRegistry* registry);
 
 std::unique_ptr<extensions::ExtensionInstallPromptClient> MakeConsent();
+void SureOfAddons(bool on);
+void ForgetAddon(content::BrowserContext* context, const std::string& id);
 void ReadAddon(content::BrowserContext* context,
                const base::FilePath& folder,
                bool may_ask,

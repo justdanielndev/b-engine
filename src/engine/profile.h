@@ -95,6 +95,8 @@ class Permissions : public content::PermissionControllerDelegate {
   base::WeakPtrFactory<Permissions> weak_{this};
 };
 
+download::QuarantineConnectionCallback MarkFiles();
+
 class Downloads : public content::DownloadManagerDelegate,
                   public download::DownloadItem::Observer {
  public:

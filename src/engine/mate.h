@@ -11,6 +11,8 @@
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/weak_ptr.h"
+#include "content/public/browser/weak_document_ptr.h"
+#include "base/timer/timer.h"
 #include "base/time/time.h"
 #include "base/values.h"
 #include "content/public/browser/devtools_agent_host.h"
@@ -66,6 +68,7 @@ class Mate : public content::WebContentsObserver,
   void Settled(std::vector<std::string> lines);
   void Finish(base::DictValue result);
   void Refuse(const std::string& why);
+  void Late();
   std::string Text(const char* name);
   content::RenderFrameHost* Frame(const std::string& on);
 
@@ -86,6 +89,9 @@ class Mate : public content::WebContentsObserver,
   base::TimeTicks asked_;
   gfx::PointF at_;
   bool pointed_ = false;
+  std::vector<content::WeakDocumentPtr> shown_;
+  content::WeakDocumentPtr target_;
+  base::OneShotTimer late_;
   base::WeakPtrFactory<Mate> weak_{this};
 
   WEB_CONTENTS_USER_DATA_KEY_DECL();

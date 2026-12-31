@@ -12,6 +12,7 @@
 #include "content/public/browser/document_service.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_widget_host_view.h"
+#include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
 #include "engine/addons.h"
 #include "engine/host.h"
@@ -24,6 +25,7 @@ namespace engine {
 namespace {
 
 constexpr size_t kMostChoices = 500;
+constexpr size_t kLongest = 4096;
 
 class Offers final : public content::DocumentService<mojom::Fields> {
  public:
@@ -41,22 +43,37 @@ class Offers final : public content::DocumentService<mojom::Fields> {
     const EngineTab tab = Tab::IdOf(
         content::WebContents::FromRenderFrameHost(&render_frame_host()));
     content::RenderWidgetHostView* view = render_frame_host().GetView();
-    if (!tab || !view || choices.empty()) {
+    const gfx::Rect seen =
+        view ? gfx::IntersectRects(box, gfx::Rect(view->GetViewBounds().size()))
+             : gfx::Rect();
+    if (!tab || seen.IsEmpty() || choices.empty() ||
+        !render_frame_host().IsActive() ||
+        content::WebContents::FromRenderFrameHost(&render_frame_host())
+                ->GetVisibility() != content::Visibility::VISIBLE) {
       Withdraw();
       std::move(callback).Run(std::nullopt);
       return;
     }
     const gfx::Point at =
-        view->TransformPointToRootCoordSpace(box.origin());
+        view->TransformPointToRootCoordSpace(seen.origin());
     std::vector<std::string> detail = {
         base::NumberToString(at.x()), base::NumberToString(at.y()),
-        base::NumberToString(box.width()), base::NumberToString(box.height())};
+        base::NumberToString(seen.width()),
+        base::NumberToString(seen.height())};
     for (const auto& one : choices) {
       if (detail.size() > 2 * kMostChoices) {
         break;
       }
+      if (one->value.size() > kLongest || one->label.size() > kLongest) {
+        continue;
+      }
       detail.push_back(one->value);
       detail.push_back(one->label);
+    }
+    if (detail.size() == 4) {
+      Withdraw();
+      std::move(callback).Run(std::nullopt);
+      return;
     }
     if (callback_) {
       std::move(callback_).Run(std::nullopt);

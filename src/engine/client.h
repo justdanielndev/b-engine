@@ -57,6 +57,7 @@ class Client : public AddonClient,
   void WatchLine();
   void Renew();
   void Turn(bool& which, bool on);
+  void Settle(int times, base::OnceClosure done);
   bool MayCutRoads();
   network::NetworkQualityTracker* line() { return line_.get(); }
   void Apply(content::WebContents* contents);
@@ -65,6 +66,7 @@ class Client : public AddonClient,
   void Rein();
   bool Chosen(std::string_view name) const;
   void AllowCookies(const GURL& site, bool allow);
+  bool MayOpen(const url::Origin& source) const;
   void AllowPopups(const std::string& host, bool allow);
   void CarefulWith(const GURL& site, bool on);
   void Know(std::set<std::string> sites);
@@ -86,6 +88,8 @@ class Client : public AddonClient,
   std::string GetDefaultDownloadName() override;
   bool IsHandledURL(const GURL& url) override;
   bool ShouldEnableStrictSiteIsolation() override;
+  download::QuarantineConnectionCallback GetQuarantineConnectionCallback()
+      override;
   bool IsClipboardPasteAllowed(content::RenderFrameHost* frame) override;
   bool ShouldPreconnectNavigation(content::RenderFrameHost* frame) override;
   void GetMediaDeviceIDSalt(

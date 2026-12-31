@@ -94,7 +94,9 @@ void Passkeys::PasskeyUnrecognized(content::WebContents* contents,
                                    const url::Origin& origin,
                                    const std::vector<uint8_t>& id,
                                    const std::string& site) {
-  Chip::Get().Hide(site, id);
+  if (!contents->GetBrowserContext()->IsOffTheRecord()) {
+    Chip::Get().Hide(site, id);
+  }
 }
 
 void Passkeys::SignalAllAcceptedCredentials(
@@ -103,7 +105,9 @@ void Passkeys::SignalAllAcceptedCredentials(
     const std::string& site,
     const std::vector<uint8_t>& user,
     const std::vector<std::vector<uint8_t>>& ids) {
-  Chip::Get().Keep(site, user, ids);
+  if (!contents->GetBrowserContext()->IsOffTheRecord()) {
+    Chip::Get().Keep(site, user, ids);
+  }
 }
 
 void Passkeys::UpdateUserPasskeys(content::WebContents* contents,
@@ -112,7 +116,9 @@ void Passkeys::UpdateUserPasskeys(content::WebContents* contents,
                                   std::vector<uint8_t>& user,
                                   const std::string& name,
                                   const std::string& full) {
-  Chip::Get().Rename(site, user, name, full);
+  if (!contents->GetBrowserContext()->IsOffTheRecord()) {
+    Chip::Get().Rename(site, user, name, full);
+  }
 }
 
 Passkey::Passkey(base::RepeatingCallback<EngineTab()> tab,

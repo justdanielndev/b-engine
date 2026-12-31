@@ -481,7 +481,8 @@ bool Press(WebContents* contents,
   }
   auto* granter =
       extensions::ActiveTabPermissionGranter::FromWebContents(contents);
-  if (clicked && granter && !IsCovered(contents->GetPrimaryMainFrame())) {
+  if (clicked && !only_popup && granter &&
+      !IsCovered(contents->GetPrimaryMainFrame())) {
     granter->GrantIfRequested(&addon, base::DoNothing());
   }
   if (popup) {

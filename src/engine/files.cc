@@ -27,6 +27,8 @@
 namespace engine {
 namespace {
 
+constexpr base::TimeDelta kRefused = base::Minutes(1);
+
 using blink::mojom::PermissionStatus;
 using Outcome =
     content::FileSystemAccessPermissionGrant::PermissionRequestOutcome;
@@ -236,6 +238,10 @@ class Grant : public content::FileSystemAccessPermissionGrant {
       std::move(callback).Run(Outcome::kInvalidFrame);
       return;
     }
+    if (files_->Refused(origin_, path_.path, write_)) {
+      std::move(callback).Run(Outcome::kUserDenied);
+      return;
+    }
     if (activation == UserActivationState::kRequired &&
         !frame->HasTransientUserActivation()) {
       std::move(callback).Run(Outcome::kNoUserActivation);
@@ -262,6 +268,9 @@ class Grant : public content::FileSystemAccessPermissionGrant {
       files_->Allow(origin_, path_.path, write_);
     } else {
       refused_ = true;
+      if (files_) {
+        files_->Refuse(origin_, path_.path, write_);
+      }
     }
     std::move(callback).Run(yes ? Outcome::kUserGranted
                                 : Outcome::kUserDenied);
@@ -307,6 +316,22 @@ bool Files::Has(const url::Origin& origin,
       return false;
     }
   }
+}
+
+void Files::Refuse(const url::Origin& origin,
+                   const base::FilePath& path,
+                   bool write) {
+  const base::TimeTicks now = base::TimeTicks::Now();
+  std::erase_if(refused_, [now](const auto& one) { return one.second < now; });
+  refused_[{origin, path, write}] = now + kRefused;
+}
+
+bool Files::Refused(const url::Origin& origin,
+                    const base::FilePath& path,
+                    bool write) const {
+  const auto found = refused_.find({origin, path, write});
+  return found != refused_.end() &&
+         found->second >= base::TimeTicks::Now();
 }
 
 void Files::Allow(const url::Origin& origin,

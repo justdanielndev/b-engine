@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/barrier_callback.h"
 #include "base/barrier_closure.h"
 #include "base/base64.h"
 #include "base/files/file_path.h"
@@ -79,6 +80,7 @@ constexpr size_t kMostAddresses = 8;
 constexpr size_t kMostKin = 3;
 constexpr size_t kMostWorked = 24;
 constexpr size_t kMostRanges = 1000;
+constexpr size_t kMostNames = 3;
 constexpr base::TimeDelta kSlow = base::Seconds(4);
 constexpr base::TimeDelta kLongestProbe = base::Seconds(3);
 constexpr uint16_t kNowhere = 9;
@@ -171,6 +173,55 @@ bool IsMissing(int error) {
          error == net::ERR_DNS_TIMED_OUT ||
          error == net::ERR_DNS_SERVER_FAILURE;
 }
+
+class Lookup : public network::ResolveHostClientBase {
+ public:
+  Lookup(network::mojom::NetworkContext* network,
+         const std::string& name,
+         base::OnceCallback<void(std::vector<net::IPAddress>)> done)
+      : done_(std::move(done)) {
+    network->CreateHostResolver(std::nullopt,
+                                resolver_.BindNewPipeAndPassReceiver());
+    resolver_->ResolveHost(
+        network::mojom::HostResolverHost::NewHostPortPair(
+            net::HostPortPair(name, 443)),
+        net::NetworkAnonymizationKey::CreateSameSite(
+            net::SchemefulSite(GURL("https://" + name))),
+        network::mojom::ResolveHostParameters::New(),
+        client_.BindNewPipeAndPassRemote());
+    late_.Start(FROM_HERE, kLongestAnswer,
+                base::BindOnce(&Lookup::Finish, base::Unretained(this),
+                               std::vector<net::IPAddress>()));
+  }
+
+ private:
+  void OnComplete(int result,
+                  const net::ResolveErrorInfo& info,
+                  const net::AddressList& addresses,
+                  const net::HostResolverEndpointResults& more) override {
+    std::vector<net::IPAddress> found;
+    if (result == net::OK) {
+      for (const net::IPEndPoint& one : addresses) {
+        found.push_back(one.address());
+      }
+    }
+    Finish(std::move(found));
+  }
+
+  void Finish(std::vector<net::IPAddress> found) {
+    late_.Stop();
+    client_.reset();
+    if (done_) {
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE, base::BindOnce(std::move(done_), std::move(found)));
+    }
+  }
+
+  base::OnceCallback<void(std::vector<net::IPAddress>)> done_;
+  base::OneShotTimer late_;
+  mojo::Remote<network::mojom::HostResolver> resolver_;
+  mojo::Receiver<network::mojom::ResolveHostClient> client_{this};
+};
 
 class Names : public content::NavigationThrottle,
               public network::ResolveHostClientBase {
@@ -312,6 +363,53 @@ class Names : public content::NavigationThrottle,
             base::BindOnce(&Names::Again, weak_.GetWeakPtr())));
   }
 
+  bool Secret() {
+    return navigation_handle()
+        ->GetWebContents()
+        ->GetBrowserContext()
+        ->IsOffTheRecord();
+  }
+
+  using Found = base::OnceCallback<void(std::vector<net::IPAddress>)>;
+
+  void Borrow(const std::vector<net::IPAddress>& bad, Found done) {
+    std::vector<net::IPAddress> found = Routes::Get().KinOf(bad);
+    const std::vector<std::string> names =
+        found.empty() ? Routes::Get().LendersOf(bad, Secret())
+                      : std::vector<std::string>();
+    if (names.empty()) {
+      std::move(done).Run(std::move(found));
+      return;
+    }
+    const auto each =
+        base::BarrierCallback<std::vector<net::IPAddress>>(
+            names.size(),
+            base::BindOnce(&Names::Borrowed, weak_.GetWeakPtr(), bad,
+                           std::move(done)));
+    for (const std::string& name : names) {
+      lookups_.push_back(std::make_unique<Lookup>(Network(), name, each));
+    }
+  }
+
+  void Borrowed(const std::vector<net::IPAddress>& bad,
+                Found done,
+                std::vector<std::vector<net::IPAddress>> all) {
+    lookups_.clear();
+    std::vector<net::IPAddress> found;
+    if (May()) {
+      for (const std::vector<net::IPAddress>& one : all) {
+        const std::vector<net::IPAddress> good = Routes::Get().Within(bad, one);
+        if (!good.empty() && !std::ranges::contains(found, good.front())) {
+          found.push_back(good.front());
+        }
+      }
+      if (!Secret()) {
+        Routes::Get().Lend(bad, found);
+      }
+    }
+    std::move(done).Run(std::move(found));
+  }
+
   bool May() {
     content::NavigationHandle* handle = navigation_handle();
     const GURL& url = handle->GetURL();
@@ -326,6 +424,7 @@ class Names : public content::NavigationThrottle,
     slow_.Stop();
     late_.Stop();
     probes_.reset();
+    lookups_.clear();
     client_.reset();
     resolver_.reset();
     weak_.InvalidateWeakPtrs();
@@ -395,7 +494,8 @@ class Names : public content::NavigationThrottle,
       if (silent_) {
         late_.Stop();
         client_.reset();
-        Probe(std::move(found));
+        const std::vector<net::IPAddress> kin = Routes::Get().KinOf(found);
+        Probe(std::move(found), kin, kin.empty());
         return;
       }
       if (cut_ && !found.empty()) {
@@ -406,12 +506,20 @@ class Names : public content::NavigationThrottle,
         found.erase(at == found.end() ? found.begin() : at);
       }
     }
-    const std::string host = navigation_handle()->GetURL().GetHost();
-    bool lent = Routes::Get().Lent(host);
+    const bool lent =
+        Routes::Get().Lent(navigation_handle()->GetURL().GetHost());
     if (cut_ && found.empty() && !lent) {
-      found = Routes::Get().KinOf(known);
-      lent = true;
+      late_.Stop();
+      client_.reset();
+      Borrow(known,
+             base::BindOnce(&Names::Use, weak_.GetWeakPtr(), true));
+      return;
     }
+    Use(lent, std::move(found));
+  }
+
+  void Use(bool lent, std::vector<net::IPAddress> found) {
+    const std::string host = navigation_handle()->GetURL().GetHost();
     if (found.empty()) {
       Routes::Get().Forget(host);
       GiveUp();
@@ -423,21 +531,23 @@ class Names : public content::NavigationThrottle,
                         base::BindOnce(&Names::Again, weak_.GetWeakPtr()));
   }
 
-  void Probe(std::vector<net::IPAddress> own) {
+  void Probe(std::vector<net::IPAddress> own,
+             std::vector<net::IPAddress> kin,
+             bool may_borrow) {
     if (own.empty()) {
       return;
     }
     std::vector<net::IPAddress> all = own;
-    for (const net::IPAddress& one : Routes::Get().KinOf(own)) {
-      all.push_back(one);
-    }
+    all.insert(all.end(), kin.begin(), kin.end());
     probes_ = std::make_unique<Probes>(
         Network(), all, navigation_handle()->GetURL().EffectiveIntPort(),
-        base::BindOnce(&Names::Probed, weak_.GetWeakPtr(), all, own.size()));
+        base::BindOnce(&Names::Probed, weak_.GetWeakPtr(), all, own.size(),
+                       may_borrow));
   }
 
   void Probed(std::vector<net::IPAddress> all,
               size_t own,
+              bool may_borrow,
               std::set<net::IPAddress> good) {
     if (!probes_) {
       return;
@@ -463,10 +573,22 @@ class Names : public content::NavigationThrottle,
         found.push_back(all[at]);
       }
     }
+    if (found.empty() && may_borrow) {
+      all.resize(own);
+      Borrow(all, base::BindOnce(&Names::ProbeKin, weak_.GetWeakPtr(), all));
+      return;
+    }
     if (!found.empty()) {
       Routes::Get().Learn(navigation_handle()->GetURL().GetHost(),
                           std::move(found), lent,
                           base::BindOnce(&Names::Again, weak_.GetWeakPtr()));
+    }
+  }
+
+  void ProbeKin(std::vector<net::IPAddress> own,
+                std::vector<net::IPAddress> kin) {
+    if (!kin.empty()) {
+      Probe(std::move(own), std::move(kin), false);
     }
   }
 
@@ -511,6 +633,7 @@ class Names : public content::NavigationThrottle,
   bool silent_ = false;
   base::OneShotTimer slow_;
   std::unique_ptr<Probes> probes_;
+  std::vector<std::unique_ptr<Lookup>> lookups_;
   base::OneShotTimer late_;
   mojo::Remote<network::mojom::HostResolver> resolver_;
   mojo::Receiver<network::mojom::ResolveHostClient> client_{this};
@@ -721,6 +844,10 @@ void Routes::Learn(const std::string& host,
                    std::vector<net::IPAddress> addresses,
                    bool lent,
                    base::OnceClosure done) {
+  if (host.find_first_of(",;\r\n") != std::string::npos) {
+    std::move(done).Run();
+    return;
+  }
   std::erase_if(answers_, [](const auto& one) {
     return one.second.until <= base::TimeTicks::Now();
   });
@@ -758,50 +885,104 @@ std::vector<net::IPAddress> Routes::Left(const std::string& host,
 }
 
 bool Routes::Kin(std::string_view ranges) {
-  std::vector<std::vector<std::pair<net::IPAddress, size_t>>> next;
+  std::vector<Family> next;
   size_t count = 0;
   for (std::string_view line :
        base::SplitStringPiece(ranges, "\n", base::TRIM_WHITESPACE,
                               base::SPLIT_WANT_NONEMPTY)) {
-    auto& group = next.emplace_back();
+    Family& group = next.emplace_back();
     for (std::string_view one :
          base::SplitStringPiece(line, " ", base::TRIM_WHITESPACE,
                                 base::SPLIT_WANT_NONEMPTY)) {
       net::IPAddress address;
       size_t length = 0;
+      if (one.starts_with('=')) {
+        const std::string name(one.substr(1));
+        const GURL url("https://" + name);
+        if (group.names.size() >= kMostNames || !url.is_valid() ||
+            url.GetHost() != name || IsHome(url)) {
+          return false;
+        }
+        group.names.push_back(name);
+        continue;
+      }
       if (++count > kMostRanges ||
           !net::ParseCIDRBlock(one, &address, &length)) {
         return false;
       }
-      group.emplace_back(std::move(address), length);
+      group.ranges.emplace_back(std::move(address), length);
     }
   }
   kin_ = std::move(next);
   worked_.clear();
+  given_.clear();
   return true;
+}
+
+bool Routes::In(const Family& family, const net::IPAddress& one) {
+  return std::ranges::any_of(family.ranges, [&](const auto& range) {
+    return net::IPAddressMatchesPrefix(one, range.first, range.second);
+  });
+}
+
+bool Routes::Hit(const Family& family,
+                 const std::vector<net::IPAddress>& bad) {
+  return std::ranges::any_of(
+      bad, [&](const net::IPAddress& one) { return In(family, one); });
+}
+
+std::vector<net::IPAddress> Routes::Within(
+    const std::vector<net::IPAddress>& bad,
+    const std::vector<net::IPAddress>& found) const {
+  std::vector<net::IPAddress> good;
+  for (const net::IPAddress& one : found) {
+    if (good.size() < kMostKin && one.IsPubliclyRoutable() &&
+        !std::ranges::contains(bad, one) &&
+        !std::ranges::contains(good, one) &&
+        std::ranges::any_of(kin_, [&](const Family& family) {
+          return Hit(family, bad) && In(family, one);
+        })) {
+      good.push_back(one);
+    }
+  }
+  return good;
 }
 
 std::vector<net::IPAddress> Routes::KinOf(
     const std::vector<net::IPAddress>& bad) const {
-  const auto in = [](const auto& group, const net::IPAddress& one) {
-    return std::ranges::any_of(group, [&](const auto& range) {
-      return net::IPAddressMatchesPrefix(one, range.first, range.second);
-    });
-  };
-  std::vector<net::IPAddress> found;
-  for (const auto& group : kin_) {
-    if (std::ranges::none_of(
-            bad, [&](const net::IPAddress& one) { return in(group, one); })) {
-      continue;
+  std::vector<net::IPAddress> all = worked_;
+  all.insert(all.end(), given_.begin(), given_.end());
+  return Within(bad, all);
+}
+
+std::vector<std::string> Routes::LendersOf(
+    const std::vector<net::IPAddress>& bad,
+    bool secret) const {
+  const base::TimeTicks now = base::TimeTicks::Now();
+  for (const Family& family : kin_) {
+    if (!family.names.empty() && Hit(family, bad) &&
+        (secret || family.failed.is_null() || now - family.failed > kFade)) {
+      return family.names;
     }
-    for (const net::IPAddress& one : worked_) {
-      if (found.size() < kMostKin && in(group, one) &&
-          !std::ranges::contains(bad, one)) {
-        found.push_back(one);
+  }
+  return {};
+}
+
+void Routes::Lend(const std::vector<net::IPAddress>& bad,
+                  const std::vector<net::IPAddress>& addresses) {
+  if (addresses.empty()) {
+    for (Family& family : kin_) {
+      if (Hit(family, bad)) {
+        family.failed = base::TimeTicks::Now();
       }
     }
   }
-  return found;
+  for (const net::IPAddress& one : addresses) {
+    if (!std::ranges::contains(given_, one)) {
+      given_.insert(given_.begin(), one);
+    }
+  }
+  given_.resize(std::min(given_.size(), kMostWorked));
 }
 
 void Routes::Worked(const net::IPAddress& address) {

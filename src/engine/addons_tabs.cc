@@ -1154,7 +1154,12 @@ base::DictValue DescribeTab(WebContents* contents, const Extension* reader) {
     value.Set("url", contents->GetLastCommittedURL().spec());
     value.Set("title", contents->GetTitle());
     if (content::NavigationEntry* next =
-            contents->GetController().GetPendingEntry()) {
+            contents->GetController().GetPendingEntry();
+        next &&
+        (reader->permissions_data()->HasAPIPermissionForTab(
+             NumberOf(contents), extensions::mojom::APIPermissionID::kTab) ||
+         reader->permissions_data()->HasHostPermission(
+             next->GetVirtualURL()))) {
       value.Set("pendingUrl", next->GetVirtualURL().spec());
     }
     if (Tab* found = Tab::Find(tab)) {

@@ -22,6 +22,7 @@ using SeenCallback = base::OnceCallback<void(Seen, base::Time)>;
 
 void LookForSeen(content::WebContents* contents, SeenCallback done);
 std::unique_ptr<blink::URLLoaderThrottle> OnlySeen(Seen how);
+std::unique_ptr<blink::URLLoaderThrottle> NotSeen();
 
 }
 

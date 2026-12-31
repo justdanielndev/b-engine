@@ -53,8 +53,8 @@ class Chip {
   void Stop();
 
   std::vector<Key> Find(const std::string& site, bool checked) const;
-  void Add(Key key);
-  bool Give(Key key);
+  void Add(Key key, base::OnceCallback<void(bool)> kept);
+  bool Give(Key key, base::OnceCallback<void(bool)> kept);
   bool Remove(const Bytes& id);
   void Hide(const std::string& site, const Bytes& id);
   void Keep(const std::string& site,
@@ -71,7 +71,7 @@ class Chip {
 
   void Unlocked(scoped_refptr<os_crypt_async::Encryptor> encryptor);
   void Loaded(State state, std::vector<Key> keys);
-  void Save();
+  void Save(base::OnceCallback<void(bool)> kept);
 
   bool on_ = false;
   State state_ = State::kNew;

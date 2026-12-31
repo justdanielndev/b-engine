@@ -1,5 +1,7 @@
 #include "engine/rest.h"
 
+#include <sys/stat.h>
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -268,14 +270,21 @@ bool Save(const base::FilePath& file,
   return true;
 }
 
+bool IsPlain(const base::FilePath& file) {
+  struct stat info;
+  return !lstat(file.value().c_str(), &info) && S_ISREG(info.st_mode) &&
+         info.st_size <= static_cast<int64_t>(kMost) * 2;
+}
+
 std::optional<Page> Fetch(const base::FilePath& file,
                           const std::vector<uint8_t>& key) {
-  const std::optional<std::vector<uint8_t>> all = base::ReadFileToBytes(file);
+  const std::optional<std::vector<uint8_t>> all =
+      IsPlain(file) ? base::ReadFileToBytes(file) : std::nullopt;
   base::FileEnumerator same(file.DirName(), false, base::FileEnumerator::FILES,
                             file.BaseName().RemoveExtension().value() + ".*");
   for (base::FilePath one = same.Next(); !one.empty(); one = same.Next())
     base::DeleteFile(one);
-  if (!all || all->size() < kNonce)
+  if (!all || all->size() < kNonce || base::PathExists(file))
     return std::nullopt;
   const auto [nonce, rest] = base::span(*all).split_at(kNonce);
   const std::optional<std::vector<uint8_t>> text =
@@ -659,8 +668,29 @@ class Rest : public content::WebContentsObserver,
   void Write(base::TimeDelta limit, base::OnceCallback<void(Rested)> done) {
     const std::string name = NameOf(web_contents());
 
+    if (writing_) {
+      if (limit < kWriting) {
+        leaves_ = true;
+        late_.Start(
+            FROM_HERE, limit,
+            base::BindOnce(&Rest::Wrote, base::Unretained(this), false));
+      }
+      done_ = base::BindOnce(
+          [](base::OnceCallback<void(Rested)> first,
+             base::OnceCallback<void(Rested)> second, Rested how) {
+            std::move(first).Run(how);
+            std::move(second).Run(how == Rested::kNot ? how : Rested::kGone);
+          },
+          std::move(done_), std::move(done));
+      return;
+    }
     leaves_ = limit < kWriting;
-    if (name.empty() || writing_ || Wakes() || !Fits()) {
+    if (name.empty() || Wakes() || !Fits()) {
+      if (!name.empty() && !Wakes() &&
+          web_contents()->GetPrimaryMainFrame()->IsRenderFrameLive() &&
+          !web_contents()->WasDiscarded() &&
+          !web_contents()->GetController().NeedsReload())
+        Erase(name);
       std::move(done).Run(Rested::kNot);
       return;
     }
@@ -759,6 +789,7 @@ class Rest : public content::WebContentsObserver,
               web_contents()->GetPrimaryMainFrame()->GetWeakDocumentPtr()));
   }
   bool forgotten() const { return forgotten_; }
+  bool anew() const { return anew_; }
   int refused() const { return refused_; }
 
   void Sleep() {
@@ -980,10 +1011,12 @@ class Rest : public content::WebContentsObserver,
                  Gone::Get().Since(Partition(), one, page->when);
         })) {
       page.reset();
+      anew_ = true;
     } else if (!page->signs.empty() &&
                (signs->sum != page->signs || age > kSensitive ||
                 age.is_negative())) {
       page.reset();
+      anew_ = true;
     }
     Use(std::move(page));
   }
@@ -1106,6 +1139,7 @@ class Rest : public content::WebContentsObserver,
   void DidFinishNavigation(content::NavigationHandle* handle) override {
     if (!handle->IsInPrimaryMainFrame() || handle->IsSameDocument())
       return;
+    anew_ = false;
     if (handle->HasCommitted()) {
       woke_ = base::TimeTicks();
       refused_ = 0;
@@ -1184,6 +1218,7 @@ class Rest : public content::WebContentsObserver,
   }
 
   std::optional<Page> page_;
+  bool anew_ = false;
   bool forgotten_ = false;
   std::optional<Signed> born_;
   scoped_refptr<Stale> stale_;
@@ -1460,6 +1495,11 @@ void ArriveRest(content::WebContents* contents) {
 void ForgetRest(content::WebContents* contents) {
   if (g_allowed)
     Rest::Of(contents)->Forget();
+}
+
+bool AnewRest(content::WebContents* contents) {
+  Rest* rest = Rest::FromWebContents(contents);
+  return rest && rest->anew();
 }
 
 int RefusedRest(content::WebContents* contents) {

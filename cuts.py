@@ -1635,6 +1635,23 @@ void WebRequestEventRouter::ResolvePendingTarget(
          '  if (!outcome.open_status.ok()) {\n'),
         ('  commit_error_count_++;\n',
          '  if (status.IsFull()) {\n    return;\n  }\n  commit_error_count_++;\n'),
+        ('          storage_key_map_pair.first, pair.first));\n'
+         '    }\n'
+         '  }\n'
+         '  std::move(callback).Run(std::move(result));\n',
+         '          storage_key_map_pair.first, pair.first));\n'
+         '    }\n'
+         '  }\n'
+         '  auto tell = base::BindOnce(std::move(callback), std::move(result));\n'
+         '  if (!database_) {\n'
+         '    std::move(tell).Run();\n'
+         '    return;\n'
+         '  }\n'
+         '  database_->ReadAllMetadata(base::BindOnce(\n'
+         '      [](base::OnceClosure tell, StatusOr<DomStorageDatabase::Metadata>) {\n'
+         '        std::move(tell).Run();\n'
+         '      },\n'
+         '      std::move(tell)));\n'),
     ],
     'components/services/storage/service_worker/service_worker_database.cc': [
         ('ServiceWorkerDatabase::Status LevelDBStatusToServiceWorkerDBStatus(\n'
@@ -3252,6 +3269,24 @@ namespace blink {
         ('#include "components/services/storage/storage_service_impl.h"\n',
          '#include "components/services/storage/storage_service_impl.h"\n'
          '#include "third_party/leveldatabase/env_chromium.h"\n'),
+        ('void StoragePartitionImpl::Flush() {\n',
+         'void WhenKept(StoragePartition* partition, base::OnceClosure done) {\n'
+         '  auto each = base::BarrierClosure(3, std::move(done));\n'
+         '  auto* kept = static_cast<StoragePartitionImpl*>(partition)\n'
+         '                   ->GetDOMStorageContext();\n'
+         '  partition->Flush();\n'
+         '  partition->GetCookieManagerForBrowserProcess()->FlushCookieStore(each);\n'
+         '  if (!kept) {\n'
+         '    each.Run();\n'
+         '    each.Run();\n'
+         '    return;\n'
+         '  }\n'
+         '  kept->GetLocalStorageUsage(\n'
+         '      base::IgnoreArgs<const std::vector<StorageUsageInfo>&>(each));\n'
+         '  kept->GetSessionStorageUsage(\n'
+         '      base::IgnoreArgs<const std::vector<SessionStorageUsageInfo>&>(each));\n'
+         '}\n\n'
+         'void StoragePartitionImpl::Flush() {\n'),
         ('      context_params->file_paths->shared_dictionary_directory =\n'
          '          partition_path_.Append('
          'FILE_PATH_LITERAL("Shared Dictionary"));\n',

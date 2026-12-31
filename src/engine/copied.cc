@@ -7,6 +7,7 @@
 
 #include "base/functional/bind.h"
 #include "base/json/json_writer.h"
+#include "base/strings/string_util.h"
 #include "base/json/string_escape.h"
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
@@ -70,10 +71,12 @@ void Told(base::WeakPtr<content::WebContents> contents,
   if (!tab || !found.is_string() || found.GetString().empty()) {
     return;
   }
+  std::string words;
+  base::TruncateUTF8ToByteSize(found.GetString(), 8000, &words);
   tab->Copied(base::WriteJson(base::DictValue()
                                   .Set("clicked", clicked)
                                   .Set("site", std::move(site))
-                                  .Set("words", found.GetString()))
+                                  .Set("words", std::move(words)))
                   .value_or(std::string()));
 }
 

@@ -99,6 +99,12 @@ base::Process& Child() {
   return *child;
 }
 
+void Stop(base::Process& process, int how) {
+  if (process.IsValid()) {
+    kill(process.Pid(), how);
+  }
+}
+
 base::ScopedFD Spawn() {
   int ends[2];
   if (pipe(ends) != 0) {
@@ -110,10 +116,19 @@ base::ScopedFD Spawn() {
 #if BUILDFLAG(IS_MAC)
   fcntl(in.get(), F_SETNOSIGPIPE, 1);
 #endif
-  base::LaunchOptions options;
-  options.fds_to_remap.emplace_back(out.get(), STDIN_FILENO);
   base::CommandLine line(Chosen().empty() ? BackProgram() : Chosen());
   line.AppendSwitch(kBack);
+  if (!Chosen().empty()) {
+    Child() = SpawnHalted(line, out.get());
+    if (Child().IsValid() &&
+        (!Trusted(Child().Pid()) || !LetGo(Child().Pid()))) {
+      Stop(Child(), SIGKILL);
+      return {};
+    }
+    return Child().IsValid() ? std::move(in) : base::ScopedFD();
+  }
+  base::LaunchOptions options;
+  options.fds_to_remap.emplace_back(out.get(), STDIN_FILENO);
   Child() = base::LaunchProcess(line, options);
   return Child().IsValid() ? std::move(in) : base::ScopedFD();
 }
@@ -125,12 +140,6 @@ bool Gone(base::Process& process) {
   return HANDLE_EINTR(waitpid(process.Pid(), nullptr, WNOHANG)) ==
              process.Pid() ||
          (kill(process.Pid(), 0) != 0 && errno == ESRCH);
-}
-
-void Stop(base::Process& process, int how) {
-  if (process.IsValid()) {
-    kill(process.Pid(), how);
-  }
 }
 
 bool Launch() {
@@ -148,10 +157,6 @@ bool Launch() {
     return true;
   }
   const base::ScopedFD in = Spawn();
-  if (in.is_valid() && !Chosen().empty() && !Trusted(Child().Pid())) {
-    Stop(Child(), SIGKILL);
-    return false;
-  }
   return in.is_valid() && base::WriteFileDescriptor(in.get(), all);
 }
 

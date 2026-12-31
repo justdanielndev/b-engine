@@ -91,7 +91,7 @@ class Screens : public content::ControllerPresentationServiceDelegate,
                 bool yes,
                 const std::string& text);
   void Told();
-  Line* Find(const std::string& id);
+  Line* Find(int process, int frame, const std::string& id);
 
   std::map<Frame, raw_ptr<Observer>> observers_;
   std::map<raw_ptr<content::PresentationScreenAvailabilityListener>, Frame>

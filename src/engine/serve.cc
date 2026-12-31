@@ -347,7 +347,9 @@ class ToolsFactory : public network::SelfDeletingURLLoaderFactory {
       const network::ResourceRequest& request,
       mojo::PendingRemote<network::mojom::URLLoaderClient> client,
       const net::MutableNetworkTrafficAnnotationTag& annotation) override {
-    if (request.url.host() != kToolsHost) {
+    if (request.url.host() != kToolsHost ||
+        !request.url.SchemeIs(url::kHttpsScheme) ||
+        request.url.path().empty()) {
       target_->CreateLoaderAndStart(std::move(loader), request_id, options,
                                     request, std::move(client), annotation);
       return;

@@ -156,6 +156,7 @@ constexpr size_t kMostPlaces = 512;
 constexpr uint64_t kTabs = uint64_t{1} << 30;
 constexpr size_t kMostPages = 50;
 constexpr int32_t kTimes = 3;
+constexpr base::TimeDelta kMeant = base::Seconds(10);
 constexpr base::TimeDelta kPatience = base::Milliseconds(450);
 constexpr base::TimeDelta kLongestShot = base::Milliseconds(60);
 constexpr base::TimeDelta kLongestPlaceShot = base::Milliseconds(100);
@@ -320,6 +321,7 @@ class Had : public content::DocumentUserData<Had> {
   ~Had() override = default;
 
   bool Add(EngineRequest script) { return scripts_.insert(script).second; }
+  bool Begin() { return !std::exchange(begun_, true); }
 
  private:
   friend class content::DocumentUserData<Had>;
@@ -327,6 +329,7 @@ class Had : public content::DocumentUserData<Had> {
       : content::DocumentUserData<Had>(frame) {}
 
   std::set<EngineRequest> scripts_;
+  bool begun_ = false;
 
   DOCUMENT_USER_DATA_KEY_DECL();
 };
@@ -1950,6 +1953,9 @@ void Tab::RunScripts(content::RenderFrameHost* frame, bool again) {
       frame->IsErrorDocument()) {
     return;
   }
+  if (again && !Had::GetOrCreateForCurrentDocument(frame)->Begin()) {
+    return;
+  }
   const bool secret = frame->GetBrowserContext()->IsOffTheRecord();
   for (const auto& [id, script] : Scripts()) {
     if ((script.frames || frame->IsInPrimaryMainFrame()) &&
@@ -2018,6 +2024,20 @@ content::WebContents* Tab::OpenURLFromTab(
     base::OnceCallback<void(content::NavigationHandle&)> callback) {
   content::WebContents* target = source;
   if (params.disposition != WindowOpenDisposition::kCurrentTab) {
+    if (params.is_renderer_initiated) {
+      const bool meant =
+          params.user_gesture &&
+          params.triggering_event_info !=
+              blink::mojom::TriggeringEventInfo::kFromUntrustedEvent &&
+          touched_at_ > opened_for_ &&
+          base::TimeTicks::Now() - touched_at_ < kMeant;
+      if (!meant && !Client::Get()->MayOpen(
+                        params.initiator_origin.value_or(url::Origin()))) {
+        PopupBlocked(params.url);
+        return nullptr;
+      }
+      opened_for_ = touched_at_;
+    }
     EngineTab id =
         OpenIn(source->GetPrimaryMainFrame()->GetStoragePartition()->GetConfig(),
                source->GetBrowserContext());
@@ -2364,7 +2384,7 @@ void Tab::RequestPointerLock(content::WebContents* contents,
                              bool clicked,
                              bool last_unlocked_by_target) {
   contents->GotResponseToPointerLockRequest(
-      clicked || last_unlocked_by_target
+      (clicked && contents->HasRecentInteraction()) || last_unlocked_by_target
           ? blink::mojom::PointerLockResult::kSuccess
           : blink::mojom::PointerLockResult::kRequiresUserGesture);
 }

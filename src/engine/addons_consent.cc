@@ -1,21 +1,39 @@
+#include <sys/stat.h>
+
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "base/containers/span.h"
+#include "base/containers/to_vector.h"
+#include "base/files/file.h"
+#include "base/files/file_enumerator.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
+#include "base/numerics/byte_conversions.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/post_job.h"
 #include "base/task/task_runner.h"
+#include "base/task/task_traits.h"
 #include "components/sync/model/string_ordinal.h"
 #include "content/public/browser/browser_context.h"
+#include "crypto/hash.h"
 #include "engine/addons.h"
 #include "engine/addons_inside.h"
 #include "engine/engine.h"
 #include "engine/host.h"
+#include "engine/kept.h"
+#include "engine/sealed.h"
 #include "components/prefs/pref_service.h"
 #include "components/user_prefs/user_prefs.h"
 #include "extensions/browser/api/declarative_net_request/install_index_helper.h"
@@ -34,6 +52,7 @@
 #include "extensions/common/mojom/manifest.mojom.h"
 #include "extensions/common/permissions/api_permission.h"
 #include "extensions/common/permissions/permission_set.h"
+#include "extensions/common/permissions/permissions_data.h"
 
 namespace engine {
 namespace {
@@ -44,11 +63,197 @@ using extensions::ExtensionPrefs;
 using extensions::PermissionSet;
 using extensions::mojom::APIPermissionID;
 
+constexpr size_t kMostKept = 2;
+constexpr size_t kPiece = 1 << 18;
+constexpr size_t kMostAtOnce = 8;
+
+bool g_sure = false;
+
+struct Sums {
+  std::string code;
+  std::string rules;
+};
+
 struct Read {
   scoped_refptr<Extension> addon;
+  bool sealed = false;
+  bool known = false;
+  std::optional<Sums> kept;
+  Sums sums;
   base::DictValue rules;
   std::string problem;
 };
+
+using Sum = std::array<uint8_t, crypto::hash::kSha256Size>;
+
+struct One {
+  std::string name;
+  int64_t size;
+  Sum sum = {};
+};
+
+bool ReadFile(const base::FilePath& file, One& one) {
+  base::File from(file, base::File::FLAG_OPEN | base::File::FLAG_READ);
+  if (!from.IsValid()) {
+    return false;
+  }
+  crypto::hash::Hasher sum(crypto::hash::kSha256);
+  std::vector<uint8_t> piece(
+      static_cast<size_t>(std::min<int64_t>(kPiece, one.size)));
+  for (int64_t left = one.size; left > 0;) {
+    const std::optional<size_t> got = from.ReadAtCurrentPos(
+        base::span(piece).first(static_cast<size_t>(
+            std::min<int64_t>(static_cast<int64_t>(piece.size()), left))));
+    if (!got || !*got) {
+      return false;
+    }
+    sum.Update(base::span(piece).first(*got));
+    left -= static_cast<int64_t>(*got);
+  }
+  sum.Finish(one.sum);
+  return true;
+}
+
+Sums SumsOf(const base::FilePath& folder) {
+  std::vector<One> files;
+  base::FileEnumerator each(folder, true,
+                            base::FileEnumerator::FILES |
+                                base::FileEnumerator::DIRECTORIES |
+                                base::FileEnumerator::SHOW_SYM_LINKS);
+  for (base::FilePath one = each.Next(); !one.empty(); one = each.Next()) {
+    const base::FileEnumerator::FileInfo info = each.GetInfo();
+    if (info.IsDirectory() || one.BaseName().value() == ".DS_Store") {
+      continue;
+    }
+    base::FilePath name;
+    if (!S_ISREG(info.stat().st_mode) ||
+        !folder.AppendRelativePath(one, &name)) {
+      return {};
+    }
+    files.push_back({name.value(), info.GetSize()});
+  }
+  if (each.GetError() != base::File::FILE_OK) {
+    return {};
+  }
+  std::ranges::sort(files, {}, &One::name);
+  std::atomic<size_t> next = 0;
+  std::atomic<bool> good = true;
+  base::PostJob(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_BLOCKING},
+      base::BindRepeating(
+          [](const base::FilePath& folder, base::span<One> all,
+             std::atomic<size_t>* next, std::atomic<bool>* good,
+             base::JobDelegate* job) {
+            for (size_t at = (*next)++; at < all.size(); at = (*next)++) {
+              if (!ReadFile(folder.Append(all[at].name), all[at])) {
+                *good = false;
+              }
+              if (job->ShouldYield()) {
+                return;
+              }
+            }
+          },
+          folder, base::span(files), &next, &good),
+      base::BindRepeating(
+          [](size_t all, std::atomic<size_t>* next, size_t) {
+            const size_t left = all - std::min(all, next->load());
+            return std::min(kMostAtOnce, left);
+          },
+          files.size(), &next))
+      .Join();
+  if (!good) {
+    return {};
+  }
+  crypto::hash::Hasher code(crypto::hash::kSha256);
+  crypto::hash::Hasher rules(crypto::hash::kSha256);
+  for (const One& one : files) {
+    crypto::hash::Hasher& all =
+        one.name.starts_with("_metadata/") ? rules : code;
+    all.Update(base::U64ToLittleEndian(one.name.size()));
+    all.Update(one.name);
+    all.Update(base::U64ToLittleEndian(static_cast<uint64_t>(one.size)));
+    all.Update(one.sum);
+  }
+  const auto told = [](crypto::hash::Hasher& sum) {
+    std::array<uint8_t, crypto::hash::kSha256Size> all;
+    sum.Finish(all);
+    return base::HexEncode(all);
+  };
+  return {told(code), told(rules)};
+}
+
+std::vector<uint8_t> SumsKey() {
+  return base::ToVector(KeyFor("added"));
+}
+
+base::DictValue ReadSums() {
+  for (const char* name : {"Added", "Added.copy"}) {
+    std::optional<base::DictValue> all = base::JSONReader::ReadDict(
+        ReadKept(Folder().Append(name), SumsKey()), base::JSON_PARSE_RFC);
+    if (all) {
+      return std::move(*all);
+    }
+  }
+  return base::DictValue();
+}
+
+void WriteSums(const base::DictValue& all) {
+  const std::string text = base::WriteJson(all).value_or(std::string());
+  if (!text.empty()) {
+    WriteKept(Folder().Append("Added"), SumsKey(), text);
+    WriteKept(Folder().Append("Added.copy"), SumsKey(), text);
+  }
+}
+
+void Remember(const std::string& id, const std::string& version, Sums sums) {
+  base::DictValue all = ReadSums();
+  base::ListValue* list = all.EnsureList(id);
+  list->EraseIf([&version](const base::Value& one) {
+    const std::string* its =
+        one.is_dict() ? one.GetDict().FindString("version") : nullptr;
+    return !its || *its == version;
+  });
+  while (list->size() >= kMostKept) {
+    list->erase(list->begin());
+  }
+  list->Append(base::DictValue()
+                   .Set("version", version)
+                   .Set("code", sums.code)
+                   .Set("rules", sums.rules));
+  WriteSums(all);
+}
+
+void ForgetSums(const std::string& id) {
+  base::DictValue all = ReadSums();
+  if (all.Remove(id)) {
+    WriteSums(all);
+  }
+}
+
+void Compare(Read& read) {
+  const Extension& addon = *read.addon;
+  read.sealed =
+      Seals() && addon.path().DirName().BaseName().value() == addon.id();
+  if (!read.sealed) {
+    return;
+  }
+  read.sums = SumsOf(addon.path());
+  const base::DictValue all = ReadSums();
+  const base::ListValue* list = all.FindList(addon.id());
+  if (!list) {
+    return;
+  }
+  read.known = true;
+  for (const base::Value& one : *list) {
+    const base::DictValue* its = one.GetIfDict();
+    const std::string* version = its ? its->FindString("version") : nullptr;
+    const std::string* code = its ? its->FindString("code") : nullptr;
+    const std::string* rules = its ? its->FindString("rules") : nullptr;
+    if (version && code && rules && *version == addon.VersionString()) {
+      read.kept = Sums{*code, *rules};
+    }
+  }
+}
 
 Read ReadFolder(const base::FilePath& folder) {
   Read read;
@@ -67,6 +272,8 @@ Read ReadFolder(const base::FilePath& folder) {
   }
   if (!read.addon) {
     read.problem = base::UTF16ToUTF8(problem);
+  } else {
+    Compare(read);
   }
   return read;
 }
@@ -79,6 +286,14 @@ Read ReadRules(Read read) {
     read.problem = *result.error;
   } else {
     read.rules = std::move(result.ruleset_install_prefs);
+  }
+  if (read.sealed && read.problem.empty()) {
+    Sums now = SumsOf(read.addon->path());
+    if (now.code.empty() || now.code != read.sums.code) {
+      read.problem = "changed";
+    } else {
+      Remember(read.addon->id(), read.addon->VersionString(), std::move(now));
+    }
   }
   return read;
 }
@@ -201,6 +416,16 @@ void Decide(base::WeakPtr<BrowserContext> context,
   ExtensionPrefs* prefs = ExtensionPrefs::Get(context.get());
   const std::optional<ExtensionPrefs::InstallRecord> before =
       prefs->GetInstalledExtensionInfo(addon.id());
+  const bool runs = extensions::ExtensionRegistry::Get(context.get())
+                        ->GetInstalledExtension(addon.id());
+  if (read.sealed &&
+      (read.sums.code.empty() ||
+       (read.kept ? read.kept->code != read.sums.code
+                  : !runs && (read.known || (g_sure && before))))) {
+    std::move(done).Run(std::string(), "changed");
+    return;
+  }
+  const bool same_rules = !read.kept || read.kept->rules == read.sums.rules;
   const PermissionSet& wanted =
       extensions::PermissionsParser::GetRequiredPermissions(&addon);
   const std::unique_ptr<PermissionSet> granted =
@@ -212,9 +437,12 @@ void Decide(base::WeakPtr<BrowserContext> context,
             ? before->extension_manifest->FindString("version")
             : nullptr;
     if (version && *version == addon.VersionString() &&
-        before->extension_path == addon.path() &&
-        !extensions::ExtensionRegistry::Get(context.get())
-             ->GetInstalledExtension(addon.id())) {
+        before->extension_path == addon.path() && same_rules && !runs) {
+      if (read.sealed && !read.kept) {
+        extensions::GetExtensionFileTaskRunner()->PostTask(
+            FROM_HERE, base::BindOnce(&Remember, addon.id(),
+                                      addon.VersionString(), read.sums));
+      }
       extensions::ExtensionRegistrar::Get(context.get())
           ->AddExtension(read.addon);
       extensions::RuntimeEventRouter::DispatchOnStartupEvent(context.get(),
@@ -273,8 +501,7 @@ class Consent : public extensions::ExtensionInstallPromptClient {
       std::unique_ptr<const PermissionSet> wanted) override {
     const std::unique_ptr<const PermissionSet> whole =
         PermissionSet::CreateUnion(
-            extensions::PermissionsParser::GetRequiredPermissions(addon),
-            *wanted);
+            addon->permissions_data()->active_permissions(), *wanted);
     std::vector<std::string> wishes = Wishes(*wanted, *whole);
     if (wishes.empty()) {
       std::move(done).Run(DoneCallbackPayload(Result::ACCEPTED));
@@ -290,6 +517,21 @@ class Consent : public extensions::ExtensionInstallPromptClient {
   }
 };
 
+}
+
+void SureOfAddons(bool on) {
+  g_sure = on;
+}
+
+void ForgetAddon(BrowserContext* context, const std::string& id) {
+  if (!extensions::ExtensionRegistry::Get(context)->GetInstalledExtension(
+          id)) {
+    ExtensionPrefs::Get(context)->DeleteExtensionPrefs(id);
+  }
+  if (Seals()) {
+    extensions::GetExtensionFileTaskRunner()->PostTask(
+        FROM_HERE, base::BindOnce(&ForgetSums, id));
+  }
 }
 
 std::unique_ptr<extensions::ExtensionInstallPromptClient> MakeConsent() {

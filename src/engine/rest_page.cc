@@ -287,6 +287,9 @@
 #include "third_party/blink/renderer/modules/canvas/canvas2d/canvas_rendering_context_2d.h"
 #include "third_party/blink/renderer/modules/crypto/crypto.h"
 #include "third_party/blink/renderer/modules/crypto/global_crypto.h"
+#include "third_party/blink/renderer/modules/indexeddb/idb_request.h"
+#include "third_party/blink/renderer/modules/indexeddb/idb_transaction.h"
+#include "third_party/blink/renderer/modules/locks/lock_manager.h"
 #include "third_party/blink/renderer/modules/mediasession/media_metadata.h"
 #include "third_party/blink/renderer/modules/mediasession/media_session.h"
 #include "third_party/blink/renderer/modules/notifications/notification.h"
@@ -601,6 +604,22 @@ struct Compiled {
   friend auto Get(Compiled);
 };
 template struct Rob<Compiled, &JSEventHandler::event_handler_>;
+struct LocksHeld {
+  friend auto Get(LocksHeld);
+};
+template struct Rob<LocksHeld, &LockManager::held_locks_>;
+struct LocksAsked {
+  friend auto Get(LocksAsked);
+};
+template struct Rob<LocksAsked, &LockManager::pending_requests_>;
+
+bool HasLocks(NavigatorBase* navigator) {
+  LockManager* locks =
+      navigator ? Supplement<NavigatorBase>::From<LockManager>(*navigator)
+                : nullptr;
+  return locks && (!(locks->*Get(LocksHeld())).empty() ||
+                   !(locks->*Get(LocksAsked())).empty());
+}
 struct ActiveAll {
   friend auto Get(ActiveAll);
 };
@@ -2252,6 +2271,9 @@ void KeepNow(LocalDOMWindow* window) {
                .emplace(static_cast<ScriptWrappable*>(tree.nodes[n]),
                         static_cast<int>(n))
                .second)
+        keeping.strange.Add();
+    for (auto& realm : realms)
+      if (!realm.gone && HasLocks(realm.window->navigator()))
         keeping.strange.Add();
 
     std::vector<std::pair<int, int>> owned;

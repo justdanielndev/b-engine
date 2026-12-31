@@ -39,6 +39,8 @@ using password_manager::CredentialManagerError;
 using password_manager::CredentialMediationRequirement;
 using password_manager::CredentialType;
 
+constexpr size_t kLongest = 10000;
+
 bool Known(const Account& account) {
   return account.idp_claimed_login_state.value_or(
              account.browser_trusted_login_state) ==
@@ -238,11 +240,14 @@ class Passwords final
              StoreCallback callback) override {
     if (tab() && AddonsAllow(kSavesPasswords) &&
         credential.type == CredentialType::CREDENTIAL_TYPE_PASSWORD &&
-        credential.id && credential.password) {
-      Ask(tab(), EngineAskSavePassword, origin().Serialize(),
-          Joined({base::UTF16ToUTF8(*credential.id),
-                  base::UTF16ToUTF8(*credential.password)}),
-          base::DoNothing());
+        credential.id && credential.password &&
+        credential.id->size() <= kLongest &&
+        credential.password->size() <= kLongest) {
+      Forget(std::exchange(saving_, 0));
+      saving_ = Ask(tab(), EngineAskSavePassword, origin().Serialize(),
+                    Joined({base::UTF16ToUTF8(*credential.id),
+                            base::UTF16ToUTF8(*credential.password)}),
+                    base::DoNothing());
     }
     std::move(callback).Run();
   }
@@ -288,6 +293,7 @@ class Passwords final
 
   bool quiet_ = true;
   EngineRequest request_ = 0;
+  EngineRequest saving_ = 0;
   GetCallback callback_;
   base::WeakPtrFactory<Passwords> weak_{this};
 };

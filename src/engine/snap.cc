@@ -58,6 +58,7 @@ namespace {
 
 constexpr base::TimeDelta kLongest = base::Seconds(3);
 constexpr int kTile = 32;
+constexpr size_t kMostSeen = 1000;
 constexpr int kMostWide = 4096;
 constexpr float kEdge = 2;
 
@@ -338,7 +339,7 @@ class Taking : public base::RefCounted<Taking> {
     }
     covers_.clear();
     for (const Sight& one : all) {
-      if (one.secret) {
+      if (one.secret || one.covers.size() > kMostSeen) {
         End("secret");
         return;
       }

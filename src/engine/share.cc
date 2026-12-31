@@ -24,6 +24,7 @@
 #include "mojo/public/cpp/system/data_pipe_drainer.h"
 #include "third_party/blink/public/mojom/blob/blob.mojom.h"
 #include "third_party/blink/public/mojom/blob/serialized_blob.mojom.h"
+#include "services/network/public/mojom/permissions_policy/permissions_policy_feature.mojom.h"
 #include "url/gurl.h"
 
 namespace engine {
@@ -33,6 +34,7 @@ using blink::mojom::ShareError;
 
 constexpr uint64_t kMostBytes = 256 * 1024 * 1024;
 constexpr size_t kMostFiles = 20;
+constexpr size_t kLongestText = 1 << 20;
 
 using Files = std::vector<std::pair<std::string, std::string>>;
 
@@ -125,7 +127,11 @@ class Sharer final : public content::DocumentService<blink::mojom::ShareService>
     for (const auto& file : files) {
       bytes += file->blob ? file->blob->size : kMostBytes;
     }
-    if (request_ || collector_ || files.size() > kMostFiles ||
+    if (!callback_.is_null() || files.size() > kMostFiles ||
+        title.size() + text.size() > kLongestText ||
+        !render_frame_host().IsActive() ||
+        !render_frame_host().IsFeatureEnabled(
+            network::mojom::PermissionsPolicyFeature::kWebShare) ||
         bytes > kMostBytes ||
         (!url.is_empty() && !url.SchemeIsHTTPOrHTTPS())) {
       std::move(callback).Run(ShareError::PERMISSION_DENIED);

@@ -30,6 +30,9 @@ using media::mojom::SpeechAudioErrorDetails;
 using media::mojom::SpeechRecognitionError;
 using media::mojom::SpeechRecognitionErrorCode;
 
+constexpr size_t kLongestLanguage = 100;
+constexpr size_t kMost = 16;
+
 class Listening;
 
 std::vector<std::unique_ptr<Listening>>& All() {
@@ -146,6 +149,8 @@ class Recognizer final
                 params->interim_results ? "live" : "final"});
     const bool allowed =
         tab && !params->audio_forwarder && !origin().opaque() &&
+        params->language.size() <= kLongestLanguage && All().size() < kMost &&
+        render_frame_host().IsActive() &&
         render_frame_host().IsFeatureEnabled(
             network::mojom::PermissionsPolicyFeature::kMicrophone);
     auto session = std::make_unique<Listening>(std::move(params));

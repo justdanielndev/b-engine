@@ -21,6 +21,7 @@ namespace engine {
 namespace {
 
 constexpr size_t kMostAsked = 32;
+constexpr size_t kLongestId = 512;
 
 class Keys : public content::DocumentService<mojom::Keys> {
  public:
@@ -39,7 +40,7 @@ class Keys : public content::DocumentService<mojom::Keys> {
   void Get(const std::vector<uint8_t>& id, GetCallback callback) override {
     const EngineTab tab = Tab::IdOf(
         content::WebContents::FromRenderFrameHost(&render_frame_host()));
-    if (!tab || asked_.size() >= kMostAsked ||
+    if (!tab || asked_.size() >= kMostAsked || id.size() > kLongestId ||
         origin().scheme() != url::kHttpsScheme) {
       std::move(callback).Run({});
       return;

@@ -57,6 +57,8 @@ class Screens::Line : public blink::mojom::PresentationConnection {
        const std::string& id)
       : screens_(screens), request_(request), frame_(frame), url_(url), id_(id) {}
 
+  bool from(const Frame& frame) const { return frame_ == frame; }
+
   blink::mojom::PresentationConnectionResultPtr Open() {
     auto result = blink::mojom::PresentationConnectionResult::New(
         blink::mojom::PresentationInfo::New(url_, id_),
@@ -374,9 +376,9 @@ void Screens::ReconnectPresentation(
         std::move(failed));
 }
 
-Screens::Line* Screens::Find(const std::string& id) {
+Screens::Line* Screens::Find(int process, int frame, const std::string& id) {
   for (const auto& [request, line] : lines_) {
-    if (line->id() == id) {
+    if (line->id() == id && line->from(Frame(process, frame))) {
       return line.get();
     }
   }
@@ -384,7 +386,7 @@ Screens::Line* Screens::Find(const std::string& id) {
 }
 
 void Screens::CloseConnection(int process, int frame, const std::string& id) {
-  if (Line* line = Find(id)) {
+  if (Line* line = Find(process, frame, id)) {
     const EngineRequest request = line->request();
     End(request, false);
     Host().play(tab(), request, EngineCastLeft, Text(""));
@@ -392,7 +394,7 @@ void Screens::CloseConnection(int process, int frame, const std::string& id) {
 }
 
 void Screens::Terminate(int process, int frame, const std::string& id) {
-  if (Line* line = Find(id)) {
+  if (Line* line = Find(process, frame, id)) {
     const EngineRequest request = line->request();
     End(request, true);
     Host().play(tab(), request, EngineCastEnded, Text(""));
@@ -411,7 +413,7 @@ void Screens::ListenForConnectionStateChange(
     int frame,
     const blink::mojom::PresentationInfo& connection,
     const content::PresentationConnectionStateChangedCallback& changed) {
-  if (Line* line = Find(connection.id)) {
+  if (Line* line = Find(process, frame, connection.id)) {
     line->Listen(changed);
   }
 }

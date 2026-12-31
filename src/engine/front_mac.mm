@@ -1,6 +1,10 @@
 #import <Security/Security.h>
 #import <Cocoa/Cocoa.h>
 #import <objc/runtime.h>
+#include <crt_externs.h>
+#include <signal.h>
+#include <spawn.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <map>
@@ -919,6 +923,39 @@ bool Trusted(int pid) {
              guest.InitializeInto()) == errSecSuccess &&
          SecCodeCheckValidity(guest.get(), kSecCSDefaultFlags, rule->get()) ==
              errSecSuccess;
+}
+
+base::Process SpawnHalted(const base::CommandLine& line, int in) {
+  posix_spawnattr_t how;
+  posix_spawn_file_actions_t files;
+  if (posix_spawnattr_init(&how) != 0) {
+    return base::Process();
+  }
+  if (posix_spawn_file_actions_init(&files) != 0) {
+    posix_spawnattr_destroy(&how);
+    return base::Process();
+  }
+  std::vector<char*> words;
+  for (const std::string& one : line.argv()) {
+    words.push_back(const_cast<char*>(one.c_str()));
+  }
+  words.push_back(nullptr);
+  pid_t pid = 0;
+  const bool good =
+      posix_spawnattr_setflags(&how, POSIX_SPAWN_CLOEXEC_DEFAULT |
+                                         POSIX_SPAWN_START_SUSPENDED) == 0 &&
+      posix_spawn_file_actions_adddup2(&files, in, STDIN_FILENO) == 0 &&
+      posix_spawn_file_actions_addinherit_np(&files, STDOUT_FILENO) == 0 &&
+      posix_spawn_file_actions_addinherit_np(&files, STDERR_FILENO) == 0 &&
+      posix_spawn(&pid, words[0], &files, &how, words.data(),
+                  *_NSGetEnviron()) == 0;
+  posix_spawn_file_actions_destroy(&files);
+  posix_spawnattr_destroy(&how);
+  return good ? base::Process(pid) : base::Process();
+}
+
+bool LetGo(int pid) {
+  return kill(pid, SIGCONT) == 0;
 }
 
 bool TrustedAt(const base::FilePath& program) {

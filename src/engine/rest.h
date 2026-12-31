@@ -40,6 +40,7 @@ void ForgetRest(content::WebContents* contents);
 void DateRest(content::WebContents* contents,
               base::OnceCallback<void(base::Time)> done);
 int RefusedRest(content::WebContents* contents);
+bool AnewRest(content::WebContents* contents);
 void EndRest(content::WebContents* contents);
 bool Resting(content::WebContents* contents);
 void LendRest(content::RenderProcessHost* process);

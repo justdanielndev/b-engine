@@ -4,6 +4,7 @@
 #include <ranges>
 #include <utility>
 
+#include "base/barrier_closure.h"
 #include "base/command_line.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
@@ -61,6 +62,7 @@
 #include "engine/copied.h"
 #include "engine/accounts.h"
 #include "engine/addons.h"
+#include "engine/addons_inside.h"
 #include "engine/ahead.h"
 #include "engine/alike.h"
 #include "engine/away.h"
@@ -93,6 +95,7 @@
 #include "engine/room.h"
 #include "engine/salts.h"
 #include "engine/sealed.h"
+#include "engine/seen.h"
 #include "third_party/blink/public/common/loader/url_loader_throttle.h"
 #include "net/proxy_resolution/proxy_config.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
@@ -145,6 +148,10 @@
 #if BUILDFLAG(IS_MAC)
 #include "base/mac/mac_util.h"
 #endif
+
+namespace content {
+void WhenKept(StoragePartition* partition, base::OnceClosure done);
+}
 
 namespace engine {
 namespace {
@@ -542,6 +549,11 @@ bool Client::IsJitDisabledForSite(content::BrowserContext* context,
                                            DomainOf(site));
 }
 
+download::QuarantineConnectionCallback
+Client::GetQuarantineConnectionCallback() {
+  return MarkFiles();
+}
+
 bool Client::IsClipboardPasteAllowed(content::RenderFrameHost* frame) {
   content::WebContents* contents =
       content::WebContents::FromRenderFrameHost(frame);
@@ -710,11 +722,33 @@ bool Client::HandleExternalProtocol(
     const net::IsolationInfo& isolation,
     mojo::PendingRemote<network::mojom::URLLoaderFactory>* factory) {
   EngineTab tab = Tab::IdOf(contents.Run());
-  if (tab && clicked && !is_in_fenced_frame_tree) {
+  using Flags = network::mojom::WebSandboxFlags;
+  const auto shut = [&](Flags flag) {
+    return (static_cast<int32_t>(sandbox_flags) &
+            static_cast<int32_t>(flag)) != 0;
+  };
+  const bool boxed =
+      !is_primary_main_frame && shut(Flags::kPopups) &&
+      shut(Flags::kTopNavigation) &&
+      shut(Flags::kTopNavigationToCustomProtocols) &&
+      shut(Flags::kTopNavigationByUserActivation);
+  if (tab && clicked && !is_in_fenced_frame_tree && !boxed) {
     Ask(tab, EngineAskApp, origin ? origin->Serialize() : std::string(),
         url.spec(), base::DoNothing());
   }
   return true;
+}
+
+bool Client::MayOpen(const url::Origin& source) const {
+  for (std::string_view host = source.host(); !host.empty();) {
+    if (popup_sites_.contains(host)) {
+      return true;
+    }
+    const size_t dot = host.find('.');
+    host = dot == std::string_view::npos ? std::string_view()
+                                         : host.substr(dot + 1);
+  }
+  return false;
 }
 
 bool Client::CanCreateWindow(content::RenderFrameHost* opener,
@@ -734,13 +768,8 @@ bool Client::CanCreateWindow(content::RenderFrameHost* opener,
   if (clicked) {
     return true;
   }
-  for (std::string_view host = source.host(); !host.empty();) {
-    if (popup_sites_.contains(host)) {
-      return true;
-    }
-    const size_t dot = host.find('.');
-    host = dot == std::string_view::npos ? std::string_view()
-                                         : host.substr(dot + 1);
+  if (MayOpen(source)) {
+    return true;
   }
   if (Tab* tab =
           Tab::Find(Tab::IdOf(content::WebContents::FromRenderFrameHost(
@@ -831,6 +860,7 @@ void Client::CreateThrottlesForNavigation(
     KeepTidy(registry);
   }
   KeepPane(registry);
+  FenceFrames(registry);
   WatchDanger(registry);
   WatchAway(registry);
   WatchAlike(registry);
@@ -852,6 +882,8 @@ Client::CreateURLLoaderThrottles(
                  : nullptr;
   if (auto only = tab ? tab->KeptOnly() : nullptr) {
     list.push_back(std::move(only));
+  } else if (tab && AnewRest(tab->web_contents())) {
+    list.push_back(NotSeen());
   }
   return list;
 }
@@ -1294,6 +1326,27 @@ void Client::KeepSession(bool on) {
   });
 }
 
+void Client::Settle(int times, base::OnceClosure done) {
+  std::vector<content::StoragePartition*> all;
+  if (normal_ && times) {
+    normal_->ForEachLoadedStoragePartition(
+        [&](content::StoragePartition* partition) { all.push_back(partition); });
+  }
+  if (all.empty()) {
+    std::move(done).Run();
+    return;
+  }
+  auto [kept, late] = base::SplitOnceCallback(std::move(done));
+  auto next = base::BarrierClosure(
+      all.size(), base::BindOnce(&Client::Settle, base::Unretained(this),
+                                 times - 1, std::move(kept)));
+  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE, std::move(late), base::Seconds(2));
+  for (content::StoragePartition* partition : all) {
+    content::WhenKept(partition, next);
+  }
+}
+
 void Client::Turn(bool& which, bool on) {
   if (which != on) {
     which = on;
@@ -1371,6 +1424,9 @@ void Client::Set(EngineSetting setting, bool on) {
       return;
     case EngineRounds:
       Turn(rounds_, on);
+      return;
+    case EngineAddonsKnown:
+      SureOfAddons(on);
       return;
     case EngineStill:
       still_ = on;
@@ -1583,7 +1639,9 @@ void Client::GetEncryptor(GetEncryptorCallback callback) {
 
 void QuitLoop() {
   if (Quit()) {
-    Tab::LeaveAll(std::move(Quit()));
+    Tab::LeaveAll(base::BindOnce(&Client::Settle,
+                                 base::Unretained(Client::Get()), 2,
+                                 std::move(Quit())));
   }
 }
 

@@ -79,6 +79,19 @@ class Asked : public content::WebContentsUserData<Asked> {
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(Asked);
 
+bool AreWords(const base::ListValue* list) {
+  return !list || std::ranges::all_of(*list, &base::Value::is_string);
+}
+
+bool IsItem(const base::Value& each) {
+  const base::DictValue* item = each.GetIfDict();
+  return item && item->Find("id") && item->FindString("title") &&
+         item->FindString("type") && item->FindList("contexts") &&
+         AreWords(item->FindList("contexts")) &&
+         AreWords(item->FindList("documentUrlPatterns")) &&
+         AreWords(item->FindList("targetUrlPatterns"));
+}
+
 base::DictValue* ItemNamed(base::ListValue& items, const base::Value& id) {
   for (base::Value& each : items) {
     if (*each.GetDict().Find("id") == id) {
@@ -425,10 +438,15 @@ void ReadMenus(BrowserContext* context, const Extension& addon) {
   const base::ListValue* list =
       extensions::ExtensionPrefs::Get(context)->ReadPrefAsList(addon.id(),
                                                                kKept);
-  Menus().insert_or_assign(
-      addon.id(), list && extensions::BackgroundInfo::HasLazyContext(&addon)
-                      ? list->Clone()
-                      : base::ListValue());
+  base::ListValue kept;
+  if (list && extensions::BackgroundInfo::HasLazyContext(&addon)) {
+    for (const base::Value& each : *list) {
+      if (IsItem(each)) {
+        kept.Append(each.Clone());
+      }
+    }
+  }
+  Menus().insert_or_assign(addon.id(), std::move(kept));
 }
 
 void DropMenus(const ExtensionId& id) {

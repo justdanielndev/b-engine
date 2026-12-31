@@ -6,7 +6,9 @@
 #include <string>
 #include <vector>
 
+#include "base/command_line.h"
 #include "base/files/file_path.h"
+#include "base/process/process.h"
 #include "build/build_config.h"
 #include "base/functional/callback.h"
 #include "engine/engine.h"
@@ -79,6 +81,8 @@ base::FilePath BackProgram();
 base::FilePath ProgramIn(const base::FilePath& folder);
 EngineRenewal RenewFront(const base::FilePath& folder, bool now);
 bool Trusted(int pid);
+base::Process SpawnHalted(const base::CommandLine& line, int in);
+bool LetGo(int pid);
 bool TrustedAt(const base::FilePath& program);
 bool RenewedFront();
 void PrepareFront();

@@ -17,6 +17,7 @@
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_user_data.h"
 #include "engine/pane.h"
 #include "engine/route.h"
 #include "engine/saver.h"
@@ -130,14 +131,51 @@ bool AheadAllowed() {
   return Allowed() && !Saving() && AddonsAllow(kLooksAhead);
 }
 
+class Wish : public content::WebContentsUserData<Wish> {
+ public:
+  size_t Take(size_t wanted) {
+    const base::TimeTicks now = base::TimeTicks::Now();
+    left_ = std::min(kMostHints,
+                     left_ + (now - last_).InSecondsF() * kHintsPerSecond);
+    last_ = now;
+    const size_t got = std::min(wanted, static_cast<size_t>(left_));
+    left_ -= static_cast<double>(got);
+    return got;
+  }
+
+ private:
+  friend content::WebContentsUserData<Wish>;
+  explicit Wish(content::WebContents* contents)
+      : content::WebContentsUserData<Wish>(*contents) {}
+
+  static constexpr double kMostHints = 400;
+  static constexpr double kHintsPerSecond = 40;
+
+  double left_ = kMostHints;
+  base::TimeTicks last_ = base::TimeTicks::Now();
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+};
+
+WEB_CONTENTS_USER_DATA_KEY_IMPL(Wish);
+
 class Hints : public network_hints::SimpleNetworkHintsHandlerImpl {
  public:
   explicit Hints(content::GlobalRenderFrameHostId frame)
       : network_hints::SimpleNetworkHintsHandlerImpl(frame), frame_(frame) {}
 
+  void Own(mojo::SelfOwnedReceiverRef<
+           network_hints::mojom::NetworkHintsHandler> self) {
+    self_ = std::move(self);
+  }
+
   void PrefetchDNS(const std::vector<url::SchemeHostPort>& hosts) override {
-    if (Open()) {
-      std::vector<url::SchemeHostPort> open = hosts;
+    const size_t some = Allowance(hosts.size());
+    if (Tired(hosts.size() - some)) {
+      return;
+    }
+    if (some && Open()) {
+      std::vector<url::SchemeHostPort> open(hosts.begin(),
+                                            hosts.begin() + some);
       std::erase_if(open, [](const url::SchemeHostPort& host) {
         return Routes::Get().Has(host.GetURL(), false);
       });
@@ -146,12 +184,23 @@ class Hints : public network_hints::SimpleNetworkHintsHandlerImpl {
   }
 
   void Preconnect(const url::SchemeHostPort& host, bool signed_in) override {
-    if (Open()) {
+    const size_t some = Allowance(1);
+    if (Tired(1 - some)) {
+      return;
+    }
+    if (some && Open()) {
       network_hints::SimpleNetworkHintsHandlerImpl::Preconnect(host, signed_in);
     }
   }
 
  private:
+  size_t Allowance(size_t wanted) const {
+    content::WebContents* contents = content::WebContents::FromRenderFrameHost(
+        content::RenderFrameHost::FromID(frame_));
+    return contents ? Wish::GetOrCreateForWebContents(contents)->Take(wanted)
+                    : 0;
+  }
+
   bool Open() const {
     content::RenderFrameHost* frame = content::RenderFrameHost::FromID(frame_);
     return frame && AheadAllowed() && !IsAddonPage(frame) &&
@@ -159,15 +208,30 @@ class Hints : public network_hints::SimpleNetworkHintsHandlerImpl {
            !IsPane(content::WebContents::FromRenderFrameHost(frame));
   }
 
+  bool Tired(size_t refused) {
+    refused_ += refused;
+    if (refused_ < kMostRefused || !self_) {
+      return false;
+    }
+    self_->Close();
+    return true;
+  }
+
+  static constexpr size_t kMostRefused = 2000;
+
   const content::GlobalRenderFrameHostId frame_;
+  size_t refused_ = 0;
+  mojo::SelfOwnedReceiverRef<network_hints::mojom::NetworkHintsHandler> self_;
 };
 
 void BindHints(
     content::RenderFrameHost* frame,
     mojo::PendingReceiver<network_hints::mojom::NetworkHintsHandler> receiver) {
   if (AheadAllowed()) {
-    mojo::MakeSelfOwnedReceiver(std::make_unique<Hints>(frame->GetGlobalId()),
-                                std::move(receiver));
+    auto hints = std::make_unique<Hints>(frame->GetGlobalId());
+    Hints* own = hints.get();
+    own->Own(mojo::MakeSelfOwnedReceiver(std::move(hints),
+                                         std::move(receiver)));
   }
 }
 

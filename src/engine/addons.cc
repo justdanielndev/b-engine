@@ -1225,6 +1225,7 @@ std::unique_ptr<PrefService> Addons::Prepare(BrowserContext* context) {
   extensions::PermissionsManager::RegisterProfilePrefs(registry.get());
   extensions::RuntimeAPI::RegisterPrefs(registry.get());
   KeepSites(registry.get());
+  base::CreateDirectory(context->GetPath());
   PrefServiceFactory factory;
   factory.set_user_prefs(base::MakeRefCounted<JsonPrefStore>(
       context->GetPath().Append("Addons")));
@@ -1503,8 +1504,17 @@ bool Addons::Rest(BrowserContext* context, const std::string& id) {
 
 bool Addons::Drop(BrowserContext* context, const std::string& id) {
   SetPaned(id, false, false);
-  return Serves(context) &&
-         ExtensionRegistry::Get(context)->GetInstalledExtension(id) &&
+  if (!Serves(context)) {
+    return false;
+  }
+  const bool here =
+      ExtensionRegistry::Get(context)->GetInstalledExtension(id);
+  if (!here && !extensions::ExtensionPrefs::Get(context)
+                    ->GetInstalledExtensionInfo(id)) {
+    return false;
+  }
+  ForgetAddon(context, id);
+  return !here ||
          extensions::ExtensionRegistrar::Get(context)->UninstallExtension(
              id, extensions::UNINSTALL_REASON_USER_INITIATED, nullptr);
 }

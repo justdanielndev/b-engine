@@ -41,6 +41,7 @@ constexpr size_t kTag = 16;
 constexpr size_t kPlace = 4 + kBlock + kTag;
 constexpr size_t kMost = 1 << 20;
 constexpr size_t kTooMuch = 16 << 20;
+constexpr int64_t kLongest = int64_t{1} << 30;
 
 using Salt = std::array<uint8_t, 32>;
 
@@ -102,7 +103,12 @@ struct Content {
 
 Content ReadAll(base::File& file, bool keep) {
   Content all;
-  std::vector<uint8_t> raw(std::max<int64_t>(file.GetLength(), 0));
+  const int64_t length = std::max<int64_t>(file.GetLength(), 0);
+  if (length > kLongest) {
+    all.damaged = true;
+    return all;
+  }
+  std::vector<uint8_t> raw(length);
   if (keep) {
     all.text.reserve(raw.size());
   }

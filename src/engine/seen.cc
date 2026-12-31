@@ -118,6 +118,17 @@ class Only : public blink::URLLoaderThrottle {
   const Seen how_;
 };
 
+class Asked : public blink::URLLoaderThrottle {
+ private:
+  void WillStartRequest(network::ResourceRequest* request,
+                        bool* defer) override {
+    request->load_flags &= ~net::LOAD_SKIP_CACHE_VALIDATION;
+    request->load_flags |= request->load_flags & net::LOAD_ONLY_FROM_CACHE
+                               ? net::LOAD_BYPASS_CACHE
+                               : net::LOAD_VALIDATE_CACHE;
+  }
+};
+
 }
 
 void LookForSeen(content::WebContents* contents, SeenCallback done) {
@@ -133,6 +144,10 @@ void LookForSeen(content::WebContents* contents, SeenCallback done) {
                                  ->GetURLLoaderFactoryForBrowserProcess(),
                              entry->GetURL(), std::move(done))
       ->Next();
+}
+
+std::unique_ptr<blink::URLLoaderThrottle> NotSeen() {
+  return std::make_unique<Asked>();
 }
 
 std::unique_ptr<blink::URLLoaderThrottle> OnlySeen(Seen how) {

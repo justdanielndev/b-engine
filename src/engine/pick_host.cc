@@ -30,7 +30,8 @@
 namespace engine {
 namespace {
 
-constexpr size_t kLongest = 64 << 20;
+constexpr size_t kLongest = 16 << 20;
+constexpr size_t kLongestOther = 1 << 16;
 constexpr size_t kLongestTip = 4096;
 
 class PicksHere;
@@ -77,7 +78,7 @@ class PicksHere final : public content::DocumentService<mojom::Picks>,
     All().insert(this);
   }
 
-  static void Leave(EngineTab tab) {
+  static void Leave(EngineTab tab, bool tips) {
     std::vector<base::WeakPtr<PicksHere>> all;
     for (PicksHere* one : All()) {
       if (one->tab_ == tab) {
@@ -88,7 +89,7 @@ class PicksHere final : public content::DocumentService<mojom::Picks>,
       if (one) {
         one->Left();
       }
-      if (one) {
+      if (one && tips) {
         one->DropTip();
       }
     }
@@ -115,13 +116,14 @@ class PicksHere final : public content::DocumentService<mojom::Picks>,
             mojo::PendingReceiver<mojom::Picking> picking,
             mojo::PendingRemote<mojom::Picked> picked) override {
     const base::WeakPtr<PicksHere> self = weak_.GetWeakPtr();
-    Left();
+    Leave(tab_, false);
     if (!self) {
       return;
     }
     box_ = Seen(render_frame_host(), box);
     if (kind > kPickDate || !tab_ || detail.empty() || box_.IsEmpty() ||
-        detail.size() > kLongest || !IsShown()) {
+        detail.size() > (kind == kPickList ? kLongest : kLongestOther) ||
+        !IsShown()) {
       return;
     }
     picked_.Bind(std::move(picked));
@@ -234,7 +236,7 @@ void BindPicks(content::RenderFrameHost* frame,
 }
 
 void LeavePicks(content::WebContents* contents) {
-  PicksHere::Leave(Tab::IdOf(contents));
+  PicksHere::Leave(Tab::IdOf(contents), true);
 }
 
 std::string TipOf(content::WebContents* contents) {

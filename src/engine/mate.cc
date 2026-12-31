@@ -44,6 +44,8 @@ constexpr int kWorld = content::ISOLATED_WORLD_ID_CONTENT_END + 2;
 constexpr size_t kMostFrames = 26;
 constexpr size_t kMostNew = 6000;
 constexpr size_t kLongestTitle = 200;
+constexpr size_t kMostWords = 1 << 20;
+constexpr base::TimeDelta kLate = base::Seconds(90);
 constexpr base::TimeDelta kQuiet = base::Milliseconds(1500);
 constexpr base::TimeDelta kPatience = base::Seconds(10);
 constexpr base::TimeDelta kLongest = base::Seconds(5);
@@ -389,6 +391,12 @@ void Mate::DispatchProtocolMessage(content::DevToolsAgentHost* host,
 }
 
 content::RenderFrameHost* Mate::Frame(const std::string& on) {
+  if (!shown_.empty()) {
+    const size_t at = on.empty() ? shown_.size() : on[0] - 'a';
+    content::RenderFrameHost* frame =
+        at < shown_.size() ? shown_[at].AsRenderFrameHostIfValid() : nullptr;
+    return frame && frame->IsActive() && Open(frame) ? frame : nullptr;
+  }
   content::RenderFrameHost* found = nullptr;
   int letter = 'a';
   web_contents()->GetPrimaryMainFrame()->ForEachRenderFrameHost(
@@ -424,6 +432,10 @@ void Mate::See(Seen seen) {
           sites.push_back(frame->GetLastCommittedURL().spec());
         }
       });
+  shown_.clear();
+  for (content::RenderFrameHost* frame : frames) {
+    shown_.push_back(frame->GetWeakDocumentPtr());
+  }
   auto all = base::BarrierCallback<Part>(
       frames.size(),
       base::BindOnce(
@@ -447,6 +459,14 @@ void Mate::See(Seen seen) {
           Part part{.index = i};
           if (const base::DictValue* page = value.GetIfDict()) {
             part.lines = Strings(page->FindList("lines"));
+            size_t room = kMostWords;
+            for (size_t n = 0; n < part.lines.size(); ++n) {
+              if (part.lines[n].size() > room) {
+                part.lines.resize(n);
+                break;
+              }
+              room -= part.lines[n].size();
+            }
             part.dark = Strings(page->FindList("dark"));
             if (const std::string* kids = page->FindString("kids")) {
               part.kids = *kids;
@@ -500,6 +520,7 @@ void Mate::Next() {
   }
   busy_ = true;
   asked_ = base::TimeTicks::Now();
+  late_.Start(FROM_HERE, kLate, base::BindOnce(&Mate::Late, base::Unretained(this)));
   Begin();
 }
 
@@ -508,7 +529,14 @@ std::string Mate::Text(const char* name) {
   return text ? *text : std::string();
 }
 
+void Mate::Late() {
+  weak_.InvalidateWeakPtrs();
+  waiting_.clear();
+  Refuse("late");
+}
+
 void Mate::Finish(base::DictValue result) {
+  late_.Stop();
   Done done = std::move(tasks_.front().done);
   tasks_.pop_front();
   busy_ = false;
@@ -670,9 +698,26 @@ void Mate::Reach(base::DictValue at) {
   }
   const double zoom = blink::ZoomLevelToZoomFactor(
       content::HostZoomMap::GetZoomLevel(web_contents()));
-  at_ = frame->GetView()->TransformPointToRootCoordSpaceF(
-      gfx::PointF(at.FindDouble("x").value_or(0) * zoom,
-                  at.FindDouble("y").value_or(0) * zoom));
+  const gfx::PointF inside(at.FindDouble("x").value_or(0) * zoom,
+                           at.FindDouble("y").value_or(0) * zoom);
+  at_ = frame->GetView()->TransformPointToRootCoordSpaceF(inside);
+  for (content::RenderFrameHost* one = frame; one; one = one->GetParent()) {
+    content::RenderWidgetHostView* view = one->GetView();
+    const gfx::SizeF size =
+        view ? gfx::SizeF(view->GetViewBounds().size()) : gfx::SizeF();
+    const gfx::PointF first =
+        view ? view->TransformPointToRootCoordSpaceF(gfx::PointF()) : at_;
+    const gfx::PointF last =
+        view ? view->TransformPointToRootCoordSpaceF(
+                   gfx::PointF(size.width(), size.height()))
+             : at_;
+    if (!view || !(at_.x() >= first.x() && at_.y() >= first.y() &&
+                   at_.x() < last.x() && at_.y() < last.y())) {
+      Finish(base::DictValue().Set("error", "covered").Set("by", ""));
+      return;
+    }
+  }
+  target_ = frame->GetWeakDocumentPtr();
   pointed_ = true;
   Tell("Input.dispatchMouseEvent", base::DictValue()
                                        .Set("type", "mouseMoved")
@@ -721,6 +766,10 @@ void Mate::Type() {
   content::RenderFrameHost* focused = web_contents()->GetFocusedFrame();
   if (focused && Shut(focused)) {
     Refuse("private");
+    return;
+  }
+  if (!focused || target_.AsRenderFrameHostIfValid() != focused) {
+    Refuse("gone");
     return;
   }
   const std::string text = Text("text");

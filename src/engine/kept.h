@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -13,6 +14,8 @@ class FilePath;
 
 namespace engine {
 
+std::optional<std::vector<uint8_t>> ReadPlain(const base::FilePath& file,
+                                              int64_t most);
 std::string ReadKept(const base::FilePath& file,
                      const std::vector<uint8_t>& key);
 void WriteKept(const base::FilePath& file,

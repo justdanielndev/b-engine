@@ -118,7 +118,7 @@ return{
    if(k=='CSSStyleDeclaration'&&o.parentRule)return['.style',way(o.parentRule)];
    if(k=='RemotePlayback'){for(const v of D.querySelectorAll('video,audio'))if(v.remote===o)return['.remote',one(v)];return null}
    if(cpp.has(k)){const x=Do(k,o);return x&&[k,x]}
-   if(kinds[k])return[k,kinds[k][0](o)];
+   if((k=='IDBTransaction'||k=='IDBOpenDBRequest')&&Do('busy',o))no();if(kinds[k])return[k,kinds[k][0](o)];
    if(k.endsWith('Event')&&W[k])return[k,eventKeep(o)];
   }catch(e){if(e)Do('why',k+' '+(e.stack||e));else Do('why',k)}return null}).concat(more),(lined.clear(),undefined));
  },

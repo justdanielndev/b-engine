@@ -11,9 +11,11 @@
 #include "base/files/file_util.h"
 #include "base/files/important_file_writer.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/no_destructor.h"
+#include "base/strings/string_util.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/values.h"
@@ -33,6 +35,8 @@
 #include "device/fido/public_key.h"
 #include "engine/client.h"
 #include "engine/host.h"
+#include "engine/kept.h"
+#include "url/gurl.h"
 
 namespace engine {
 namespace {
@@ -43,6 +47,11 @@ using device::MakeCredentialStatus;
 using Recognized = device::FidoRequestHandlerBase::RecognizedCredential;
 
 constexpr char kId[] = "chip";
+constexpr size_t kLongestName = 256;
+constexpr int64_t kLargestFile = 64 << 20;
+constexpr size_t kLongestUser = 64;
+constexpr size_t kLongestId = 1023;
+constexpr size_t kLongestKey = 1 << 16;
 constexpr int32_t kEs256 =
     static_cast<int32_t>(device::CoseAlgorithmIdentifier::kEs256);
 
@@ -113,14 +122,26 @@ std::optional<std::vector<Chip::Key>> Parsed(const std::string& text) {
   return keys;
 }
 
+std::string Shortened(const std::string& name) {
+  std::string start;
+  base::TruncateUTF8ToByteSize(name, kLongestName, &start);
+  return start;
+}
+
+bool IsSite(const std::string& site) {
+  const GURL url("https://" + site + "/");
+  return site.size() <= 253 && url.is_valid() && url.GetHost() == site;
+}
+
 using Read = std::pair<bool, std::vector<Chip::Key>>;
 
-Read ReadKeys(const base::FilePath& file,
+base::FilePath Second(const base::FilePath& file) {
+  return file.AddExtension("copy");
+}
+
+Read ReadFrom(const base::FilePath& file,
               scoped_refptr<os_crypt_async::Encryptor> encryptor) {
-  if (!base::PathExists(file)) {
-    return {true, {}};
-  }
-  const std::optional<Blob> locked = base::ReadFileToBytes(file);
+  const std::optional<Blob> locked = ReadPlain(file, kLargestFile);
   const std::optional<std::string> text =
       locked ? encryptor->DecryptData(*locked) : std::nullopt;
   std::optional<std::vector<Chip::Key>> keys =
@@ -128,13 +149,35 @@ Read ReadKeys(const base::FilePath& file,
   return keys ? Read{true, std::move(*keys)} : Read{false, {}};
 }
 
-void WriteKeys(const base::FilePath& file,
+Read ReadKeys(const base::FilePath& file,
+              scoped_refptr<os_crypt_async::Encryptor> encryptor) {
+  const base::FilePath second = Second(file);
+  const bool here = base::PathExists(file);
+  if (!here && !base::PathExists(second)) {
+    return {true, {}};
+  }
+  Read first = ReadFrom(file, encryptor);
+  if (first.first) {
+    return first;
+  }
+  Read other = ReadFrom(second, encryptor);
+  if (other.first && here) {
+    base::ReplaceFile(file, file.AddExtension("damaged"), nullptr);
+  }
+  return other;
+}
+
+bool WriteKeys(const base::FilePath& file,
                scoped_refptr<os_crypt_async::Encryptor> encryptor,
                const std::string& text) {
-  if (const std::optional<Blob> locked = encryptor->EncryptString(text)) {
-    base::ImportantFileWriter::WriteFileAtomically(
-        file, base::as_string_view(*locked));
+  const std::optional<Blob> locked = encryptor->EncryptString(text);
+  if (!locked || !base::ImportantFileWriter::WriteFileAtomically(
+                     file, base::as_string_view(*locked))) {
+    return false;
   }
+  base::ImportantFileWriter::WriteFileAtomically(
+      Second(file), base::as_string_view(*locked));
+  return true;
 }
 
 device::AuthenticatorData Statement(
@@ -251,11 +294,15 @@ void Chip::Loaded(State state, std::vector<Key> keys) {
   }
 }
 
-void Chip::Save() {
-  if (state_ == State::kReady) {
-    files_->PostTask(FROM_HERE, base::BindOnce(&WriteKeys, File(), encryptor_,
-                                               Written(keys_, true)));
+void Chip::Save(base::OnceCallback<void(bool)> kept) {
+  if (state_ != State::kReady) {
+    std::move(kept).Run(false);
+    return;
   }
+  files_->PostTaskAndReplyWithResult(
+      FROM_HERE,
+      base::BindOnce(&WriteKeys, File(), encryptor_, Written(keys_, true)),
+      std::move(kept));
 }
 
 std::vector<Chip::Key> Chip::Find(const std::string& site,
@@ -267,7 +314,7 @@ std::vector<Chip::Key> Chip::Find(const std::string& site,
   return found;
 }
 
-bool Chip::Give(Key key) {
+bool Chip::Give(Key key, base::OnceCallback<void(bool)> kept) {
   const auto old = std::ranges::find(keys_, key.id, &Key::id);
   if (old != keys_.end()) {
     if (old->site != key.site || old->user != key.user ||
@@ -278,24 +325,45 @@ bool Chip::Give(Key key) {
     key.hidden = old->hidden;
     key.given = old->given;
   }
-  Add(std::move(key));
+  Add(std::move(key), std::move(kept));
   return true;
 }
 
-void Chip::Add(Key key) {
+void Chip::Add(Key key, base::OnceCallback<void(bool)> kept) {
+  std::vector<Key> gone;
   std::erase_if(keys_, [&](const Key& old) {
-    return old.id == key.id || (old.site == key.site && old.user == key.user &&
-                                !old.given && !key.given);
+    const bool over =
+        old.id == key.id || (old.site == key.site && old.user == key.user &&
+                             !old.given && !key.given);
+    if (over) {
+      gone.push_back(old);
+    }
+    return over;
   });
+  key.name = Shortened(key.name);
+  key.full = Shortened(key.full);
+  const Bytes id = key.id;
   keys_.push_back(std::move(key));
-  Save();
+  Save(base::BindOnce(
+      [](base::WeakPtr<Chip> self, Bytes id, std::vector<Key> gone,
+         base::OnceCallback<void(bool)> kept, bool good) {
+        if (self && !good) {
+          std::erase_if(self->keys_,
+                        [&](const Key& one) { return one.id == id; });
+          for (Key& old : gone) {
+            self->keys_.push_back(std::move(old));
+          }
+        }
+        std::move(kept).Run(good);
+      },
+      weak_.GetWeakPtr(), id, std::move(gone), std::move(kept)));
 }
 
 bool Chip::Remove(const Blob& id) {
   if (!std::erase_if(keys_, [&](const Key& key) { return key.id == id; })) {
     return false;
   }
-  Save();
+  Save(base::DoNothing());
   return true;
 }
 
@@ -303,7 +371,7 @@ void Chip::Hide(const std::string& site, const Blob& id) {
   for (Key& key : keys_) {
     if (key.site == site && key.id == id && !key.hidden) {
       key.hidden = true;
-      Save();
+      Save(base::DoNothing());
     }
   }
 }
@@ -320,7 +388,7 @@ void Chip::Keep(const std::string& site,
     }
   }
   if (changed) {
-    Save();
+    Save(base::DoNothing());
   }
 }
 
@@ -330,10 +398,10 @@ void Chip::Rename(const std::string& site,
                   const std::string& full) {
   for (Key& key : keys_) {
     if (key.site == site && key.user == user &&
-        (key.name != name || key.full != full)) {
-      key.name = name;
-      key.full = full;
-      Save();
+        (key.name != Shortened(name) || key.full != Shortened(full))) {
+      key.name = Shortened(name);
+      key.full = Shortened(full);
+      Save(base::DoNothing());
     }
   }
 }
@@ -374,8 +442,14 @@ void ChipAuthenticator::MakeCredential(
       return;
     }
   }
+  if (request.user.id.empty() || request.user.id.size() > kLongestUser) {
+    std::move(callback).Run(MakeCredentialStatus::kUserConsentDenied,
+                            std::nullopt);
+    return;
+  }
   const std::string site = request.rp.id;
-  const std::string name = request.user.name.value_or(std::string());
+  const std::string name =
+      Shortened(request.user.name.value_or(std::string()));
   request_ = Sign(tab_, site, name, {}, {},
                   base::BindOnce(&ChipAuthenticator::Made, weak_.GetWeakPtr(),
                                  std::move(request), std::move(callback)));
@@ -401,11 +475,6 @@ void ChipAuthenticator::Made(device::CtapMakeCredentialRequest request,
   }
   Blob id(32);
   crypto::RandBytes(id);
-  Chip::Get().Add({id, request.rp.id, request.user.id,
-                   request.user.name.value_or(std::string()),
-                   request.user.display_name.value_or(std::string()),
-                   std::move(sealed), base::Time::Now(), false, false, true,
-                   synced});
   device::AuthenticatorMakeCredentialResponse response(
       device::FidoTransportProtocol::kInternal,
       device::AttestationObject(
@@ -419,7 +488,28 @@ void ChipAuthenticator::Made(device::CtapMakeCredentialRequest request,
   if (synced) {
     response.transports->Put(device::FidoTransportProtocol::kHybrid);
   }
-  std::move(callback).Run(MakeCredentialStatus::kSuccess, std::move(response));
+  Chip::Get().Add(
+      {id, request.rp.id, request.user.id,
+       request.user.name.value_or(std::string()),
+       request.user.display_name.value_or(std::string()), std::move(sealed),
+       base::Time::Now(), false, false, true, synced},
+      base::BindOnce(
+          [](base::WeakPtr<ChipAuthenticator> self,
+             MakeCredentialCallback callback,
+             device::AuthenticatorMakeCredentialResponse response,
+             bool kept) {
+            if (!self) {
+              return;
+            }
+            if (!kept) {
+              std::move(callback).Run(MakeCredentialStatus::kUserConsentDenied,
+                                      std::nullopt);
+              return;
+            }
+            std::move(callback).Run(MakeCredentialStatus::kSuccess,
+                                    std::move(response));
+          },
+          weak_.GetWeakPtr(), std::move(callback), std::move(response)));
 }
 
 void ChipAuthenticator::GetAssertion(device::CtapGetAssertionRequest request,
@@ -574,11 +664,20 @@ void EngineGivePasskey(const EnginePasskey* passkey,
   engine::Chip::Get().WhenReady(base::BindOnce(
       [](engine::Chip::Key key, void* context,
          void (*done)(void*, EngineText), bool ok) {
-        ok = ok && !key.id.empty() && !key.site.empty() &&
-             !key.sealed.empty() &&
-             engine::Chip::Get().Give(std::move(key));
-        const std::string problem = ok ? "" : "refused";
-        done(context, engine::Text(problem));
+        if (!ok || key.id.empty() || key.id.size() > engine::kLongestId ||
+            key.user.size() > engine::kLongestUser ||
+            key.sealed.empty() || key.sealed.size() > engine::kLongestKey ||
+            !engine::IsSite(key.site) ||
+            !engine::Chip::Get().Give(
+                std::move(key),
+                base::BindOnce(
+                    [](void* context, void (*done)(void*, EngineText),
+                       bool kept) {
+                      done(context, engine::Text(kept ? "" : "not kept"));
+                    },
+                    base::Unretained(context), base::Unretained(done)))) {
+          done(context, engine::Text("refused"));
+        }
       },
       std::move(key), base::Unretained(context), base::Unretained(done)));
 }

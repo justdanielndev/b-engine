@@ -57,6 +57,13 @@ class Routes {
   bool Kin(std::string_view ranges);
   std::vector<net::IPAddress> KinOf(
       const std::vector<net::IPAddress>& bad) const;
+  std::vector<std::string> LendersOf(const std::vector<net::IPAddress>& bad,
+                                     bool secret) const;
+  std::vector<net::IPAddress> Within(
+      const std::vector<net::IPAddress>& bad,
+      const std::vector<net::IPAddress>& found) const;
+  void Lend(const std::vector<net::IPAddress>& bad,
+            const std::vector<net::IPAddress>& addresses);
   void Worked(const net::IPAddress& address);
   bool Doubts(content::WebContents* contents, const GURL& url) const;
   bool IsHonest(const std::string& host) const;
@@ -67,12 +74,19 @@ class Routes {
     base::TimeDelta after;
     base::TimeTicks seen;
   };
+  struct Family {
+    std::vector<std::pair<net::IPAddress, size_t>> ranges;
+    std::vector<std::string> names;
+    base::TimeTicks failed;
+  };
   struct Answer {
     std::vector<net::IPAddress> addresses;
     base::TimeTicks until;
     bool lent = false;
   };
 
+  static bool In(const Family& family, const net::IPAddress& one);
+  static bool Hit(const Family& family, const std::vector<net::IPAddress>& bad);
   network::mojom::CustomProxyConfigPtr Config(bool secret);
   void Send(base::OnceClosure done);
   void Close();
@@ -91,8 +105,9 @@ class Routes {
   std::map<std::string, Stay> sites_;
   std::map<std::string, Answer> answers_;
   std::map<std::string, base::TimeTicks> honest_;
-  std::vector<std::vector<std::pair<net::IPAddress, size_t>>> kin_;
+  std::vector<Family> kin_;
   std::vector<net::IPAddress> worked_;
+  std::vector<net::IPAddress> given_;
   bool secret_ = false;
   bool heard_ = false;
   bool held_ = false;

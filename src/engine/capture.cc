@@ -25,6 +25,7 @@
 #include "engine/profile.h"
 #include "engine/tab.h"
 #include "media/mojo/mojom/display_media_information.mojom.h"
+#include "services/network/public/mojom/permissions_policy/permissions_policy_feature.mojom.h"
 #include "third_party/blink/public/common/mediastream/media_stream_request.h"
 #include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
 
@@ -282,7 +283,25 @@ void Capture(EngineTab tab,
              content::WebContents* contents,
              const content::MediaStreamRequest& request,
              content::MediaResponseCallback callback) {
+  using Feature = network::mojom::PermissionsPolicyFeature;
   const std::string site = request.url_origin.Serialize();
+  auto* frame = content::RenderFrameHost::FromID(request.render_process_id,
+                                                 request.render_frame_id);
+  const auto lacks = [frame](Feature feature) {
+    return !frame->IsFeatureEnabled(feature);
+  };
+  if (!frame || !frame->IsActive() ||
+      (request.audio_type == MediaStreamType::DEVICE_AUDIO_CAPTURE &&
+       lacks(Feature::kMicrophone)) ||
+      (request.video_type == MediaStreamType::DEVICE_VIDEO_CAPTURE &&
+       lacks(Feature::kCamera)) ||
+      ((request.video_type == MediaStreamType::DISPLAY_VIDEO_CAPTURE ||
+        request.video_type ==
+            MediaStreamType::DISPLAY_VIDEO_CAPTURE_THIS_TAB) &&
+       lacks(Feature::kDisplayCapture))) {
+    Refuse(std::move(callback));
+    return;
+  }
   if (request.video_type == MediaStreamType::DISPLAY_VIDEO_CAPTURE ||
       request.video_type ==
           MediaStreamType::DISPLAY_VIDEO_CAPTURE_THIS_TAB) {
