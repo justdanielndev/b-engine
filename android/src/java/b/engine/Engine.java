@@ -31,6 +31,7 @@ import org.jni_zero.NativeMethods;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 @JNINamespace("engine")
@@ -38,12 +39,17 @@ import java.util.function.Consumer;
 public final class Engine {
     public static final int ADDRESS = 1, TITLE = 1 << 1, LOADING = 1 << 2, SECURITY = 1 << 3,
                             COLOR = 1 << 5, ICON = 1 << 6, FULLSCREEN = 1 << 8, CRASH = 1 << 9,
-                            MATCHES = 1 << 10, PROBLEM = 1 << 11, PROGRESS = 1 << 16,
-                            PAINTED = 1 << 24;
+                            MATCHES = 1 << 10, PROBLEM = 1 << 11, HISTORY = 1 << 15,
+                            PROGRESS = 1 << 16, PAINTED = 1 << 24;
     public static final int BACK = 0, FORWARD = 1, RELOAD = 2, STOP = 3, SHOW = 4, HIDE = 5,
                             UNLOAD = 7;
     public static final int IS_LOADING = 1, CAN_GO_BACK = 1 << 1, CAN_GO_FORWARD = 1 << 2,
                             IS_SECURE = 1 << 3, IS_FULLSCREEN = 1 << 6, IS_CRASHED = 1 << 7;
+
+    public static final int DO_NOT_SELL = 0, DARK_PAGES = 1, BLOCK_COOKIES = 2, CAREFUL = 5,
+                            SECURE_FIRST = 6, AHEAD = 7, KEEP_SESSION = 8, TIDY_LINKS = 9,
+                            SAVER = 10, NO_AUTOPLAY = 11, STILL = 12, DISGUISE = 13,
+                            HIDE_FONTS = 15;
     public static final int MUTE = 8, UNMUTE = 9, EXIT_FULLSCREEN = 10, PLAY = 24, PAUSE_MEDIA = 25,
                             NEXT = 26, PREVIOUS = 27, POP_OUT = 28, POP_IN = 29;
 
@@ -54,6 +60,16 @@ public final class Engine {
         void changed(long tab, int what);
 
         boolean opened(long from, long tab);
+
+        default boolean opened(long from, long tab, int place) {
+            return opened(from, tab);
+        }
+
+        default void addon(String id, long tab) {}
+
+        default boolean want(int what, String addon, long tab, int index) {
+            return false;
+        }
         void closed(long tab);
         void ask(long tab, long request, int question, String site, String detail);
 
@@ -178,6 +194,66 @@ public final class Engine {
     }
     public static boolean load(long tab, String address) {
         return EngineJni.get().load(tab, address);
+    }
+    public static final int WANT_FRONT = 0, WANT_MOVE = 1, WANT_PIN = 2, WANT_UNPIN = 3,
+                            WANT_WINDOW = 4, WANT_CLOSE = 5;
+    public static final int IN_FRONT = 0, BEHIND = 1, IN_WINDOW = 2, IN_POPUP = 3, IN_FLOAT = 4,
+                            IN_ADDON = 5;
+
+    public static void addAddon(String folder, BiConsumer<String, String> done) {
+        EngineJni.get().addAddon(folder, carried(d -> {
+            String[] both = new String(d, StandardCharsets.UTF_8).split("\0", 2);
+            done.accept(both[0], both.length > 1 ? both[1] : "");
+        }));
+    }
+    public static boolean dropAddon(String id) {
+        return EngineJni.get().dropAddon(id);
+    }
+
+    public static String addons() {
+        return EngineJni.get().addons();
+    }
+
+    public static String readAddon(String id, long tab) {
+        return EngineJni.get().readAddon(id, tab);
+    }
+    public static void addonIcon(String id, long tab, int size, Consumer<byte[]> done) {
+        EngineJni.get().addonIcon(id, tab, size, carried(done));
+    }
+
+    public static boolean pressAddon(String id, long tab) {
+        return EngineJni.get().pressAddon(id, tab);
+    }
+
+    public static void arrange(
+            int id, long[] tabs, long front, boolean focused, int width, int height) {
+        EngineJni.get().arrange(id, tabs, front, focused, width, height);
+    }
+
+    public static long addonOptions(String id) {
+        return EngineJni.get().addonOptions(id);
+    }
+    public static void set(int setting, boolean on) {
+        EngineJni.get().set(setting, on);
+    }
+
+    public static void allowCookies(String site, boolean allow) {
+        EngineJni.get().allowCookies(site, allow);
+    }
+    public static void allowPopups(String site, boolean allow) {
+        EngineJni.get().allowPopups(site, allow);
+    }
+
+    public static boolean danger(byte[] marks) {
+        return EngineJni.get().danger(marks);
+    }
+
+    public static void revoked(byte[] list) {
+        EngineJni.get().revoked(list);
+    }
+
+    public static boolean restore(long tab, String history) {
+        return EngineJni.get().restore(tab, history);
     }
     public static void act(long tab, int action) {
         EngineJni.get().act(tab, action);
@@ -327,8 +403,16 @@ public final class Engine {
         if (sHost != null) sHost.changed(tab, what);
     }
     @CalledByNative
-    private static boolean onOpened(long from, long tab) {
-        return sHost != null && sHost.opened(from, tab);
+    private static boolean onWant(int what, String addon, long tab, int index) {
+        return sHost != null && sHost.want(what, addon, tab, index);
+    }
+    @CalledByNative
+    private static void onAddon(String id, long tab) {
+        if (sHost != null) sHost.addon(id, tab);
+    }
+    @CalledByNative
+    private static boolean onOpened(long from, long tab, int place) {
+        return sHost != null && sHost.opened(from, tab, place);
     }
     @CalledByNative
     private static void onClosed(long tab) {
@@ -384,6 +468,20 @@ public final class Engine {
         long open(boolean secret);
         void close(long tab);
         boolean load(long tab, String address);
+        boolean restore(long tab, String history);
+        void set(int setting, boolean on);
+        void addAddon(String folder, long number);
+        boolean dropAddon(String id);
+        String addons();
+        String readAddon(String id, long tab);
+        void addonIcon(String id, long tab, int size, long number);
+        boolean pressAddon(String id, long tab);
+        long addonOptions(String id);
+        void arrange(int id, long[] tabs, long front, boolean focused, int width, int height);
+        void allowCookies(String site, boolean allow);
+        void allowPopups(String site, boolean allow);
+        boolean danger(byte[] marks);
+        void revoked(byte[] list);
         void act(long tab, int action);
         int state(long tab);
         String read(long tab, int what);

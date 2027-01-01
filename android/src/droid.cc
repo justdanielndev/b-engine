@@ -305,9 +305,9 @@ EngineHost MakeHost() {
                           static_cast<jint>(what));
   };
   h.opened = [](EngineTab from, EngineTab tab, const EngineOpening* how) {
-    return static_cast<bool>(Java_Engine_onOpened(AttachCurrentThread(),
-                                                  static_cast<jlong>(from),
-                                                  static_cast<jlong>(tab)));
+    return static_cast<bool>(Java_Engine_onOpened(
+        AttachCurrentThread(), static_cast<jlong>(from),
+        static_cast<jlong>(tab), how ? static_cast<jint>(how->place) : 0));
   };
   h.closed = [](EngineTab tab) {
     Java_Engine_onClosed(AttachCurrentThread(), static_cast<jlong>(tab));
@@ -377,8 +377,14 @@ EngineHost MakeHost() {
                           view || width > 0, width, height);
   };
   h.swiped = [](EngineTab, EngineSwipe, double) { return false; };
-  h.want = [](const EngineWant*) { return false; };
-  h.addon = [](EngineText, EngineTab) {};
+  h.want = [](const EngineWant* w) {
+    return static_cast<bool>(
+        Java_Engine_onWant(AttachCurrentThread(), static_cast<jint>(w->what),
+                           J(w->addon), static_cast<jlong>(w->tab), w->index));
+  };
+  h.addon = [](EngineText id, EngineTab tab) {
+    Java_Engine_onAddon(AttachCurrentThread(), J(id), static_cast<jlong>(tab));
+  };
   h.play = [](EngineTab, EngineRequest, EngineCast, EngineText) {};
   return h;
 }
@@ -595,6 +601,39 @@ static jboolean JNI_Engine_Load(JNIEnv* env,
   const std::string to = ConvertJavaStringToUTF8(env, address);
   return EngineLoad(static_cast<EngineTab>(tab), T(to));
 }
+static void JNI_Engine_Set(JNIEnv* env, jint setting, jboolean on) {
+  EngineSet(static_cast<EngineSetting>(setting), on);
+}
+static void JNI_Engine_AllowCookies(JNIEnv* env,
+                                    const JavaRef<jstring>& site,
+                                    jboolean allow) {
+  const std::string to = ConvertJavaStringToUTF8(env, site);
+  EngineAllowCookies(T(to), allow);
+}
+static void JNI_Engine_AllowPopups(JNIEnv* env,
+                                   const JavaRef<jstring>& site,
+                                   jboolean allow) {
+  const std::string to = ConvertJavaStringToUTF8(env, site);
+  EngineAllowPopups(T(to), allow);
+}
+static jboolean JNI_Engine_Danger(JNIEnv* env,
+                                  const JavaRef<jbyteArray>& marks) {
+  std::string all;
+  base::android::JavaByteArrayToString(env, marks, &all);
+  return EngineDanger(T(all));
+}
+static void JNI_Engine_Revoked(JNIEnv* env, const JavaRef<jbyteArray>& list) {
+  std::string all;
+  base::android::JavaByteArrayToString(env, list, &all);
+  EngineRevoked(T(all));
+}
+
+static jboolean JNI_Engine_Restore(JNIEnv* env,
+                                   jlong tab,
+                                   const JavaRef<jstring>& history) {
+  const std::string all = ConvertJavaStringToUTF8(env, history);
+  return EngineRestore(static_cast<EngineTab>(tab), T(all));
+}
 static void JNI_Engine_Act(JNIEnv* env, jlong tab, jint action) {
   EngineDo(static_cast<EngineTab>(tab), static_cast<EngineAction>(action));
 }
@@ -797,6 +836,94 @@ static void Carried(void* number, EngineText text) {
       env, static_cast<jlong>(reinterpret_cast<intptr_t>(number)),
       base::android::ToJavaByteArray(
           env, std::string(text.bytes ? text.bytes : "", text.length)));
+}
+
+template <typename Ask>
+static ScopedJavaLocalRef<jstring> Words(JNIEnv* env, Ask ask) {
+  std::string all(ask(nullptr, 0), 0);
+  if (!all.empty())
+    all.resize(std::min(all.size(), ask(all.data(), all.size())));
+  return ConvertUTF8ToJavaString(env, all);
+}
+static void JNI_Engine_AddAddon(JNIEnv* env,
+                                const JavaRef<jstring>& folder,
+                                jlong number) {
+  const std::string from = ConvertJavaStringToUTF8(env, folder);
+  EngineAddAddon(
+      T(from), reinterpret_cast<void*>(static_cast<intptr_t>(number)),
+      [](void* context, EngineText id, EngineText problem) {
+        const std::string both =
+            std::string(id.bytes ? id.bytes : "", id.length) +
+            std::string(1, 0) +
+            std::string(problem.bytes ? problem.bytes : "", problem.length);
+        Carried(context, T(both));
+      });
+}
+static jboolean JNI_Engine_DropAddon(JNIEnv* env, const JavaRef<jstring>& id) {
+  const std::string which = ConvertJavaStringToUTF8(env, id);
+  return EngineDropAddon(T(which));
+}
+static ScopedJavaLocalRef<jstring> JNI_Engine_Addons(JNIEnv* env) {
+  return Words(env,
+               [](char* out, size_t room) { return EngineAddons(out, room); });
+}
+static ScopedJavaLocalRef<jstring>
+JNI_Engine_ReadAddon(JNIEnv* env, const JavaRef<jstring>& id, jlong tab) {
+  const std::string which = ConvertJavaStringToUTF8(env, id);
+  return Words(env, [&](char* out, size_t room) {
+    return EngineReadAddon(T(which), static_cast<EngineTab>(tab), out, room);
+  });
+}
+static void JNI_Engine_AddonIcon(JNIEnv* env,
+                                 const JavaRef<jstring>& id,
+                                 jlong tab,
+                                 jint size,
+                                 jlong number) {
+  const std::string which = ConvertJavaStringToUTF8(env, id);
+  EngineAddonIcon(T(which), static_cast<EngineTab>(tab), size,
+                  reinterpret_cast<void*>(static_cast<intptr_t>(number)),
+                  &Carried);
+}
+static jboolean JNI_Engine_PressAddon(JNIEnv* env,
+                                      const JavaRef<jstring>& id,
+                                      jlong tab) {
+  const std::string which = ConvertJavaStringToUTF8(env, id);
+  return EnginePressAddon(T(which), static_cast<EngineTab>(tab));
+}
+
+static void JNI_Engine_Arrange(JNIEnv* env,
+                               jint id,
+                               const JavaRef<jlongArray>& tabs,
+                               jlong front,
+                               jboolean focused,
+                               jint width,
+                               jint height) {
+  std::vector<int64_t> all;
+  base::android::JavaLongArrayToInt64Vector(env, tabs, &all);
+  std::vector<EngineTab> there;
+  for (const int64_t one : all) {
+    if (Tab::Find(static_cast<EngineTab>(one)))
+      there.push_back(static_cast<EngineTab>(one));
+  }
+  if (there.empty())
+    return EngineDropWindow(id);
+  const EngineWindow window = {id,
+                               false,
+                               static_cast<bool>(focused),
+                               EngineWindowLarge,
+                               0,
+                               0,
+                               width,
+                               height,
+                               there.data(),
+                               there.size(),
+                               0,
+                               static_cast<EngineTab>(front)};
+  EngineArrange(&window);
+}
+static jlong JNI_Engine_AddonOptions(JNIEnv* env, const JavaRef<jstring>& id) {
+  const std::string which = ConvertJavaStringToUTF8(env, id);
+  return static_cast<jlong>(EngineOpenAddonOptions(T(which)));
 }
 static jlong JNI_Engine_AddScript(JNIEnv* env,
                                   const JavaRef<jstring>& code,
