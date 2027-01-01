@@ -8,7 +8,9 @@ import android.graphics.Insets;
 import android.graphics.Rect;
 import android.os.Build;
 import android.util.SparseArray;
+import android.view.DragEvent;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
@@ -32,6 +34,8 @@ import org.chromium.components.autofill.AutofillProvider;
 import org.chromium.components.embedder_support.view.ContentView;
 import org.chromium.components.embedder_support.view.ContentViewRenderView;
 import org.chromium.content_public.browser.BackForwardTransitionAnimationManager;
+import org.chromium.content_public.browser.GestureListenerManager;
+import org.chromium.content_public.browser.GestureStateListener;
 import org.chromium.content_public.browser.LoadCommittedDetails;
 import org.chromium.content_public.browser.Page;
 import org.chromium.content_public.browser.RenderWidgetHostView;
@@ -40,6 +44,7 @@ import org.chromium.content_public.browser.WebContents;
 import org.chromium.content_public.browser.WebContentsAccessibility;
 import org.chromium.content_public.browser.WebContentsObserver;
 import org.chromium.ui.base.ActivityWindowAndroid;
+import org.chromium.ui.base.EventForwarder;
 import org.chromium.ui.base.IntentRequestTracker;
 import org.chromium.ui.base.ViewAndroidDelegate;
 import org.chromium.ui.mojom.VirtualKeyboardMode;
@@ -50,6 +55,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 
 @NullMarked
 public final class EngineView extends FrameLayout {
@@ -86,6 +92,14 @@ public final class EngineView extends FrameLayout {
     private @Nullable Consumer<Boolean> mHeard;
     private int mWidth;
     private int mHeight;
+    private int mBar;
+    private int mBarAt;
+    private int mBarColour = 0xffffffff;
+    private boolean mShrinks = true;
+    private boolean mTouched;
+    private boolean mScrolls;
+    private @Nullable IntConsumer mBarMoved;
+    private final Runnable mSettle = this::settle;
 
     public EngineView(Activity activity) {
         super(activity);
@@ -109,6 +123,90 @@ public final class EngineView extends FrameLayout {
         ActivityManager.MemoryInfo now = new ActivityManager.MemoryInfo();
         mActivity.getSystemService(ActivityManager.class).getMemoryInfo(now);
         return now.lowMemory;
+    }
+
+    public void bar(int height, IntConsumer moved) {
+        mBar = height;
+        mBarMoved = moved;
+        for (long tab : mPages.keySet()) Engine.bar(tab, height, true);
+        showBar(false);
+        WebContents page = mFront == 0 ? null : Engine.page(mFront);
+        if (page != null) page.notifyBrowserControlsHeightChanged();
+        post(() -> covers(true));
+    }
+
+    public int barHeight() {
+        return mBar;
+    }
+
+    public void barColour(int colour) {
+        if (mBarColour == colour) return;
+        mBarColour = colour;
+        if (mBar > 0 && !mFull) hang();
+    }
+    private void hang() {
+        if (mFront != 0) Engine.hang(mFront, mBar + mBarAt, getWidth(), mBar, mBarColour);
+    }
+
+    public void showBar(boolean glides) {
+        if (mFront != 0 && mBar > 0 && !mFull) Engine.barState(mFront, true, true, glides);
+    }
+
+    private void moved(int at) {
+        if (mBar == 0 || mFull) return;
+        mBarAt = Math.min(0, Math.max(-mBar, at));
+        hang();
+        if (mBarMoved != null) mBarMoved.accept(mBarAt);
+        removeCallbacks(mSettle);
+        postDelayed(mSettle, 100);
+    }
+
+    private void settle() {
+        if (mTouched || mScrolls || mBar == 0 || mFull || mFront == 0
+                || mBarAt != 0 && mBarAt != -mBar || mShrinks == (mBarAt == 0))
+            return;
+        mShrinks = mBarAt == 0;
+        covers(true);
+        Engine.bar(mFront, mBar, mShrinks);
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        int what = event.getActionMasked();
+        if (what == MotionEvent.ACTION_DOWN) {
+            mTouched = true;
+            shift();
+        } else if (what == MotionEvent.ACTION_UP || what == MotionEvent.ACTION_CANCEL) {
+            mTouched = false;
+            removeCallbacks(mSettle);
+            postDelayed(mSettle, 100);
+        }
+        return super.dispatchTouchEvent(event);
+    }
+
+    @Override
+    public boolean dispatchHoverEvent(MotionEvent event) {
+        shift();
+        return super.dispatchHoverEvent(event);
+    }
+
+    @Override
+    public boolean dispatchDragEvent(DragEvent event) {
+        shift();
+        return super.dispatchDragEvent(event);
+    }
+
+    private void shift() {
+        WebContents page = mBar == 0 || mFront == 0 ? null : Engine.page(mFront);
+        EventForwarder to = page == null ? null : page.getEventForwarder();
+        if (to != null) to.setCurrentTouchOffsetY(mFull ? 0 : -(mBar + mBarAt));
+    }
+
+    public int colour(long tab) {
+        WebContents page = Engine.page(tab);
+        if (page == null) return 0;
+        int named = page.getThemeColor();
+        return named != 0 ? named : page.getBackgroundColor();
     }
 
     public void show(long tab) {
@@ -141,7 +239,12 @@ public final class EngineView extends FrameLayout {
                 }
                 @Override
                 public void primaryPageChanged(Page now) {
-                    if (tab == mFront) post(() -> covers(true));
+                    if (tab != mFront) return;
+                    showBar(false);
+                    post(() -> {
+                        covers(true);
+                        showBar(false);
+                    });
                 }
                 @Override
                 public void viewportFitChanged(int fit) {
@@ -153,11 +256,42 @@ public final class EngineView extends FrameLayout {
                     post(EngineView.this::backs);
                 }
             };
+            GestureListenerManager moves = GestureListenerManager.fromWebContents(page);
+            if (moves != null)
+                moves.addListener(new GestureStateListener() {
+                    @Override
+                    public void onScrollStarted(int offset, int extent, boolean down) {
+                        if (tab == mFront) mScrolls = true;
+                    }
+                    @Override
+                    public void onScrollEnded(int offset, int extent) {
+                        ends();
+                    }
+                    @Override
+                    public void onFlingEndGesture(int offset, int extent) {
+                        ends();
+                    }
+
+                    private void ends() {
+                        if (tab != mFront) return;
+                        mScrolls = false;
+                        removeCallbacks(mSettle);
+                        postDelayed(mSettle, 100);
+                    }
+                });
             page.setOverscrollRefreshHandler(new Pull(getContext(), this, tab));
             mFields.put(tab, fields);
             mPages.put(tab, view);
+            if (mBar > 0) Engine.bar(tab, mBar, true);
         }
         mFront = tab;
+        if (mBar > 0) {
+            mShrinks = true;
+            mScrolls = false;
+            Engine.bar(tab, mBar, true);
+            showBar(false);
+            moved(0);
+        }
         mSeen.remove(tab);
         mSeen.add(tab);
         if (tight()) letGo(2);
@@ -252,6 +386,13 @@ public final class EngineView extends FrameLayout {
             all.setSystemUiVisibility(on ? all.getSystemUiVisibility() | hidden
                                          : all.getSystemUiVisibility() & ~hidden);
         }
+        if (mBar > 0 && mFront != 0) {
+            mShrinks = !on;
+            if (on) Engine.hang(mFront, 0, 0, 0, 0);
+            Engine.bar(mFront, on ? 0 : mBar, !on);
+            Engine.barState(mFront, !on, !on, false);
+            if (!on) moved(0);
+        }
         if (mHeard != null) mHeard.accept(on);
         backs();
         post(() -> covers(true));
@@ -325,14 +466,15 @@ public final class EngineView extends FrameLayout {
             mSafe = safe;
             page.setDisplayCutoutSafeArea(safe);
         }
-        if (!again && keys == mKeys) return;
+        int bar = mFull || mSmall || !mShrinks ? 0 : mBar;
+        if (!again && keys == mKeys && mBar == 0) return;
         boolean opens = keys > mKeys;
         mKeys = keys;
         int mode = mFull ? VirtualKeyboardMode.RESIZES_VISUAL : page.getVirtualKeyboardMode();
         Engine.keyboard(mFront, getWidth(), getHeight(), keys);
         if (!mSmall)
             page.setSize(getWidth(),
-                    getHeight() - (mode == VirtualKeyboardMode.RESIZES_CONTENT ? keys : 0));
+                    getHeight() - bar - (mode == VirtualKeyboardMode.RESIZES_CONTENT ? keys : 0));
         mInset = mode == VirtualKeyboardMode.RESIZES_CONTENT
                         || mode == VirtualKeyboardMode.OVERLAYS_CONTENT
                 ? 0
@@ -397,6 +539,11 @@ public final class EngineView extends FrameLayout {
         @Override
         protected int getViewportInsetBottom() {
             return mFields.get(mFront) == this ? mInset : 0;
+        }
+        @Override
+        public void onControlsChanged(
+                int top, int content, int least, int bottom, int leastBottom) {
+            if (mFields.get(mFront) == this) moved(top);
         }
         @Override
         public boolean providesAutofillStructure() {

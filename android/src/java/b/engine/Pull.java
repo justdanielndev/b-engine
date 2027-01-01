@@ -29,7 +29,7 @@ import org.chromium.ui.OverscrollRefreshHandler;
 @NullMarked
 final class Pull implements OverscrollRefreshHandler {
     private static final int SIZE = 48, SHAPE = 38, FAR = 80, LEAST = 650, MOST = 7500;
-    private final FrameLayout mOver;
+    private final EngineView mOver;
     private final FrameLayout mBoth;
     private final Burst mBurst;
     private final LoadingIndicator mLoads;
@@ -41,7 +41,7 @@ final class Pull implements OverscrollRefreshHandler {
     private boolean mOff;
     private long mBegan;
 
-    Pull(Context plain, FrameLayout over, long tab) {
+    Pull(Context plain, EngineView over, long tab) {
         Context context = new ContextThemeWrapper(
                 plain, R.style.Theme_Material3Expressive_DynamicColors_DayNight_NoActionBar);
         mOver = over;
@@ -93,7 +93,7 @@ final class Pull implements OverscrollRefreshHandler {
     private void place() {
         float way = mPulled * 0.5f / (FAR * mPoint), over = Math.min(Math.max(way - 1, 0), 2),
               at = Math.min(way, 1) + over - over * over / 4;
-        mBoth.setTranslationY((at * FAR - SIZE) * mPoint);
+        mBoth.setTranslationY(mOver.barHeight() + (at * FAR - SIZE) * mPoint);
         mBurst.set(Math.min(way, 1), way);
         boolean enough = way >= 1;
         if (enough != mEnough) {
@@ -117,7 +117,7 @@ final class Pull implements OverscrollRefreshHandler {
         mBurst.setVisibility(View.INVISIBLE);
         mLoads.setVisibility(View.VISIBLE);
         mBoth.animate()
-                .translationY((FAR - SIZE) * mPoint)
+                .translationY(mOver.barHeight() + (FAR - SIZE) * mPoint)
                 .setInterpolator(new OvershootInterpolator(1.2f))
                 .setDuration(300)
                 .start();
@@ -137,7 +137,7 @@ final class Pull implements OverscrollRefreshHandler {
 
     private void leave() {
         mBoth.animate()
-                .translationY(-SIZE * mPoint)
+                .translationY(mOver.barHeight() - SIZE * mPoint)
                 .setInterpolator(null)
                 .setDuration(200)
                 .withEndAction(() -> {

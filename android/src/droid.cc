@@ -18,12 +18,17 @@
 #include "base/features.h"
 #include "base/files/file.h"
 #include "base/files/memory_mapped_file.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/ref_counted_memory.h"
 #include "base/metrics/record_histogram_checker.h"
 #include "base/metrics/statistics_recorder.h"
 #include "base/no_destructor.h"
 #include "base/posix/global_descriptors.h"
 #include "base/process/current_process.h"
+#include "cc/input/browser_controls_state.h"
+#include "cc/input/browser_controls_offset_tag_modifications.h"
+#include "cc/slim/layer.h"
+#include "cc/slim/solid_color_layer.h"
 #include "cc/slim/surface_layer.h"
 #include "components/android_autofill/browser/android_autofill_client.h"
 #include "components/android_autofill/browser/autofill_provider.h"
@@ -36,10 +41,12 @@
 #include "content/public/app/content_main.h"
 #include "content/public/app/content_main_delegate.h"
 #include "content/public/browser/android/compositor.h"
+#include "content/public/browser/browser_context.h"
 #include "content/public/browser/browser_main_runner.h"
 #include "content/public/browser/eye_dropper.h"
 #include "content/public/browser/eye_dropper_listener.h"
 #include "content/public/browser/posix_file_descriptor_info.h"
+#include "content/public/browser/storage_partition.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_view_delegate.h"
 #include "content/public/common/cdm_info.h"
@@ -62,10 +69,13 @@
 #include "engine/tab.h"
 #include "engine/trust.h"
 #include "media/base/android/media_drm_bridge_client.h"
+#include "net/android/network_change_notifier_factory_android.h"
+#include "net/base/network_change_notifier.h"
 #include "net/base/network_anonymization_key.h"
 #include "net/http/http_cache.h"
 #include "net/ssl/client_cert_store.h"
 #include "services/device/public/cpp/geolocation/geolocation_system_permission_manager.h"
+#include "services/network/public/mojom/cookie_manager.mojom.h"
 #include "third_party/blink/public/common/web_preferences/web_preferences.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/android/view_android.h"
@@ -556,6 +566,9 @@ static jboolean JNI_Engine_Prepare(JNIEnv* env,
                     says = ConvertJavaStringToUTF8(env, languages),
                     seal(bytes.begin(), bytes.end());
   webauthn::WebAuthnClientAndroid::SetClient(std::make_unique<Passes>());
+
+  net::NetworkChangeNotifier::SetFactory(
+      new net::NetworkChangeNotifierFactoryAndroid());
   EngineHost host = MakeHost();
   host.folder = T(at);
   host.languages = T(says);
@@ -566,7 +579,14 @@ static jboolean JNI_Engine_Prepare(JNIEnv* env,
 static jlong JNI_Engine_Open(JNIEnv* env, jboolean secret) {
   return static_cast<jlong>(EngineOpen(secret));
 }
+static std::map<jlong, scoped_refptr<cc::slim::SolidColorLayer>>& Strips() {
+  static base::NoDestructor<
+      std::map<jlong, scoped_refptr<cc::slim::SolidColorLayer>>>
+      strips;
+  return *strips;
+}
 static void JNI_Engine_Close(JNIEnv* env, jlong tab) {
+  Strips().erase(tab);
   EngineClose(static_cast<EngineTab>(tab));
 }
 static jboolean JNI_Engine_Load(JNIEnv* env,
@@ -622,6 +642,10 @@ static jboolean JNI_Engine_Resolver(JNIEnv* env,
                                     const JavaRef<jstring>& servers) {
   const std::string text = base::android::ConvertJavaStringToUTF8(env, servers);
   return EngineResolver({text.data(), text.size()});
+}
+static jboolean JNI_Engine_IsSite(JNIEnv* env, const JavaRef<jstring>& host) {
+  const std::string text = base::android::ConvertJavaStringToUTF8(env, host);
+  return EngineIsSite({text.data(), text.size()});
 }
 static void JNI_Engine_Go(JNIEnv* env, jlong tab, jint steps) {
   EngineGo(static_cast<EngineTab>(tab), steps);
@@ -698,6 +722,67 @@ static void JNI_Engine_Keyboard(JNIEnv* env,
       covered > 0 ? gfx::Rect(0, height - covered, width, covered)
                   : gfx::Rect());
 }
+
+static void JNI_Engine_Bar(JNIEnv* env,
+                           jlong tab,
+                           jint height,
+                           jboolean shrinks) {
+  Tab* one = Tab::Find(static_cast<EngineTab>(tab));
+  if (!one)
+    return;
+  one->BarOver(height, shrinks);
+  one->web_contents()->GetNativeView()->OnControlsResizeViewChanged(shrinks);
+}
+
+static void JNI_Engine_Hang(JNIEnv* env,
+                            jlong tab,
+                            jint from,
+                            jint width,
+                            jint height,
+                            jint colour) {
+  Tab* one = Tab::Find(static_cast<EngineTab>(tab));
+  cc::slim::Layer* layer =
+      one ? one->web_contents()->GetNativeView()->GetLayer() : nullptr;
+  if (!layer)
+    return;
+  layer->SetPosition(gfx::PointF(0, from));
+  scoped_refptr<cc::slim::SolidColorLayer>& strip = Strips()[tab];
+  if (!strip) {
+    strip = cc::slim::SolidColorLayer::Create();
+    strip->SetIsDrawable(true);
+  }
+  if (strip->parent() != layer)
+    layer->AddChild(strip);
+  strip->SetBounds(gfx::Size(width, height));
+  strip->SetPosition(gfx::PointF(0, -height));
+  strip->SetBackgroundColor(SkColor4f::FromColor(static_cast<SkColor>(colour)));
+}
+static void JNI_Engine_BarState(JNIEnv* env,
+                                jlong tab,
+                                jboolean may,
+                                jboolean shown,
+                                jboolean glides) {
+  Tab* one = Tab::Find(static_cast<EngineTab>(tab));
+  if (!one)
+    return;
+  const cc::BrowserControlsState now = shown
+                                           ? cc::BrowserControlsState::kShown
+                                           : cc::BrowserControlsState::kHidden;
+  one->web_contents()->UpdateBrowserControlsState(
+      may ? cc::BrowserControlsState::kBoth : now, now, glides, std::nullopt);
+}
+
+static void JNI_Engine_Write(JNIEnv* env) {
+  content::BrowserContext* profile =
+      Client::Get() ? Client::Get()->profile(false) : nullptr;
+  if (!profile)
+    return;
+  profile->ForEachLoadedStoragePartition([](content::StoragePartition* one) {
+    one->GetCookieManagerForBrowserProcess()->FlushCookieStore(
+        base::DoNothing());
+    one->Flush();
+  });
+}
 static void JNI_Engine_Look(JNIEnv* env, jfloat text, jboolean echo) {
   DroidClient::TextSize() = text;
   DroidClient::Echo() = echo;
@@ -742,6 +827,15 @@ static void JNI_Engine_Unpack(JNIEnv* env,
       static_cast<EngineTab>(tab),
       EngineText{reinterpret_cast<const char*>(raw.data()), raw.size()},
       reinterpret_cast<void*>(static_cast<intptr_t>(number)), &Carried);
+}
+static void JNI_Engine_Image(JNIEnv* env,
+                             jlong tab,
+                             const JavaRef<jstring>& address,
+                             jint size,
+                             jlong number) {
+  const std::string from = ConvertJavaStringToUTF8(env, address);
+  EngineImage(static_cast<EngineTab>(tab), T(from), size,
+              reinterpret_cast<void*>(static_cast<intptr_t>(number)), &Carried);
 }
 static void JNI_Engine_Print(JNIEnv* env, jlong tab) {
   EnginePrint(static_cast<EngineTab>(tab));

@@ -2,18 +2,35 @@ CHANGES = {
     'tab.h': [
         ('  bool IsBackForwardCacheSupported(content::WebContents& contents) override;\n',
          '  bool IsBackForwardCacheSupported(content::WebContents& contents) override;\n'
-         '  int GetVirtualKeyboardHeight(content::WebContents* contents) override;\n'),
+         '  int GetVirtualKeyboardHeight(content::WebContents* contents) override;\n'
+         '  int GetTopControlsHeight() override;\n'
+         '  bool DoBrowserControlsShrinkRendererSize(\n'
+         '      content::WebContents* contents) override;\n'),
         ('  static Tab* Find(EngineTab id);\n',
          '  static Tab* Find(EngineTab id);\n'
-         '  void KeyboardOver(int height) { keyboard_ = height; }\n'),
+         '  void KeyboardOver(int height) { keyboard_ = height; }\n'
+         '  void BarOver(int height, bool shrinks) {\n'
+         '    bar_ = height;\n'
+         '    bar_shrinks_ = shrinks;\n'
+         '  }\n'),
         ('  bool fullscreen_ = false;\n',
          '  bool fullscreen_ = false;\n'
-         '  int keyboard_ = 0;\n'),
+         '  int keyboard_ = 0;\n'
+         '  int bar_ = 0;\n'
+         '  bool bar_shrinks_ = false;\n'),
     ],
     'tab.cc': [
         ('bool Tab::IsBackForwardCacheSupported(content::WebContents& contents) {\n',
          'int Tab::GetVirtualKeyboardHeight(content::WebContents* contents) {\n'
          '  return keyboard_;\n'
+         '}\n'
+         '\n'
+         'int Tab::GetTopControlsHeight() {\n'
+         '  return bar_;\n'
+         '}\n'
+         '\n'
+         'bool Tab::DoBrowserControlsShrinkRendererSize(content::WebContents* contents) {\n'
+         '  return bar_shrinks_;\n'
          '}\n'
          '\n'
          'bool Tab::IsBackForwardCacheSupported(content::WebContents& contents) {\n'),

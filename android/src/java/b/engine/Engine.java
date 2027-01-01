@@ -36,13 +36,14 @@ import java.util.function.Consumer;
 @JNINamespace("engine")
 @NullMarked
 public final class Engine {
-    public static final int ADDRESS = 1, TITLE = 1 << 1, LOADING = 1 << 2, FULLSCREEN = 1 << 8,
-                            CRASH = 1 << 9, MATCHES = 1 << 10, PROBLEM = 1 << 11,
-                            PROGRESS = 1 << 16, PAINTED = 1 << 24;
+    public static final int ADDRESS = 1, TITLE = 1 << 1, LOADING = 1 << 2, SECURITY = 1 << 3,
+                            COLOR = 1 << 5, ICON = 1 << 6, FULLSCREEN = 1 << 8, CRASH = 1 << 9,
+                            MATCHES = 1 << 10, PROBLEM = 1 << 11, PROGRESS = 1 << 16,
+                            PAINTED = 1 << 24;
     public static final int BACK = 0, FORWARD = 1, RELOAD = 2, STOP = 3, SHOW = 4, HIDE = 5,
                             UNLOAD = 7;
     public static final int IS_LOADING = 1, CAN_GO_BACK = 1 << 1, CAN_GO_FORWARD = 1 << 2,
-                            IS_FULLSCREEN = 1 << 6, IS_CRASHED = 1 << 7;
+                            IS_SECURE = 1 << 3, IS_FULLSCREEN = 1 << 6, IS_CRASHED = 1 << 7;
     public static final int MUTE = 8, UNMUTE = 9, EXIT_FULLSCREEN = 10, PLAY = 24, PAUSE_MEDIA = 25,
                             NEXT = 26, PREVIOUS = 27, POP_OUT = 28, POP_IN = 29;
 
@@ -120,6 +121,7 @@ public final class Engine {
                 MemoryPressureMonitor.INSTANCE.enablePolling();
             else if (state == ApplicationState.HAS_STOPPED_ACTIVITIES)
                 MemoryPressureMonitor.INSTANCE.disablePolling();
+            if (state == ApplicationState.HAS_STOPPED_ACTIVITIES) write();
         });
     }
 
@@ -128,7 +130,7 @@ public final class Engine {
         sHost = host;
         if (!CommandLine.isInitialized()) CommandLine.init(null);
         LibraryLoader.getInstance().ensureInitialized();
-        ChildProcessLauncherHelper.warmUpOnAnyThread(context);
+        ChildProcessLauncherHelper.warmUpOnAnyThread(context.getApplicationContext());
         if (!EngineJni.get().prepare(folder, languages, key)) {
             host.failed();
             return;
@@ -253,6 +255,26 @@ public final class Engine {
         if (done != null) done.accept(text);
     }
 
+    public static void image(long tab, String address, int size, Consumer<byte[]> done) {
+        EngineJni.get().image(tab, address, size, carried(done));
+    }
+
+    public static boolean isSite(String host) {
+        return EngineJni.get().isSite(host);
+    }
+    static void bar(long tab, int height, boolean shrinks) {
+        EngineJni.get().bar(tab, height, shrinks);
+    }
+
+    public static void write() {
+        if (sBegun && sStarted) EngineJni.get().write();
+    }
+    static void hang(long tab, int from, int width, int height, int colour) {
+        EngineJni.get().hang(tab, from, width, height, colour);
+    }
+    static void barState(long tab, boolean may, boolean shown, boolean glides) {
+        EngineJni.get().barState(tab, may, shown, glides);
+    }
     public static void print(long tab) {
         EngineJni.get().print(tab);
     }
@@ -371,6 +393,12 @@ public final class Engine {
         boolean kin(String ranges);
         boolean askOthers(String servers);
         boolean resolver(String servers);
+        void bar(long tab, int height, boolean shrinks);
+        void write();
+        void hang(long tab, int from, int width, int height, int colour);
+        void barState(long tab, boolean may, boolean shown, boolean glides);
+        void image(long tab, String address, int size, long number);
+        boolean isSite(String host);
         void go(long tab, int steps);
         void zoom(long tab, double percent);
         void find(long tab, String text, boolean forward, boolean again);
