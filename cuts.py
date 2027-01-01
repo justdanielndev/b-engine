@@ -7023,6 +7023,1605 @@ for files in LATER.values():
     for name, edits in files.items():
         CUTS.setdefault(name, []).extend(edits)
 
+MORE = {
+    'cc/trees/image_animation_controller.h': [
+        ('  void set_did_navigate() { did_navigate_ = true; }\n',
+         '  void set_did_navigate() { did_navigate_ = true; }\n'
+         '  void set_host(int host) { host_ = host; }\n'),
+        ('    void PushPendingToActive();\n',
+         '    void PushPendingToActive();\n'
+         '    void Shift(base::TimeDelta by) {\n'
+         '      if (animation_started_) {\n'
+         '        current_state_.next_desired_frame_time += by;\n'
+         '        current_state_.next_desired_tick_time += by;\n'
+         '      }\n'
+         '    }\n'),
+        ('  bool did_navigate_ = false;\n'
+         '};\n',
+         '  bool did_navigate_ = false;\n'
+         '  int host_ = 0;\n'
+         '  base::TimeTicks held_since_;\n'
+         '};\n'
+         '\n'
+         'CC_EXPORT void HoldPictures(int host, bool on);\n'),
+    ],
+    'cc/trees/image_animation_controller.cc': [
+        ('#include "base/notreached.h"\n',
+         '#include "base/no_destructor.h"\n'
+         '#include "base/notreached.h"\n'
+         '#include "base/synchronization/lock.h"\n'),
+        ('ImageAnimationController::ImageAnimationController(\n',
+         'namespace {\n'
+         '\n'
+         'constexpr base::TimeDelta kLookAgain = base::Milliseconds(250)'
+         ';\n'
+         '\n'
+         'struct Held {\n'
+         '  base::Lock lock;\n'
+         '  base::flat_set<int> hosts;\n'
+         '};\n'
+         '\n'
+         'Held& AllHeld() {\n'
+         '  static base::NoDestructor<Held> held;\n'
+         '  return *held;\n'
+         '}\n'
+         '\n'
+         'bool IsHeld(int host) {\n'
+         '  base::AutoLock hold(AllHeld().lock);\n'
+         '  return AllHeld().hosts.contains(host);\n'
+         '}\n'
+         '\n'
+         '}\n'
+         '\n'
+         'void HoldPictures(int host, bool on) {\n'
+         '  base::AutoLock hold(AllHeld().lock);\n'
+         '  if (on) {\n'
+         '    AllHeld().hosts.insert(host);\n'
+         '  } else {\n'
+         '    AllHeld().hosts.erase(host);\n'
+         '  }\n'
+         '}\n'
+         '\n'
+         'ImageAnimationController::ImageAnimationController(\n'),
+        ('  scheduler_.WillAnimate();\n'
+         '\n',
+         '  scheduler_.WillAnimate();\n'
+         '\n'
+         '  const bool held = IsHeld(host_);\n'
+         '  if (held && held_since_.is_null()) {\n'
+         '    held_since_ = args.frame_time;\n'
+         '  } else if (!held && !held_since_.is_null()) {\n'
+         '    for (auto& entry : animation_state_map_) {\n'
+         '      entry.second.Shift(args.frame_time - held_since_);\n'
+         '    }\n'
+         '    held_since_ = base::TimeTicks();\n'
+         '  }\n'
+         '  if (held) {\n'
+         '    for (auto& entry : animation_state_map_) {\n'
+         '      auto driver = driver_map.find(entry.first);\n'
+         '      entry.second.UpdateStateFromDrivers(\n'
+         '          driver == driver_map.end() ? nullptr : &driver->seco'
+         'nd);\n'
+         '    }\n'
+         '    if (!animation_state_map_.empty()) {\n'
+         '      scheduler_.Schedule(args.frame_time + kLookAgain);\n'
+         '    }\n'
+         '    return images_animated_on_sync_tree_;\n'
+         '  }\n'
+         '\n'),
+    ],
+    'cc/trees/layer_tree_host_impl.cc': [
+        ('        GetTaskRunner(), this, settings_.enable_image_animatio'
+         'n_resync);\n',
+         '        GetTaskRunner(), this, settings_.enable_image_animatio'
+         'n_resync);\n'
+         '    image_animation_controller_->set_host(id_);\n'),
+    ],
+    'third_party/blink/renderer/core/html/media/html_media_element.cc': [
+        ('HTMLMediaElement::HTMLMediaElement(const QualifiedName& tag_na'
+         'me,\n',
+         'void StillMedia(Document* document, bool on) {\n'
+         '  auto it = DocumentToElementSetMap().find(document);\n'
+         '  if (it == DocumentToElementSetMap().end()) {\n'
+         '    return;\n'
+         '  }\n'
+         '  for (const auto& element : *it->value) {\n'
+         '    if (WebMediaPlayer* player = element->GetWebMediaPlayer())'
+         ' {\n'
+         '      player->SetRate(on ? 0 : element->playbackRate());\n'
+         '    }\n'
+         '  }\n'
+         '}\n'
+         '\n'
+         'HTMLMediaElement::HTMLMediaElement(const QualifiedName& tag_na'
+         'me,\n'),
+        ('#include "third_party/blink/renderer/core/html/media/html_medi'
+         'a_element_controls_list.h"\n',
+         '#include "third_party/blink/renderer/core/html/media/html_medi'
+         'a_element_controls_list.h"\n'
+         '#include "third_party/blink/renderer/core/page/still.h"\n'),
+    ],
+    'third_party/blink/renderer/modules/webaudio/base_audio_context.cc': [
+        ('  } else if (state == mojom::blink::FrameLifecycleState::kFroz'
+         'en) {\n'
+         '    destinationNode()->GetAudioDestinationHandler().Pause();\n',
+         '  } else if (state == mojom::blink::FrameLifecycleState::kFroz'
+         'en ||\n'
+         '             IsStill(GetExecutionContext())) {\n'
+         '    destinationNode()->GetAudioDestinationHandler().Pause();\n'),
+        ('#include "third_party/blink/renderer/core/frame/local_dom_wind'
+         'ow.h"\n',
+         '#include "third_party/blink/renderer/core/frame/local_dom_wind'
+         'ow.h"\n'
+         '#include "third_party/blink/renderer/core/page/still.h"\n'),
+    ],
+    'third_party/blink/renderer/core/page/build.gni': [
+        ('  "scoped_page_pauser.h",\n',
+         '  "scoped_page_pauser.h",\n'
+         '  "still.cc",\n'
+         '  "still.h",\n'),
+    ],
+    'content/public/browser/render_widget_host.h': [
+        ('class CONTENT_EXPORT RenderWidgetHost {\n',
+         'class RenderWidgetHost;\n'
+         'inline bool (*g_keeps_focus)(RenderWidgetHost* widget) = nullp'
+         'tr;\n'
+         '\n'
+         'class CONTENT_EXPORT RenderWidgetHost {\n'),
+    ],
+    'content/browser/renderer_host/render_widget_host_impl.cc': [
+        ('void RenderWidgetHostImpl::LostFocus() {\n',
+         'void RenderWidgetHostImpl::LostFocus() {\n'
+         '  if (g_keeps_focus && g_keeps_focus(this)) {\n'
+         '    return;\n'
+         '  }\n'),
+        ('void RenderWidgetHostImpl::SetActive(bool active) {\n',
+         'void RenderWidgetHostImpl::SetActive(bool active) {\n'
+         '  active |= g_keeps_focus && g_keeps_focus(this);\n'),
+    ],
+    'third_party/blink/renderer/core/inspector/inspector_overlay_agent.cc': [
+        ('  GetFrontend()->inspectNodeRequested(IdentifiersFactory::IntI'
+         'dForNode(node));\n',
+         '  dom_agent_->PushNodePathToFrontend(node);\n'
+         '  GetFrontend()->inspectNodeRequested(IdentifiersFactory::IntI'
+         'dForNode(node));\n'),
+    ],
+    'extensions/renderer/script_injection.cc': [
+        ('  render_frame_->GetWebFrame()->RequestExecuteScript(\n',
+         '  const bool ways = execution_world == mojom::ExecutionWorld::'
+         'kMain &&\n'
+         '                    injection_host_->id().type ==\n'
+         '                        mojom::HostID::HostType::kExtensions;\n'
+         '  if (ways) {\n'
+         '    blink::WaysBefore(render_frame_->GetWebFrame(),\n'
+         '                      injection_host_->id().id);\n'
+         '  }\n'
+         '  render_frame_->GetWebFrame()->RequestExecuteScript(\n'),
+        ('      injector_->ExpectsResults(), injector_->ShouldWaitForPro'
+         'mise(),\n'
+         '      script_injector_id);\n',
+         '      injector_->ExpectsResults(), injector_->ShouldWaitForPro'
+         'mise(),\n'
+         '      script_injector_id);\n'
+         '  if (ways && did_inject_js_ && render_frame_ &&\n'
+         '      render_frame_->GetWebFrame()) {\n'
+         '    blink::WaysAfter(render_frame_->GetWebFrame(), host_string'
+         '_id);\n'
+         '  }\n'),
+        ('#include "third_party/blink/public/web/web_script_source.h"\n',
+         '#include "third_party/blink/public/web/web_script_source.h"\n'
+         '#include "third_party/blink/public/web/web_ways.h"\n'),
+    ],
+    'third_party/blink/renderer/modules/credentialmanagement/BUILD.gn': [
+        ('    "throttle_helper.cc",\n',
+         '    "throttle_helper.cc",\n'
+         '    "ways.cc",\n'
+         '    "ways.h",\n'),
+    ],
+    'third_party/blink/renderer/modules/credentialmanagement/authentication_credentials_container.h': [
+        ('  ScriptPromise<IDLNullable<Credential>> get(ScriptState*,\n'
+         '                                             const CredentialR'
+         'equestOptions*,\n',
+         '  ScriptPromise<IDLNullable<Credential>> get(ScriptState*,\n'
+         '                                             const ScriptValue'
+         '&,\n'),
+        ('  ScriptPromise<IDLNullable<Credential>> create(\n'
+         '      ScriptState*,\n'
+         '      const CredentialCreationOptions*,\n',
+         '  ScriptPromise<IDLNullable<Credential>> create(\n'
+         '      ScriptState*,\n'
+         '      const ScriptValue&,\n'),
+        ('  ScriptPromise<IDLUndefined> preventSilentAccess(ScriptState*'
+         ') override;\n',
+         '  ScriptPromise<IDLUndefined> preventSilentAccess(ScriptState*'
+         ') override;\n'
+         '  ScriptPromise<IDLNullable<Credential>> GetOwn(\n'
+         '      ScriptState*,\n'
+         '      const CredentialRequestOptions*,\n'
+         '      ExceptionState&);\n'
+         '  ScriptPromise<IDLNullable<Credential>> CreateOwn(\n'
+         '      ScriptState*,\n'
+         '      const CredentialCreationOptions*,\n'
+         '      ExceptionState&);\n'),
+    ],
+    'third_party/blink/renderer/modules/credentialmanagement/authentication_credentials_container.cc': [
+        ('AuthenticationCredentialsContainer::get(\n',
+         'AuthenticationCredentialsContainer::GetOwn(\n'),
+        ('AuthenticationCredentialsContainer::create(\n',
+         'AuthenticationCredentialsContainer::CreateOwn(\n'),
+    ],
+    'third_party/blink/renderer/modules/credentialmanagement/credentials_container.h': [
+        ('  get(ScriptState*, const CredentialRequestOptions*, Exception'
+         'State&) = 0;\n',
+         '  get(ScriptState*, const ScriptValue&, ExceptionState&) = 0;\n'),
+        ('  create(ScriptState*, const CredentialCreationOptions*, Excep'
+         'tionState&) = 0;\n',
+         '  create(ScriptState*, const ScriptValue&, ExceptionState&) = '
+         '0;\n'),
+    ],
+    'third_party/blink/renderer/modules/credentialmanagement/credentials_container.idl': [
+        ('get(optional CredentialRequestOptions options = {});',
+         'get(optional any options = null);'),
+        ('create(optional CredentialCreationOptions options = {});',
+         'create(optional any options = null);'),
+    ],
+    'third_party/blink/renderer/modules/credentialmanagement/public_key_credential.cc': [
+        ('  auto* authenticator =\n'
+         '      CredentialManagerProxy::From(script_state)->Authenticato'
+         'r();\n'
+         '  authenticator->IsUserVerifyingPlatformAuthenticatorAvailable'
+         '(\n',
+         '  if (const Ways* ways = Ways::From(script_state); ways && way'
+         's->ready()) {\n'
+         '    resolver->Resolve(true);\n'
+         '    return promise;\n'
+         '  }\n'
+         '  auto* authenticator =\n'
+         '      CredentialManagerProxy::From(script_state)->Authenticato'
+         'r();\n'
+         '  authenticator->IsUserVerifyingPlatformAuthenticatorAvailable'
+         '(\n'),
+        ('#include "third_party/blink/renderer/modules/credentialmanagem'
+         'ent/scoped_promise_resolver.h"\n',
+         '#include "third_party/blink/renderer/modules/credentialmanagem'
+         'ent/scoped_promise_resolver.h"\n'
+         '#include "third_party/blink/renderer/modules/credentialmanagem'
+         'ent/ways.h"\n'),
+    ],
+    'third_party/blink/renderer/core/dom/container_node.cc': [
+        ('    SoftNavigationHeuristics::InsertedNode(target_node,\n',
+         '    if (g_inserted) {\n'
+         '      g_inserted(*this, *target_node);\n'
+         '    }\n'
+         '    SoftNavigationHeuristics::InsertedNode(target_node,\n'),
+        ('void ContainerNode::DidInsertNodeVector(\n',
+         'void (*g_inserted)(ContainerNode& parent, Node& node) = nullpt'
+         'r;\n'
+         '\n'
+         'void ContainerNode::DidInsertNodeVector(\n'),
+        ('#include "third_party/blink/renderer/platform/wtf/casting.h"\n',
+         '#include "third_party/blink/renderer/core/dom/inserted.h"\n'
+         '#include "third_party/blink/renderer/platform/wtf/casting.h"\n'),
+    ],
+    'content/public/browser/authenticator_request_client_delegate.h': [
+        ('  virtual void OnTransactionSuccessful(\n',
+         '  virtual void CredentialUsed(const std::vector<uint8_t>& id) '
+         '{}\n'
+         '\n'
+         '  virtual void OnTransactionSuccessful(\n'),
+    ],
+    'content/browser/webauth/authenticator_common_impl.cc': [
+        ('      RequestSource(), device::FidoRequestType::kMakeCredentia'
+         'l,\n'
+         '      authenticator->GetType());\n',
+         '      RequestSource(), device::FidoRequestType::kMakeCredentia'
+         'l,\n'
+         '      authenticator->GetType());\n'
+         '  req_state_->request_delegate->CredentialUsed(\n'
+         '      response_data->attestation_object.GetCredentialId());\n'),
+        ('    device::AuthenticatorGetAssertionResponse response) {\n'
+         '  CompleteGetAssertionRequest(blink::mojom::AuthenticatorStatu'
+         's::SUCCESS,\n',
+         '    device::AuthenticatorGetAssertionResponse response) {\n'
+         '  if (response.credential) {\n'
+         '    req_state_->request_delegate->CredentialUsed(response.cred'
+         'ential->id);\n'
+         '  }\n'
+         '  CompleteGetAssertionRequest(blink::mojom::AuthenticatorStatu'
+         's::SUCCESS,\n'),
+    ],
+    'third_party/blink/renderer/core/frame/web_frame_widget_impl.cc': [
+        ('#include "third_party/blink/renderer/core/page/page.h"\n',
+         '#include "third_party/blink/renderer/core/page/page.h"\n'
+         '#include "third_party/blink/renderer/core/page/still.h"\n'),
+        ('  if (ShouldIgnoreInputEvents()) {\n'
+         '    return WebInputEventResult::kNotHandled;\n'
+         '  }\n'
+         '\n'
+         '  base::AutoReset<const WebInputEvent*> current_event_change(\n',
+         '  if (ShouldIgnoreInputEvents() ||\n'
+         '      IsStill(LocalRootImpl()->GetFrame()->DomWindow())) {\n'
+         '    return WebInputEventResult::kNotHandled;\n'
+         '  }\n'
+         '\n'
+         '  base::AutoReset<const WebInputEvent*> current_event_change(\n'),
+    ],
+}
+
+TOOLS = {
+    'third_party/devtools-frontend/src/front_end/entrypoints/shell/shell.ts': [
+        ("import '../../panels/coverage/coverage-meta.js';\n",
+         ''),
+        ("import '../../panels/changes/changes-meta.js';\n",
+         ''),
+        ("import '../../panels/linear_memory_inspector/linear_memory_ins"
+         "pector-meta.js';\n",
+         ''),
+        ("import '../../panels/protocol_monitor/protocol_monitor-meta.js"
+         "';\n",
+         ''),
+        ("import '../../panels/console_counters/console_counters-meta.js"
+         "';\n",
+         ''),
+        ("import '../../panels/explain/explain-meta.js';\n",
+         ''),
+        ("import '../../panels/ai_assistance/ai_assistance-meta.js';\n",
+         ''),
+    ],
+    'third_party/devtools-frontend/src/front_end/entrypoints/shell/BUILD.gn': [
+        ('    "../../panels/coverage:meta",\n',
+         ''),
+        ('    "../../panels/changes:meta",\n',
+         ''),
+        ('    "../../panels/linear_memory_inspector:meta",\n',
+         ''),
+        ('    "../../panels/protocol_monitor:meta",\n',
+         ''),
+        ('    "../../panels/console_counters:meta",\n',
+         ''),
+        ('    "../../panels/explain:meta",\n',
+         ''),
+        ('    "../../panels/ai_assistance:meta",\n',
+         ''),
+    ],
+    'third_party/devtools-frontend/src/front_end/entrypoints/devtools_app/devtools_app.ts': [
+        ("import '../../panels/comments/comments-meta.js';\n",
+         ''),
+        ("import '../../panels/css_overview/css_overview-meta.js';\n",
+         ''),
+        ("import '../../panels/security/security-meta.js';\n",
+         ''),
+        ("import '../../panels/emulation/emulation-meta.js';\n",
+         ''),
+        ("import '../../panels/sensors/sensors-meta.js';\n",
+         ''),
+        ("import '../../panels/accessibility/accessibility-meta.js';\n",
+         ''),
+        ("import '../../panels/animation/animation-meta.js';\n",
+         ''),
+        ("import '../../panels/developer_resources/developer_resources-m"
+         "eta.js';\n",
+         ''),
+        ("import '../../panels/autofill/autofill-meta.js';\n",
+         ''),
+        ("import '../../panels/issues/issues-meta.js';\n",
+         ''),
+        ("import '../../panels/layers/layers-meta.js';\n",
+         ''),
+        ("import '../../panels/lighthouse/lighthouse-meta.js';\n",
+         ''),
+        ("import '../../panels/media/media-meta.js';\n",
+         ''),
+        ("import '../../panels/performance_monitor/performance_monitor-m"
+         "eta.js';\n",
+         ''),
+        ("import '../../panels/web_audio/web_audio-meta.js';\n",
+         ''),
+        ("import '../../panels/webauthn/webauthn-meta.js';\n",
+         ''),
+        ("import '../../panels/layer_viewer/layer_viewer-meta.js';\n",
+         ''),
+        ("import '../../panels/recorder/recorder-meta.js';\n",
+         ''),
+        ("import '../../panels/whats_new/whats_new-meta.js';\n",
+         ''),
+    ],
+    'third_party/devtools-frontend/src/front_end/entrypoints/devtools_app/BUILD.gn': [
+        ('    "../../panels/comments:meta",\n',
+         ''),
+        ('    "../../panels/css_overview:meta",\n',
+         ''),
+        ('    "../../panels/security:meta",\n',
+         ''),
+        ('    "../../panels/emulation:meta",\n',
+         ''),
+        ('    "../../panels/sensors:meta",\n',
+         ''),
+        ('    "../../panels/accessibility:meta",\n',
+         ''),
+        ('    "../../panels/animation:meta",\n',
+         ''),
+        ('    "../../panels/developer_resources:meta",\n',
+         ''),
+        ('    "../../panels/autofill:meta",\n',
+         ''),
+        ('    "../../panels/issues:meta",\n',
+         ''),
+        ('    "../../panels/layers:meta",\n',
+         ''),
+        ('    "../../panels/lighthouse:meta",\n',
+         ''),
+        ('    "../../panels/media:meta",\n',
+         ''),
+        ('    "../../panels/performance_monitor:meta",\n',
+         ''),
+        ('    "../../panels/web_audio:meta",\n',
+         ''),
+        ('    "../../panels/webauthn:meta",\n',
+         ''),
+        ('    "../../panels/layer_viewer:meta",\n',
+         ''),
+        ('    "../../panels/recorder:meta",\n',
+         ''),
+        ('    "../../panels/whats_new:meta",\n',
+         ''),
+    ],
+    'third_party/devtools-frontend/src/front_end/BUILD.gn': [
+        ('    "entrypoints/inspector:entrypoint",\n',
+         ''),
+        ('    "entrypoints/js_app:entrypoint",\n',
+         ''),
+        ('    "entrypoints/ndb_app:entrypoint",\n',
+         ''),
+        ('    "entrypoints/node_app:entrypoint",\n',
+         ''),
+        ('    "entrypoints/trace_app:entrypoint",\n',
+         ''),
+        ('    "entrypoints/worker_app:entrypoint",\n',
+         ''),
+        ('    "entrypoints/lighthouse_worker:bundle",\n',
+         ''),
+        ('    "entrypoints/device_mode_emulation_frame",\n',
+         ''),
+        ('    "Tests.js",\n',
+         ''),
+        ('    "inspector",\n'
+         '    "js_app",\n'
+         '    "ndb_app",\n'
+         '    "node_app",\n'
+         '    "trace_app",\n'
+         '    "worker_app",\n'
+         '    "device_mode_emulation_frame",\n',
+         ''),
+    ],
+    'third_party/devtools-frontend/src/BUILD.gn': [
+        ('    ":assert_third_party_readmes",\n',
+         ''),
+        ('_expected_grd_files += grd_files_bundled_sources\n',
+         '_expected_grd_files += filter_exclude(grd_files_bundled_source'
+         's,\n'
+         '                                      [\n'
+         '                                        "front_end/device_mode'
+         '_emulation_frame.html",\n'
+         '                                        "front_end/entrypoints'
+         '/device_mode_emulation_frame/device_mode_emulation_frame.js",\n'
+         '                                        "front_end/entrypoints'
+         '/inspector/inspector.js",\n'
+         '                                        "front_end/entrypoints'
+         '/js_app/js_app.js",\n'
+         '                                        "front_end/entrypoints'
+         '/lighthouse_worker/lighthouse_worker.js",\n'
+         '                                        "front_end/entrypoints'
+         '/ndb_app/ndb_app.js",\n'
+         '                                        "front_end/entrypoints'
+         '/node_app/app/app.js",\n'
+         '                                        "front_end/entrypoints'
+         '/node_app/node_app.js",\n'
+         '                                        "front_end/entrypoints'
+         '/trace_app/trace_app.js",\n'
+         '                                        "front_end/entrypoints'
+         '/worker_app/worker_app.js",\n'
+         '                                        "front_end/inspector.h'
+         'tml",\n'
+         '                                        "front_end/js_app.html'
+         '",\n'
+         '                                        "front_end/ndb_app.htm'
+         'l",\n'
+         '                                        "front_end/node_app.ht'
+         'ml",\n'
+         '                                        "front_end/panels/acce'
+         'ssibility/accessibility-meta.js",\n'
+         '                                        "front_end/panels/acce'
+         'ssibility/accessibility.js",\n'
+         '                                        "front_end/panels/ai_a'
+         'ssistance/ai_assistance-meta.js",\n'
+         '                                        "front_end/panels/ai_a'
+         'ssistance/ai_assistance.js",\n'
+         '                                        "front_end/panels/anim'
+         'ation/animation-meta.js",\n'
+         '                                        "front_end/panels/anim'
+         'ation/animation.js",\n'
+         '                                        "front_end/panels/auto'
+         'fill/autofill-meta.js",\n'
+         '                                        "front_end/panels/auto'
+         'fill/autofill.js",\n'
+         '                                        "front_end/panels/chan'
+         'ges/changes-meta.js",\n'
+         '                                        "front_end/panels/chan'
+         'ges/changes.js",\n'
+         '                                        "front_end/panels/comm'
+         'ents/comments-meta.js",\n'
+         '                                        "front_end/panels/comm'
+         'ents/comments.js",\n'
+         '                                        "front_end/panels/cons'
+         'ole_counters/console_counters-meta.js",\n'
+         '                                        "front_end/panels/cons'
+         'ole_counters/console_counters.js",\n'
+         '                                        "front_end/panels/cove'
+         'rage/coverage-meta.js",\n'
+         '                                        "front_end/panels/css_'
+         'overview/css_overview-meta.js",\n'
+         '                                        "front_end/panels/css_'
+         'overview/css_overview.js",\n'
+         '                                        "front_end/panels/deve'
+         'loper_resources/developer_resources-meta.js",\n'
+         '                                        "front_end/panels/deve'
+         'loper_resources/developer_resources.js",\n'
+         '                                        "front_end/panels/emul'
+         'ation/emulation-meta.js",\n'
+         '                                        "front_end/panels/expl'
+         'ain/explain-meta.js",\n'
+         '                                        "front_end/panels/expl'
+         'ain/explain.js",\n'
+         '                                        "front_end/panels/issu'
+         'es/components/components.js",\n'
+         '                                        "front_end/panels/issu'
+         'es/issues-meta.js",\n'
+         '                                        "front_end/panels/issu'
+         'es/issues.js",\n'
+         '                                        "front_end/panels/laye'
+         'r_viewer/layer_viewer-meta.js",\n'
+         '                                        "front_end/panels/laye'
+         'rs/layers-meta.js",\n'
+         '                                        "front_end/panels/laye'
+         'rs/layers.js",\n'
+         '                                        "front_end/panels/ligh'
+         'thouse/lighthouse-meta.js",\n'
+         '                                        "front_end/panels/ligh'
+         'thouse/lighthouse.js",\n'
+         '                                        "front_end/panels/line'
+         'ar_memory_inspector/linear_memory_inspector-meta.js",\n'
+         '                                        "front_end/panels/line'
+         'ar_memory_inspector/linear_memory_inspector.js",\n'
+         '                                        "front_end/panels/medi'
+         'a/media-meta.js",\n'
+         '                                        "front_end/panels/perf'
+         'ormance_monitor/performance_monitor-meta.js",\n'
+         '                                        "front_end/panels/perf'
+         'ormance_monitor/performance_monitor.js",\n'
+         '                                        "front_end/panels/prot'
+         'ocol_monitor/protocol_monitor-meta.js",\n'
+         '                                        "front_end/panels/reco'
+         'rder/converters/converters.js",\n'
+         '                                        "front_end/panels/reco'
+         'rder/extensions/extensions.js",\n'
+         '                                        "front_end/panels/reco'
+         'rder/injected/injected.generated.js",\n'
+         '                                        "front_end/panels/reco'
+         'rder/models/models.js",\n'
+         '                                        "front_end/panels/reco'
+         'rder/recorder-actions/recorder-actions.js",\n'
+         '                                        "front_end/panels/reco'
+         'rder/recorder-meta.js",\n'
+         '                                        "front_end/panels/reco'
+         'rder/recorder.js",\n'
+         '                                        "front_end/panels/reco'
+         'rder/util/util.js",\n'
+         '                                        "front_end/panels/scre'
+         'encast/screencast-meta.js",\n'
+         '                                        "front_end/panels/scre'
+         'encast/screencast.js",\n'
+         '                                        "front_end/panels/secu'
+         'rity/security-meta.js",\n'
+         '                                        "front_end/panels/secu'
+         'rity/security.js",\n'
+         '                                        "front_end/panels/sens'
+         'ors/sensors-meta.js",\n'
+         '                                        "front_end/panels/sens'
+         'ors/sensors.js",\n'
+         '                                        "front_end/panels/web_'
+         'audio/web_audio-meta.js",\n'
+         '                                        "front_end/panels/web_'
+         'audio/web_audio.js",\n'
+         '                                        "front_end/panels/weba'
+         'uthn/webauthn-meta.js",\n'
+         '                                        "front_end/panels/weba'
+         'uthn/webauthn.js",\n'
+         '                                        "front_end/panels/what'
+         's_new/resources/WNDT.md",\n'
+         '                                        "front_end/panels/what'
+         's_new/whats_new-meta.js",\n'
+         '                                        "front_end/panels/what'
+         's_new/whats_new.js",\n'
+         '                                        "front_end/services/pu'
+         'ppeteer/puppeteer.js",\n'
+         '                                        "front_end/Tests.js",\n'
+         '                                        "front_end/third_party'
+         '/lighthouse/lighthouse-dt-bundle.js",\n'
+         '                                        "front_end/third_party'
+         '/lighthouse/report/report.js",\n'
+         '                                        "front_end/third_party'
+         '/puppeteer-replay/puppeteer-replay.js",\n'
+         '                                        "front_end/third_party'
+         '/puppeteer/puppeteer.js",\n'
+         '                                        "front_end/trace_app.h'
+         'tml",\n'
+         '                                        "front_end/ui/componen'
+         'ts/panel_feedback/panel_feedback.js",\n'
+         '                                        "front_end/ui/componen'
+         'ts/panel_introduction_steps/panel_introduction_steps.js",\n'
+         '                                        "front_end/worker_app.'
+         'html",\n'
+         '                                      ])\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/entrypoints/main/BUILD.gn': [
+        ('    "MainImpl.ts",\n',
+         '    "MainImpl.ts",\n'
+         '    "Own.ts",\n'
+         '    "OwnIcons.ts",\n'),
+        ('  sources = [ "./globalAiButton.css" ]\n',
+         '  sources = [\n'
+         '    "./globalAiButton.css",\n'
+         '    "./own.css",\n'
+         '  ]\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/entrypoints/main/MainImpl.ts': [
+        ("import {ExecutionContextSelector} from './ExecutionContextSele"
+         "ctor.js';\n",
+         "import {ExecutionContextSelector} from './ExecutionContextSele"
+         "ctor.js';\n"
+         "import * as Own from './Own.js';\n"),
+        ('    Object.assign(Root.Runtime.hostConfig, config);\n',
+         '    Object.assign(Root.Runtime.hostConfig, config);\n'
+         '    Own.begin();\n'),
+        ("    contextMenu.defaultSection().appendAction('freestyler.main"
+         "-menu', undefined, ",
+         "    helpSubMenu.appendItemsAtLocation('mainMenuHelp');\n",
+         '    Own.fill(contextMenu);\n'),
+        ('      initAutomaticFilesystem: true,\n',
+         '      initAutomaticFilesystem: false,\n'),
+        ('    ThemeSupport.ThemeSupport.instance().fetchColorsAndApplyHo'
+         'stTheme();\n',
+         ''),
+        ("import * as UIHelpers from '../../ui/helpers/helpers.js';\n",
+         ''),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/profiler/profiler-meta.ts': [
+        ("  id: 'heap-profiler',\n",
+         "  id: 'heap-profiler',\n"
+         '  persistence: UI.ViewManager.ViewPersistence.CLOSEABLE,\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/entrypoints/main/main-meta.ts': [
+        ('UI.Toolbar.registerToolbarItem({\n'
+         '  separator: true,\n'
+         '  location: UI.Toolbar.ToolbarItemLocation.MAIN_TOOLBAR_LEFT,\n',
+         '});\n'
+         '\n',
+         ''),
+        ('UI.Toolbar.registerToolbarItem({\n'
+         '  separator: true,\n'
+         '  order: 96,\n',
+         '});\n'
+         '\n',
+         ''),
+        ('UI.Toolbar.registerToolbarItem({\n'
+         '  condition(config) {\n'
+         '    const isFlagEnabled',
+         '});\n'
+         '\n',
+         ''),
+        ('UI.Toolbar.registerToolbarItem({\n'
+         '  loadItem: Common.Lazy.lazy(async () => {\n'
+         '    const Main = await loadMainModule();\n'
+         '    return new Main.MainImpl.SettingsButtonProvider();',
+         '});\n'
+         '\n',
+         ''),
+    ],
+    'third_party/devtools-frontend/src/front_end/entrypoints/inspector_main/inspector_main-meta.ts': [
+        ('UI.Toolbar.registerToolbarItem({\n'
+         '  loadItem: Common.Lazy.lazy(async () => {\n'
+         '    const InspectorMain = await loadInspectorMainModule();\n'
+         '    return new InspectorMain.OutermostTargetSelector',
+         '});\n'
+         '\n',
+         ''),
+        ('UI.Toolbar.registerToolbarItem({\n'
+         '  async loadItem() {\n'
+         '    const InspectorMain = await loadInspectorMainModule();\n'
+         '    return new InspectorMain.InspectorMain.NodeIndicatorProvid'
+         'er',
+         '});\n'
+         '\n',
+         ''),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/network/NetworkPanel.ts': [
+        ('    this.filterBar.show(panel.contentElement);\n',
+         '    this.filterBar.show(networkToolbarContainer);\n'),
+        ('    this.setupToolbarButtons(splitWidget);\n',
+         '    this.setupToolbarButtons();\n'),
+        ('  private setupToolbarButtons(splitWidget: UI.SplitWidget.Spli'
+         'tWidget): void {\n',
+         '    updateShowOptionsToGenerateHarWithSensitiveData();\n'
+         '  }\n',
+         '  private setupToolbarButtons(): void {\n'
+         '    const settings = Common.Settings.Settings.instance();\n'
+         '    const all = UI.FilterBar.NamedBitSetFilterUI.ALL_TYPES;\n'
+         '    const kinds = settings.createSetting<Record<string, boolea'
+         "n>>('network-resource-type-filters', {});\n"
+         '    const kind = new UI.Toolbar.ToolbarMenuButton(menu => {\n'
+         '      const chosen = kinds.get();\n'
+         '      const none = !Object.keys(chosen).length || Boolean(chos'
+         'en[all]);\n'
+         '      menu.headerSection().appendCheckboxItem(\n'
+         "          'All types', () => kinds.set({[all]: true}), {checke"
+         'd: none, jslogContext: all});\n'
+         '      for (const category of Object.values(Common.ResourceType'
+         '.resourceCategories)) {\n'
+         '        menu.defaultSection().appendCheckboxItem(category.titl'
+         'e(), () => {\n'
+         '          const next = {...chosen, [category.name]: !chosen[ca'
+         'tegory.name]};\n'
+         '          delete next[all];\n'
+         '          kinds.set(Object.values(next).some(Boolean) ? next :'
+         ' {[all]: true});\n'
+         '        }, {checked: !none && Boolean(chosen[category.name]), '
+         "jslogContext: 'kind'});\n"
+         '      }\n'
+         "    }, undefined, true, 'network-kind');\n"
+         '    const name = (): void => {\n'
+         '      const chosen = Object.values(Common.ResourceType.resourc'
+         'eCategories).filter(({name}) => kinds.get()[name]);\n'
+         "      kind.setText(kinds.get()[all] || !chosen.length ? 'All' "
+         ':\n'
+         '                       chosen.length === 1            ? chosen'
+         '[0].shortTitle() :\n'
+         '                                                        `${cho'
+         'sen.length} types`);\n'
+         '    };\n'
+         '    kinds.addChangeListener(name);\n'
+         '    name();\n'
+         '\n'
+         '    const more = new UI.Toolbar.ToolbarMenuButton(menu => {\n'
+         '      const check = (title: string, setting: Common.Settings.S'
+         'etting<boolean>): void => {\n'
+         '        menu.defaultSection().appendCheckboxItem(\n'
+         '            title, () => setting.set(!setting.get()), {checked'
+         ": setting.get(), jslogContext: 'check'});\n"
+         '      };\n'
+         "      check('Keep the list when the page changes', this.preser"
+         'veLogSetting);\n'
+         "      check('Load without the cache', settings.resolve(SDK.SDK"
+         'Settings.cacheDisabledSettingDescriptor));\n'
+         "      check('Timeline', this.#networkLogShowOverviewSetting);\n"
+         "      check('Large rows', this.#networkLogLargeRowsSetting);\n"
+         "      check('Pictures while it loads', this.networkRecordFilmS"
+         'tripSetting);\n'
+         '      const manager = SDK.NetworkManager.MultitargetNetworkMan'
+         'ager.instance();\n'
+         "      const speed = menu.viewSection().appendSubMenuItem('Spee"
+         "d', false, 'speed');\n"
+         '      for (const [title, conditions] of [\n'
+         "             ['As it is', SDK.NetworkManager.NoThrottlingCondi"
+         'tions],\n'
+         "             ['Fast 4G', SDK.NetworkManager.Fast4GConditions],"
+         '\n'
+         "             ['Slow 4G', SDK.NetworkManager.Slow4GConditions],"
+         '\n'
+         "             ['3G', SDK.NetworkManager.Slow3GConditions],\n"
+         "             ['No network', SDK.NetworkManager.OfflineConditio"
+         'ns],\n'
+         '      ] as const) {\n'
+         '        speed.defaultSection().appendCheckboxItem(\n'
+         '            title, () => manager.setNetworkConditions(conditio'
+         'ns),\n'
+         '            {checked: manager.networkConditions().key === cond'
+         "itions.key, jslogContext: 'speed'});\n"
+         '      }\n'
+         '      const file = menu.footerSection();\n'
+         "      file.appendItem('Search in all requests', () => void thi"
+         "s.searchToggleClick(), {jslogContext: 'search'});\n"
+         "      file.appendItem('Save as HAR', () => void this.networkLo"
+         'gView.exportAll({sanitize: true}),\n'
+         "                      {jslogContext: 'export-har'});\n"
+         "      file.appendItem('Open HAR', () => this.#settingsPaneOutp"
+         "ut.openFileSelector?.(), {jslogContext: 'import-har'});\n"
+         "    }, true, true, 'network-more', 'gear');\n"
+         "    more.setTitle('Options');\n"
+         '\n'
+         '    this.panelToolbar.appendToolbarItem(UI.Toolbar.Toolbar.cre'
+         'ateActionButton(this.toggleRecordAction));\n'
+         '    this.panelToolbar.appendToolbarItem(UI.Toolbar.Toolbar.cre'
+         "ateActionButton('network.clear'));\n"
+         '    this.rightToolbar.appendToolbarItem(new UI.Toolbar.Toolbar'
+         'Item(this.progressBarContainer));\n'
+         '    this.rightToolbar.appendToolbarItem(kind);\n'
+         '    this.rightToolbar.appendToolbarItem(more);\n'
+         '  }\n'),
+        ("createSetting('network-log-show-overview', true)",
+         "createSetting('network-log-show-overview', false)"),
+        ('    panel.setDefaultFocusedChild(this.filterBar);\n',
+         '    panel.setDefaultFocusedChild(this.filterBar);\n'
+         '    new ResizeObserver(() => this.splitWidget.setVertical(wind'
+         'ow.innerWidth >= 640)).observe(this.element);\n'),
+        ('      this.networkLogView.switchViewMode(!this.splitWidget.isR'
+         'esizable());\n',
+         '      this.networkLogView.switchViewMode(!this.splitWidget.isR'
+         'esizable() || window.innerWidth < 640);\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/console/ConsoleView.ts': [
+        ('      <devtools-button\n'
+         '          class="toolbar-button"\n'
+         "          .iconName=${input.isSidebarOpen ? 'left-panel-close'"
+         " : 'left-panel-open'}\n",
+         '      <devtools-button class="toolbar-button" ${bindToAction(\''
+         "console.clear')}></devtools-button>\n",
+         '      <devtools-button class="toolbar-button" ${bindToAction(\''
+         "console.clear')}></devtools-button>\n"),
+        ('      <devtools-button\n'
+         '          class="toolbar-button"\n'
+         "          .iconName=${input.allCollapsed ? 'expand' : 'compres"
+         "s'}\n",
+         '      <div class="toolbar-divider"></div>\n'
+         '      ${input.textFilterUI.element}\n',
+         '      ${input.textFilterUI.element}\n'),
+        ('      <devtools-icon\n'
+         '          name="info"\n'
+         '          class="console-sidebar-levels-info"\n',
+         '      <div class="toolbar-divider"></div>\n'
+         '      <div class="toolbar-text dimmed"',
+         '      ${input.contextSelectorToolbarItem.element}\n'
+         '      <div>\n'
+         '        ${renderProgress(input.progress)}\n'
+         '      </div>\n'
+         '      <div class="toolbar-text dimmed"'),
+        ('      if (this.#isDetached) {\n'
+         '        this.#needsRefilterOnShow = true;\n'
+         '        return;\n'
+         '      }\n'
+         '      this.onFilterChanged();\n'
+         '    });\n',
+         '      if (this.#isDetached) {\n'
+         '        this.#needsRefilterOnShow = true;\n'
+         '        return;\n'
+         '      }\n'
+         '      if (this.filter.currentFilter.parsedFilters.length) {\n'
+         '        this.onFilterChanged();\n'
+         '      }\n'
+         '    });\n'),
+        ('    this.scheduledRefreshPromiseForTest = this.viewportThrottl'
+         'er.schedule(this.invalidateViewport.bind(this));\n',
+         '    const wait = this.#drawnAt + this.#drawingTook * 6 - perfo'
+         'rmance.now();\n'
+         '    if (wait > 0) {\n'
+         '      this.#drawLater ??= window.setTimeout(() => {\n'
+         '        this.#drawLater = undefined;\n'
+         '        this.scheduleViewportRefresh();\n'
+         '      }, wait);\n'
+         '      return;\n'
+         '    }\n'
+         '    this.scheduledRefreshPromiseForTest = this.viewportThrottl'
+         'er.schedule(async () => {\n'
+         '      const began = performance.now();\n'
+         '      await this.invalidateViewport();\n'
+         '      this.#drawnAt = performance.now();\n'
+         '      this.#drawingTook = this.#drawnAt - began;\n'
+         '    });\n'),
+        ('  private scheduleViewportRefresh(): void {\n',
+         '  #drawnAt = 0;\n'
+         '  #drawingTook = 0;\n'
+         '  #drawLater?: number;\n'
+         '\n'
+         '  private scheduleViewportRefresh(): void {\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/application/ApplicationPanelSidebar.ts': [
+        ('      {title: i18nString(UIStrings.application), jslogContext:'
+         " 'application', children: this.#applicationChildren},\n",
+         '        children: this.resourcesSection.topLevelFrameTreeEleme'
+         'nts(),\n'
+         '      },\n',
+         '      {\n'
+         "        title: i18n.i18n.lockedString('Kept by this site'),\n"
+         "        jslogContext: 'storage',\n"
+         '        children: [\n'
+         '          this.cookieListTreeElement,\n'
+         '          this.localStorageListTreeElement,\n'
+         '          this.sessionStorageListTreeElement,\n'
+         '          this.indexedDBListTreeElement,\n'
+         '          this.cacheStorageListTreeElement,\n'
+         '        ],\n'
+         '      },\n'
+         '      {\n'
+         '        title: i18nString(UIStrings.application),\n'
+         "        jslogContext: 'application',\n"
+         '        children: [this.storageTreeElement, this.serviceWorker'
+         'sTreeElement, this.#manifestTreeElement].filter(\n'
+         '            one => one !== undefined),\n'
+         '      },\n'),
+        ("  application: 'Application',\n",
+         "  application: 'This site',\n"),
+        ("  storage: 'Storage',\n",
+         "  storage: 'Storage used',\n"),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/application/application-meta.ts': [
+        ("  application: 'Application',\n",
+         "  application: 'Storage',\n"),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/sources/SourcesPanel.ts': [
+        ('    UI.Context.Context.instance().setFlavor(Workspace.UISource'
+         'Code.UISourceCode, uiSourceCode);\n'
+         '    if (!this.#showSourcesViewInWrapper &&\n',
+         '    UI.Context.Context.instance().setFlavor(Workspace.UISource'
+         'Code.UISourceCode, uiSourceCode);\n'
+         '    if (window.innerWidth < 640) {\n'
+         '      this.#setNavigatorSidebarOpen(false);\n'
+         '      return;\n'
+         '    }\n'
+         '    if (!this.#showSourcesViewInWrapper &&\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/sources/UISourceCodeFrame.ts': [
+        ('      CoveragePlugin,\n',
+         ''),
+        ("import {CoveragePlugin} from './CoveragePlugin.js';\n",
+         ''),
+    ],
+    'third_party/devtools-frontend/src/front_end/entrypoint_template.html': [
+        (' https://chrome-devtools-frontend.appspot.com',
+         ''),
+        (" https://chromeuxreport.googleapis.com 'self' devtools: ws://1"
+         '27.0.0.1:*',
+         " 'self' devtools:"),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/elements/ElementsPanel.ts': [
+        ('    this.stylesWidget.addEventListener(StylesSidebarPaneEvents'
+         '.INITIAL_UPDATE_COMPLETED, () => {\n',
+         "'computed-styles'));\n"
+         '    });\n'
+         '\n',
+         ''),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/settings/SettingsScreen.ts': [
+        ('    const preRegisteredSettings = Array.from(SettingUIRegistra'
+         'tion.SettingUIRegistration.getRegisteredSettings())\n',
+         '    const kept = new Set([\n'
+         "      'ui-theme',\n"
+         "      'js-source-maps-enabled',\n"
+         "      'css-source-maps-enabled',\n"
+         "      'text-editor-indent',\n"
+         "      'text-editor-autocompletion',\n"
+         "      'text-editor-bracket-closing',\n"
+         "      'sources.word-wrap',\n"
+         "      'show-whitespaces-in-editor',\n"
+         "      'auto-pretty-print-minified',\n"
+         "      'inline-variable-values',\n"
+         "      'show-ua-shadow-dom',\n"
+         "      'dom-word-wrap',\n"
+         "      'show-html-comments',\n"
+         "      'show-metrics-rulers',\n"
+         "      'show-detailed-inspect-tooltip',\n"
+         "      'console-timestamps-enabled',\n"
+         "      'console-eager-eval',\n"
+         "      'preserve-console-log',\n"
+         "      'console-group-similar',\n"
+         "      'java-script-disabled',\n"
+         '    ]);\n'
+         '    const preRegisteredSettings = SettingUIRegistration.Settin'
+         'gUIRegistration.getRegisteredSettings()\n'
+         '                                      .filter(({descriptor}) ='
+         '> kept.has(descriptor.name))\n'),
+        ('      Common.Settings.SettingCategory.EXTENSIONS,\n'
+         '      Common.Settings.SettingCategory.PERSISTENCE,\n',
+         ''),
+        ('    this.updateSyncSection();\n'
+         '  }\n'
+         '\n'
+         '  override willHide',
+         '  }\n'
+         '\n'
+         '  override willHide'),
+    ],
+    'third_party/devtools-frontend/src/front_end/ui/legacy/Panel.ts': [
+        ("this.panelName + '-panel-split-view-state', defaultWidth || 20"
+         '0);\n',
+         "this.panelName + '-panel-split-view-state', defaultWidth || 20"
+         '0, 300);\n'),
+        ('    this.panelSplitWidget.setSidebarWidget(this.sidebarWidget)'
+         ';\n',
+         '    this.panelSplitWidget.setSidebarWidget(this.sidebarWidget)'
+         ';\n'
+         '    new ResizeObserver(() => this.panelSplitWidget.setVertical'
+         '(window.innerWidth >= 640)).observe(this.element);\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/timeline/TimelinePanel.ts': [
+        ('i18nString(UIStrings.showMemoryTimeline));\n'
+         '\n'
+         '    if (canRecord) {\n',
+         '      this.panelToolbar.appendToolbarItem(UI.Toolbar.Toolbar.c'
+         "reateActionButton('components.collect-garbage'));\n"
+         '    }\n'
+         '\n',
+         'i18nString(UIStrings.showMemoryTimeline));\n'
+         '\n'),
+        ('    this.panelToolbar.appendSeparator();\n'
+         '    this.panelToolbar.appendToolbarItem(\n'
+         '        new UI.Toolbar.ToolbarItem(TimelineComponents.IgnoreLi'
+         'stSetting',
+         'IgnoreListSetting.createWidgetElement()));\n'
+         '\n',
+         ''),
+        ('      this.panelToolbar.appendToolbarItem(dimThirdPartiesCheck'
+         'box);\n',
+         ''),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/sources/DebuggerPlugin.ts': [
+        ("lineNumberArrow('#4285f4', '#1a73e8')",
+         "lineNumberArrow('#171717', '#171717')"),
+        ("lineNumberArrow('#5186EC', '#1a73e8')",
+         "lineNumberArrow('#5c5c60', '#5c5c60')"),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/elements/DOMTreeElementWidget.ts': [
+        ('function renderLinkifiedSrcset(',
+         'const ADDRESS_NAMES = new Set([\n'
+         "  'action', 'archive', 'background', 'cite', 'codebase', 'data"
+         "', 'formaction', 'icon', 'longdesc', 'manifest', 'poster',\n"
+         "  'xlink:href',\n"
+         ']);\n'
+         'const ADDRESS_FILE = /^[\\w\\-.\\/%~@+]+\\.(png|jpe?g|gif|webp|avi'
+         'f|svg|ico|mp4|webm|mp3|ogg|woff2?|m?js|css|json|html?|pdf|txt|'
+         'xml)([?#]\\S*)?$/i;\n'
+         'const ADDRESS_INSIDE = /https?:\\u200B?\\/\\u200B?\\/[^\\s"\'<>()\\\\]'
+         '+|url\\([^)]+\\)/g;\n'
+         '\n'
+         'function addressOpener(address: string): (event: MouseEvent) ='
+         '> void {\n'
+         '  return event => {\n'
+         '    if (event.button === 0 && UI.KeyboardShortcut.KeyboardShor'
+         'tcut.eventHasEitherCtrlOrMeta(event)) {\n'
+         '      event.consume(true);\n'
+         '      Host.InspectorFrontendHost.InspectorFrontendHostInstance'
+         '.openInNewTab(\n'
+         '          address as Platform.DevToolsPath.UrlString);\n'
+         '    }\n'
+         '  };\n'
+         '}\n'
+         '\n'
+         'function isAddress(name: string, value: string): boolean {\n'
+         '  const text = value.trim();\n'
+         '  return ADDRESS_NAMES.has(name) ||\n'
+         '      (!/\\s/.test(text) && (/^(https?:\\/\\/|\\/\\/|\\.{0,2}\\/[^\\s\\'
+         '/])/.test(text) || ADDRESS_FILE.test(text)));\n'
+         '}\n'
+         '\n'
+         'function markAddresses(element: Element, node: SDK.DOMModel.DO'
+         'MNode, whole = false): void {\n'
+         '  const walker = element.ownerDocument.createTreeWalker(elemen'
+         't, NodeFilter.SHOW_TEXT);\n'
+         '  const texts: Text[] = [];\n'
+         '  while (walker.nextNode()) {\n'
+         '    texts.push(walker.currentNode as Text);\n'
+         '  }\n'
+         '  const mark = (text: Text, from: number, to: number): void =>'
+         ' {\n'
+         '    const shown = text.data.slice(from, to);\n'
+         "    const plain = shown.replace(/\\u200B/g, '').replace(/^url\\("
+         '\\s*([\'"]?)(.*?)\\1\\s*\\)$/, \'$2\');\n'
+         "    const address = plain && !plain.startsWith('#') ? node.res"
+         'olveURL(plain) : null;\n'
+         '    if (!address || !/^https?:/.test(address)) {\n'
+         '      return;\n'
+         '    }\n'
+         '    const range = element.ownerDocument.createRange();\n'
+         '    range.setStart(text, from);\n'
+         '    range.setEnd(text, to);\n'
+         "    const link = element.ownerDocument.createElement('span');\n"
+         "    link.className = 'devtools-link own-address';\n"
+         "    link.addEventListener('click', addressOpener(address));\n"
+         '    ImagePreviewPopover.setImageUrl(link, address);\n'
+         '    range.surroundContents(link);\n'
+         '  };\n'
+         '  if (whole) {\n'
+         '    texts.forEach(text => mark(text, 0, text.length));\n'
+         '    return;\n'
+         '  }\n'
+         '  for (const text of texts) {\n'
+         '    for (const found of [...text.data.matchAll(ADDRESS_INSIDE)'
+         '].reverse()) {\n'
+         "      const length = found[0].startsWith('url(') ? found[0].le"
+         "ngth : found[0].replace(/[.,;:!?\\u200B]+$/, '').length;\n"
+         '      mark(text, found.index, found.index + length);\n'
+         '    }\n'
+         '  }\n'
+         '}\n'
+         '\n'
+         'function renderLinkifiedSrcset('),
+        ('  return Components.Linkifier.Linkifier.renderLinkifiedUrl(rew'
+         'rittenHref, {\n'
+         '    text: value,\n'
+         '    preventClick: true,\n'
+         '    showColumnNumber: false,\n'
+         '    bypassURLTrimming: true,\n',
+         '      ImagePreviewPopover.setImageUrl(link, rewrittenHref);\n'
+         '    },\n'
+         '  });\n'
+         '}\n',
+         '  return html`<span class="own-address" @click=${addressOpener'
+         '(rewrittenHref)}>${\n'
+         '      Components.Linkifier.Linkifier.renderLinkifiedUrl(rewrit'
+         'tenHref, {\n'
+         '    text: value,\n'
+         '    preventClick: true,\n'
+         '    showColumnNumber: false,\n'
+         '    bypassURLTrimming: true,\n'
+         '    onRef: link => {\n'
+         '      ImagePreviewPopover.setImageUrl(link, rewrittenHref);\n'
+         '    },\n'
+         '  })}</span>`;\n'
+         '}\n'),
+        ("  } else if ((nodeName === 'img' || nodeName === 'source') && "
+         "name === 'srcset') {\n",
+         "  } else if (name.endsWith('srcset') && value) {\n"),
+        ('    valueContent = html`<span ${ref(el => {\n'
+         '      if (el) {\n'
+         '        setValueWithEntities(el, value);\n',
+         '    valueContent = html`<span ${ref(el => {\n'
+         '      if (el) {\n'
+         '        setValueWithEntities(el, value);\n'
+         '        if (node) {\n'
+         '          markAddresses(el, node, isAddress(name, value));\n'
+         '        }\n'),
+        ('            Highlighting.highlightRangesWithStyleClass(el, res'
+         "ult.entityRanges, 'webkit-html-entity-value');\n"
+         '          }\n'
+         '        });\n'
+         '\n'
+         '        return html`${openingTag}',
+         '            Highlighting.highlightRangesWithStyleClass(el, res'
+         "ult.entityRanges, 'webkit-html-entity-value');\n"
+         '            markAddresses(el, node);\n'
+         '          }\n'
+         '        });\n'
+         '\n'
+         '        return html`${openingTag}'),
+        ('          Highlighting.highlightRangesWithStyleClass(el, resul'
+         "t.entityRanges, 'webkit-html-entity-value');\n"
+         '        }\n'
+         '      });\n'
+         '      return html`"<span',
+         '          Highlighting.highlightRangesWithStyleClass(el, resul'
+         "t.entityRanges, 'webkit-html-entity-value');\n"
+         '          markAddresses(el, node);\n'
+         '        }\n'
+         '      });\n'
+         '      return html`"<span'),
+        ('      return html`<span class="webkit-html-comment">&lt;!--${n'
+         'ode.nodeValue()}--&gt;</span>`;\n',
+         '      return html`<span class="webkit-html-comment" ${ref(el ='
+         '> {\n'
+         '        if (el) {\n'
+         '          el.textContent = `<!--${node.nodeValue()}-->`;\n'
+         '          markAddresses(el, node);\n'
+         '        }\n'
+         '      })}></span>`;\n'),
+        ('export class DOMTreeElementWidget extends UI.Widget.Widget {\n',
+         'export class DOMTreeElementWidget extends UI.Widget.Widget {\n'
+         '  static readonly callsAreAlike = true;\n'),
+        ('  disableEdits = false;\n'
+         '  showAIButton = false;\n',
+         '  override storeScrollPositions(): void {\n'
+         '  }\n'
+         '  override restoreScrollPositions(): void {\n'
+         '  }\n'
+         '  disableEdits = false;\n'
+         '  showAIButton = false;\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/elements/DOMTreeWidget.ts': [
+        ('      if (event.detail < 2 || UI.UIUtils.isBeingEdited(event.t'
+         'arget as Node)) {\n',
+         '      (event.currentTarget as HTMLElement).draggable = isDragg'
+         'able && event.altKey;\n'
+         '      if (event.detail < 2 || UI.UIUtils.isBeingEdited(event.t'
+         'arget as Node)) {\n'),
+        ('          ?open=${hasChildren && isExpanded && !isEditingAsHTM'
+         'L}\n'
+         "          draggable=${isDraggable ? 'true' : 'false'}\n",
+         '          ?open=${hasChildren && isExpanded && !isEditingAsHTM'
+         'L}\n'),
+        ("                    draggable=${isDraggable ? 'true' : 'false'"
+         '}\n',
+         ''),
+        ('    if (!originalEvent?.target) {\n'
+         '      return;\n'
+         '    }\n',
+         '    if (!originalEvent?.target) {\n'
+         '      return;\n'
+         '    }\n'
+         "    const marked = this.contentElement.querySelector('devtools"
+         "-tree')?.shadowRoot?.getSelection();\n"
+         '    const text = marked && !marked.isCollapsed ? marked.toStri'
+         "ng().replace(/\\u200B/g, '') : '';\n"
+         '    if (!isCut && text && originalEvent.clipboardData && !UI.U'
+         'IUtils.isEditing()) {\n'
+         "      originalEvent.clipboardData.setData('text/plain', text);"
+         '\n'
+         '      originalEvent.preventDefault();\n'
+         '      (event as {handled?: boolean}).handled = true;\n'
+         '      return;\n'
+         '    }\n'),
+        ('  expandedChildrenLimit: (node: SDK.DOMModel.DOMNode) => numbe'
+         'r;\n',
+         '  expandedChildrenLimit: (node: SDK.DOMModel.DOMNode) => numbe'
+         'r;\n'
+         '  childrenFrom: (node: SDK.DOMModel.DOMNode) => number;\n'),
+        ('  remainingChildrenCount: number;\n',
+         '  remainingChildrenCount: number;\n'
+         '  earlierChildrenCount: number;\n'),
+        ('    const children = allChildren.slice(0, input.expandedChildr'
+         'enLimit(node));\n',
+         '    const from = Math.min(input.childrenFrom(node), Math.max(0'
+         ', allChildren.length - 1));\n'
+         '    const children = allChildren.slice(from, input.expandedChi'
+         'ldrenLimit(node));\n'),
+        ('      remainingChildrenCount: allChildren.length - children.le'
+         'ngth,\n',
+         '      remainingChildrenCount: allChildren.length - from - chil'
+         'dren.length,\n'
+         '      earlierChildrenCount: from,\n'),
+        ('    const {isEditingAsHTML, hasChildren, isCollapsible, isExpa'
+         'nded, children, remainingChildrenCount, needsClosingTag} =\n'
+         '        resolveNodeShape(node);\n',
+         '    const {\n'
+         '      isEditingAsHTML,\n'
+         '      hasChildren,\n'
+         '      isCollapsible,\n'
+         '      isExpanded,\n'
+         '      children,\n'
+         '      remainingChildrenCount,\n'
+         '      earlierChildrenCount,\n'
+         '      needsClosingTag,\n'
+         '    } = resolveNodeShape(node);\n'),
+        ('              ${repeat(children, child => child.id, child => r'
+         'enderNode(child, depth + 1))}\n',
+         '              ${earlierChildrenCount > 0 ? html`\n'
+         '                <li role="treeitem"\n'
+         '                    selectable="false"\n'
+         '                    class="elements-tree-expand-all own-more"\n'
+         '                    data-own-more=${`up ${node.id}`}\n'
+         "                    style=${styleMap({'--indent': `${computeLe"
+         'ftIndent(depth + 1, false)}px`})}>${\n'
+         '                      earlierChildrenCount} more above</li>\n'
+         '              ` : nothing}\n'
+         '              ${repeat(children, child => child.id, child => r'
+         'enderNode(child, depth + 1))}\n'),
+        ('                <li role="treeitem"\n'
+         '                    selectable="false"\n'
+         '                    class="elements-tree-expand-all"\n'
+         "                    style=${styleMap({'--indent': `${computeLe"
+         'ftIndent(depth + 1, false)}px`})}\n'
+         "                    jslog=${treeItemJslog('show-all-nodes')}><"
+         'devtools-button\n',
+         'PH1: remainingChildrenCount})}</devtools-button></li>\n',
+         '                <li role="treeitem"\n'
+         '                    selectable="false"\n'
+         '                    class="elements-tree-expand-all own-more"\n'
+         '                    data-own-more=${`down ${node.id}`}\n'
+         "                    style=${styleMap({'--indent': `${computeLe"
+         'ftIndent(depth + 1, false)}px`})}>${\n'
+         '                      remainingChildrenCount} more below</li>\n'),
+        ('  #expandedChildrenLimitByNode = new WeakMap<SDK.DOMModel.DOMN'
+         'ode, number>();\n',
+         '  #expandedChildrenLimitByNode = new WeakMap<SDK.DOMModel.DOMN'
+         'ode, number>();\n'
+         '  #childrenFromByNode = new WeakMap<SDK.DOMModel.DOMNode, numb'
+         'er>();\n'
+         '  #drawn = new Set<SDK.DOMModel.DOMNode>();\n'
+         '  #drawingTook = 0;\n'
+         '  #more = new IntersectionObserver(entries => {\n'
+         '    for (const entry of entries) {\n'
+         '      const [where, id] = (entry.target as HTMLElement).datase'
+         "t.ownMore?.split(' ') ?? [];\n"
+         '      const node = entry.isIntersecting ? [...this.#drawn].fin'
+         'd(one => String(one.id) === id) : undefined;\n'
+         '      if (node) {\n'
+         "        this.#moveWindow(node, where === 'up');\n"
+         '      }\n'
+         '    }\n'
+         "  }, {rootMargin: '400px'});\n"
+         '\n'
+         '  #moveWindow(node: SDK.DOMModel.DOMNode, up: boolean): void {'
+         '\n'
+         '    const all = getVisibleChildren(node, this).length;\n'
+         '    let from = this.#childrenFromByNode.get(node) ?? 0;\n'
+         '    let to = Math.min(this.expandedChildrenLimit(node), all);\n'
+         '    if (up) {\n'
+         '      from = Math.max(0, from - WINDOW_STEP);\n'
+         '      to = Math.min(to, from + WINDOW_MOST);\n'
+         '    } else {\n'
+         '      to = Math.min(all, to + WINDOW_STEP);\n'
+         '      from = Math.max(from, to - WINDOW_MOST);\n'
+         '    }\n'
+         '    this.#childrenFromByNode.set(node, from);\n'
+         '    this.#expandedChildrenLimitByNode.set(node, to);\n'
+         '    this.requestUpdate();\n'
+         '  }\n'
+         '\n'
+         '  #watchMore(): void {\n'
+         '    requestAnimationFrame(() => {\n'
+         '      this.#more.disconnect();\n'
+         "      const tree = this.contentElement.querySelector('devtools"
+         "-tree');\n"
+         "      for (const row of tree?.shadowRoot?.querySelectorAll('li"
+         ".own-more') ?? []) {\n"
+         '        this.#more.observe(row);\n'
+         '      }\n'
+         '    });\n'
+         '  }\n'
+         '\n'
+         '  #isDrawn(node: SDK.DOMModel.DOMNode|null|undefined): boolean'
+         ' {\n'
+         '    return Boolean(node) && (node === this.#rootDOMNode || thi'
+         's.#drawn.has(node as SDK.DOMModel.DOMNode));\n'
+         '  }\n'),
+        ('    this.#updateModifiedNodesTimeout = window.setTimeout(this.'
+         'updateModifiedNodes.bind(this), 50);\n',
+         '    this.#updateModifiedNodesTimeout =\n'
+         '        window.setTimeout(this.updateModifiedNodes.bind(this),'
+         ' Math.max(50, this.#drawingTook * 4));\n'),
+        ('    const node = event.data;\n'
+         '    if (node.parentNode) {\n'
+         '      this.#addUpdateRecord(node.parentNode).nodeInserted(node'
+         ');\n',
+         '    const node = event.data;\n'
+         '    if (!this.#isDrawn(node.parentNode)) {\n'
+         '      return;\n'
+         '    }\n'
+         '    if (node.parentNode) {\n'
+         '      this.#addUpdateRecord(node.parentNode).nodeInserted(node'
+         ');\n'),
+        ('    if (parent) {\n'
+         '      this.#addUpdateRecord(parent).nodeRemoved(node);\n',
+         '    if (parent && this.#isDrawn(parent)) {\n'
+         '      this.#addUpdateRecord(parent).nodeRemoved(node);\n'),
+        ('    const node = event.data;\n'
+         '    this.#addUpdateRecord(node).charDataModified();\n',
+         '    const node = event.data;\n'
+         '    if (!this.#isDrawn(node) && !this.#isDrawn(node.parentNode'
+         ')) {\n'
+         '      return;\n'
+         '    }\n'
+         '    this.#addUpdateRecord(node).charDataModified();\n'),
+        ('    if (node) {\n'
+         '      this.#addUpdateRecord(node);\n'
+         '    }\n'
+         '    this.performUpdate();\n',
+         '    if (node && this.#isDrawn(node)) {\n'
+         '      this.#addUpdateRecord(node);\n'
+         '      this.requestUpdate();\n'
+         '    }\n'),
+        ('          record(event.data);\n'
+         '          this.#updateModifiedNodesSoon();\n',
+         '          if (this.#isDrawn(event.data)) {\n'
+         '            record(event.data);\n'
+         '            this.#updateModifiedNodesSoon();\n'
+         '          }\n'),
+        ('          record(event.data.node, event.data.name);\n'
+         '          this.#updateModifiedNodesSoon();\n',
+         '          if (this.#isDrawn(event.data.node)) {\n'
+         '            record(event.data.node, event.data.name);\n'
+         '            this.#updateModifiedNodesSoon();\n'
+         '          }\n'),
+        ('            this.#ensureChildVisible(ancestor, child);\n'
+         '            this.performUpdate();\n',
+         '            this.#ensureChildVisible(ancestor, child);\n'
+         '            this.requestUpdate();\n'),
+        ('    if (focus) {\n'
+         '      this.focus();\n'
+         '    }\n'
+         '    this.performUpdate();\n',
+         '    if (focus) {\n'
+         '      this.focus();\n'
+         '    }\n'
+         '    this.requestUpdate();\n'),
+        ('    if (childIndex !== -1 && childIndex >= this.expandedChildr'
+         'enLimit(ancestor)) {\n'
+         '      this.#expandedChildrenLimitByNode.set(ancestor, childInd'
+         'ex + 1);\n',
+         '    if (childIndex !== -1 && (childIndex >= this.expandedChild'
+         'renLimit(ancestor) || childIndex < this.childrenFrom(ancestor)'
+         ')) {\n'
+         '      this.#childrenFromByNode.set(ancestor, Math.max(0, child'
+         'Index - 15));\n'
+         '      this.#expandedChildrenLimitByNode.set(ancestor, childInd'
+         'ex + 35);\n'),
+        ('    return this.#expandedChildrenLimitByNode.get(node) ?? Init'
+         'ialChildrenLimit;\n'
+         '  }\n',
+         '    return this.#expandedChildrenLimitByNode.get(node) ?? WIND'
+         'OW_FIRST;\n'
+         '  }\n'
+         '\n'
+         '  childrenFrom(node: SDK.DOMModel.DOMNode): number {\n'
+         '    return this.#childrenFromByNode.get(node) ?? 0;\n'
+         '  }\n'),
+        ('        if (visibleChildren.length > this.expandedChildrenLimi'
+         't(n)) {\n'
+         '          this.#expandedChildrenLimitByNode.set(n, visibleChil'
+         'dren.length);\n'
+         '        }\n',
+         ''),
+        ('    const updatedNodes = [...this.#updateRecords.keys()];\n',
+         '    const updatedNodes = [...this.#updateRecords.keys()];\n'
+         '    const began = performance.now();\n'
+         '    this.#drawn = new Set();\n'),
+        ('      expandedChildrenLimit: (node: SDK.DOMModel.DOMNode) => t'
+         'his.expandedChildrenLimit(node),\n',
+         '      expandedChildrenLimit: (node: SDK.DOMModel.DOMNode) => t'
+         'his.expandedChildrenLimit(node),\n'
+         '      childrenFrom: (node: SDK.DOMModel.DOMNode) => this.child'
+         'renFrom(node),\n'),
+        ('      updateRecordForNode: (node: SDK.DOMModel.DOMNode) => thi'
+         's.#updateRecords.get(node) ?? null,\n',
+         '      updateRecordForNode: (node: SDK.DOMModel.DOMNode) => {\n'
+         '        this.#drawn.add(node);\n'
+         '        return this.#updateRecords.get(node) ?? null;\n'
+         '      },\n'),
+        ('    this.#updateRecords.clear();\n'
+         '    if (updatedNodes.length > 0) {\n',
+         '    this.#updateRecords.clear();\n'
+         '    this.#drawingTook = performance.now() - began;\n'
+         '    this.#watchMore();\n'
+         '    if (updatedNodes.length > 0) {\n'),
+        ('    this.#nodeAdornerVersions.set(node, version);\n'
+         '    this.performUpdate();\n',
+         '    this.#nodeAdornerVersions.set(node, version);\n'
+         '    if (this.#isDrawn(node)) {\n'
+         '      this.requestUpdate();\n'
+         '    }\n'),
+        ('const {html, nothing, render, Directives: {classMap, ifDefined'
+         ', repeat, styleMap}} = Lit;\n',
+         'const {html, nothing, render, Directives: {classMap, ifDefined'
+         ', repeat, styleMap}} = Lit;\n'
+         'const WINDOW_FIRST = 50;\n'
+         'const WINDOW_STEP = 80;\n'
+         'const WINDOW_MOST = 240;\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/elements/domTreeWidget.css': [
+        ('.ad-provenance-tooltip {\n',
+         "li[role='treeitem'] {\n"
+         '  user-select: text;\n'
+         '}\n'
+         '\n'
+         '.adorner-container,\n'
+         '.gutter-container,\n'
+         '.selected-hint,\n'
+         'devtools-adorner {\n'
+         '  user-select: none;\n'
+         '}\n'
+         '\n'
+         '.own-address,\n'
+         '.own-address .devtools-link {\n'
+         '  text-decoration: underline;\n'
+         '  text-decoration-color: color-mix(in srgb, currentcolor 35%, '
+         'transparent);\n'
+         '  text-underline-offset: 2px;\n'
+         '}\n'
+         '\n'
+         '.ad-provenance-tooltip {\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/devtools_compatibility.js': [
+        ('    dispatchMessage(message) {\n',
+         '    dispatchMessages(messages) {\n'
+         '      this._waiting ??= [];\n'
+         '      this._waiting.push(...messages);\n'
+         '      const take = () => {\n'
+         '        const until = performance.now() + 10;\n'
+         '        let at = 0;\n'
+         '        let picked = false;\n'
+         '        while (at < this._waiting.length && !picked && perform'
+         'ance.now() < until) {\n'
+         '          const message = this._waiting[at++];\n'
+         '          picked = message.startsWith(\'{"method":"Overlay.insp'
+         'ectNodeRequested"\');\n'
+         '          try {\n'
+         '            this.dispatchMessage(message);\n'
+         '          } catch (problem) {\n'
+         '            console.error(problem);\n'
+         '          }\n'
+         '        }\n'
+         '        this._waiting.splice(0, at);\n'
+         '        const next = () => {\n'
+         '          if (this._waiting.length) {\n'
+         '            setTimeout(take);\n'
+         '          } else {\n'
+         '            this._taking = false;\n'
+         "            this.sendMessageToEmbedder('took', [], null);\n"
+         '          }\n'
+         '        };\n'
+         '        if (picked) {\n'
+         '          setTimeout(next, 80);\n'
+         '        } else {\n'
+         '          next();\n'
+         '        }\n'
+         '      };\n'
+         '      if (!this._taking) {\n'
+         '        this._taking = true;\n'
+         '        take();\n'
+         '      }\n'
+         '    }\n'
+         '\n'
+         '    dispatchMessage(message) {\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/ui/legacy/Widget.ts': [
+        ('    if (this.#updateState !== UpdateState.SHIELDED) {\n',
+         '    if (!currentUpdateQueue && nextUpdateQueue.has(this) && !c'
+         'urrentlyProcessed.has(this)) {\n'
+         '      return;\n'
+         '    }\n'
+         '    if (this.#updateState !== UpdateState.SHIELDED) {\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/models/computed_style/ComputedStyleModel.ts': [
+        ('    const node = event.data;\n'
+         '    if (!this.#node ||\n',
+         '      return;\n'
+         '    }\n'
+         '    this.onCSSModelChanged(null);\n',
+         '    const node = event.data;\n'
+         '    if (this.#soon || !this.#node ||\n'
+         '        this.#node !== node && node.parentNode !== this.#node.'
+         'parentNode && !node.isAncestor(this.#node)) {\n'
+         '      return;\n'
+         '    }\n'
+         '    this.#soon = globalThis.setTimeout(() => {\n'
+         '      this.#soon = undefined;\n'
+         '      this.onCSSModelChanged(null);\n'
+         '    }, this.#node === node ? 0 : 150);\n'),
+        ('  private onDOMModelChanged(',
+         '  #soon?: ReturnType<typeof globalThis.setTimeout>;\n'
+         '\n'
+         '  private onDOMModelChanged('),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/console/ConsoleViewport.ts': [
+        ('    const activeHeight = visibleHeight * 2;\n',
+         '    const activeHeight = this.#stickToBottom ? visibleHeight :'
+         ' visibleHeight * 2;\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/core/sdk/DOMModel.ts': [
+        ('  async resolvePromise(): Promise<DOMNode|null> {\n',
+         '  async resolvePromise(): Promise<DOMNode|null> {\n'
+         '    for (const node of this.#domModelInternal.idToDOMNode.valu'
+         'es()) {\n'
+         '      if (node.backendNodeId() === this.#backendNodeIdInternal'
+         ') {\n'
+         '        return node;\n'
+         '      }\n'
+         '    }\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/ui/legacy/UIUtils.ts': [
+        ('            (widget as any)[key] = config.widgetParams[key];\n'
+         '            needsUpdate = true;\n',
+         '            (widget as any)[key] = config.widgetParams[key];\n'
+         '            needsUpdate ||= !((widget.constructor as unknown a'
+         's {callsAreAlike?: boolean}).callsAreAlike &&\n'
+         '                              typeof config.widgetParams[key] '
+         "=== 'function' &&\n"
+         '                              typeof oldConfig?.widgetParams?.'
+         "[key] === 'function');\n"),
+    ],
+}
+
+for files in (MORE, TOOLS):
+    for name, edits in files.items():
+        CUTS.setdefault(name, []).extend(edits)
+
 
 def cut(text, edit):
     start, *end, new = edit

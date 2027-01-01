@@ -7,11 +7,13 @@
 
 #include "base/memory/weak_ptr.h"
 #include "content/public/browser/authenticator_request_client_delegate.h"
+#include "content/public/browser/global_routing_id.h"
 #include "content/public/browser/web_authentication_delegate.h"
 #include "device/fido/cable/v2_constants.h"
 #include "device/fido/network_context_factory.h"
 #include "device/fido/public/public_key_credential_descriptor.h"
 #include "engine/engine.h"
+#include "engine/ways.h"
 
 namespace content {
 class RenderFrameHost;
@@ -94,6 +96,7 @@ class Passkey : public content::AuthenticatorRequestClientDelegate {
       RequestSource source,
       device::FidoRequestType type,
       device::AuthenticatorType authenticator) override;
+  void CredentialUsed(const std::vector<uint8_t>& id) override;
   bool DoesBlockRequestOnFailure(InterestingFailureReason reason) override;
   void StartObserving(device::FidoRequestHandlerBase* handler) override;
   void StopObserving(device::FidoRequestHandlerBase* handler) override;
@@ -117,12 +120,16 @@ class Passkey : public content::AuthenticatorRequestClientDelegate {
   void Tell(EnginePasskeyState state);
   void End(EnginePasskeyState state);
   void Cancel();
+  std::vector<Way> WaysHere();
+  std::string WaysNow();
+  void Moved();
   void Chosen(std::vector<device::DiscoverableCredentialMetadata> found,
               bool yes,
               const std::string& text);
 
   const base::RepeatingCallback<EngineTab()> tab_;
   const device::NetworkContextFactory network_;
+  content::GlobalRenderFrameHostId frame_;
   std::string site_;
   std::string from_;
   std::string code_;
@@ -130,10 +137,17 @@ class Passkey : public content::AuthenticatorRequestClientDelegate {
   const bool secret_;
   bool make_ = false;
   bool phone_ = false;
+  bool offers_ = true;
+  bool own_ = false;
+  device::AuthenticatorType kind_ = device::AuthenticatorType::kOther;
+  std::vector<std::string> ways_;
+  std::string before_;
+  std::string after_;
   UIPresentation presentation_ = UIPresentation::kModal;
   EngineRequest question_ = 0;
   EngineRequest second_ = 0;
   EngineRequest asked_ = 0;
+  EngineRequest used_ = 0;
   base::OnceClosure cancel_;
   base::OnceClosure not_found_;
   base::RepeatingClosure again_;

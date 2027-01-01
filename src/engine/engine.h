@@ -253,6 +253,7 @@ typedef enum : uint32_t {
   EngineTips,
   EngineRounds,
   EngineAddonsKnown,
+  EngineWays,
 } EngineSetting;
 
 typedef enum : uint32_t {

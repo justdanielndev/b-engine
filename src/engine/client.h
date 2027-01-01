@@ -53,6 +53,7 @@ class Client : public AddonClient,
   void Unlock(base::OnceCallback<
               void(scoped_refptr<os_crypt_async::Encryptor>)> callback);
   void Set(EngineSetting setting, bool on);
+  bool ways() const { return ways_; }
   void Ready();
   void WatchLine();
   void Renew();
@@ -343,6 +344,7 @@ class Client : public AddonClient,
   bool still_ = false;
   bool plain_lines_ = false;
   bool picks_ = false;
+  bool ways_ = false;
   bool tips_ = false;
   bool rounds_ = false;
   bool disguise_ = false;

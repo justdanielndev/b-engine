@@ -1,6 +1,8 @@
 #ifndef ENGINE_TOOLS_H_
 #define ENGINE_TOOLS_H_
 
+#include <deque>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -45,6 +47,7 @@ class Tools : public content::WebContentsObserver,
   void Acknowledge(int id, base::Value value);
   void Heard(base::DictValue message);
   void SendPreferences(int id, base::DictValue preferences);
+  void Send();
 
   void ReadyToCommitNavigation(content::NavigationHandle* handle) override;
   void PrimaryMainDocumentElementAvailable() override;
@@ -59,6 +62,10 @@ class Tools : public content::WebContentsObserver,
   int y_;
   scoped_refptr<content::DevToolsAgentHost> host_;
   std::unique_ptr<content::DevToolsFrontendHost> frontend_;
+  std::deque<std::string> waiting_;
+  size_t sent_ = 0;
+  std::map<std::string, size_t> latest_;
+  bool taking_ = false;
   base::WeakPtrFactory<Tools> weak_{this};
 
   WEB_CONTENTS_USER_DATA_KEY_DECL();

@@ -1,0 +1,10 @@
+module engine.mojom;
+
+interface Ways {
+  Here(array<string> make, array<string> use);
+  Look();
+  Told(string id, bool has);
+  Drop();
+  Picked() => (string id);
+  Over(bool silent, string passkey) => ();
+};

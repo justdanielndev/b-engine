@@ -1,6 +1,7 @@
 #include "engine/tools.h"
 
 #include <optional>
+#include <string_view>
 #include <utility>
 
 #include "base/files/file_util.h"
@@ -22,6 +23,7 @@
 #include "content/public/browser/web_contents.h"
 #include "engine/host.h"
 #include "engine/kept.h"
+#include "engine/quiet.h"
 #include "engine/tab.h"
 #include "ui/base/window_open_disposition.h"
 #include "url/gurl.h"
@@ -30,6 +32,26 @@ namespace engine {
 namespace {
 
 constexpr size_t kChunk = 32 << 20;
+constexpr size_t kPortion = 192 << 10;
+constexpr size_t kEach = 200;
+
+std::string KeyOf(std::string_view text) {
+  constexpr std::string_view kChanged = "{\"method\":\"DOM.attributeModified\",";
+  constexpr std::string_view kCount = "{\"method\":\"DOM.childNodeCountUpdated\",";
+  const bool changed = text.starts_with(kChanged);
+  if (!changed && !text.starts_with(kCount)) {
+    return std::string();
+  }
+  const size_t end = text.find(changed ? "\"value\":" : "\"childNodeCount\":");
+  const size_t session = text.rfind("\"sessionId\":");
+  if (end == std::string_view::npos) {
+    return std::string();
+  }
+  return base::StrCat({text.substr(0, end),
+                       session == std::string_view::npos
+                           ? std::string_view()
+                           : text.substr(session)});
+}
 
 std::optional<base::DictValue>& Preferences() {
   static base::NoDestructor<std::optional<base::DictValue>> preferences;
@@ -102,6 +124,7 @@ EngineTab Tools::Open(content::WebContents* page, int x, int y) {
     }
     return Tab::IdOf(open->web_contents());
   }
+  Quiet::Begin(page);
   const EngineTab id = Tab::Open(page->GetBrowserContext());
   content::WebContents* contents = Tab::Find(id)->web_contents();
   Tools::CreateForWebContents(contents, page, x, y);
@@ -124,6 +147,9 @@ Tools::Tools(content::WebContents* contents,
 Tools::~Tools() = default;
 
 void Tools::WebContentsDestroyed() {
+  if (page_) {
+    Quiet::End(page_.get());
+  }
   weak_.InvalidateWeakPtrs();
   frontend_.reset();
   if (host_) {
@@ -201,6 +227,11 @@ void Tools::Heard(base::DictValue message) {
     }
     return;
   }
+  if (*method == "took") {
+    taking_ = false;
+    Send();
+    return;
+  }
   if (*method == "getPreferences") {
     if (Preferences()) {
       SendPreferences(id, {});
@@ -243,6 +274,11 @@ void Tools::Heard(base::DictValue message) {
       open.user_gesture = true;
       web_contents()->OpenURL(open, {});
     }
+  } else if (*method == "still") {
+    Quiet* quiet = page_ ? Quiet::FromWebContents(page_.get()) : nullptr;
+    if (quiet && !params->empty()) {
+      quiet->Still((*params)[0].GetIfBool().value_or(false));
+    }
   } else if (*method == "closeWindow") {
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE,
@@ -257,6 +293,9 @@ void Tools::ReadyToCommitNavigation(content::NavigationHandle* handle) {
     return;
   }
   frontend_.reset();
+  waiting_.clear();
+  latest_.clear();
+  taking_ = false;
   if (handle->GetURL().host() == kToolsHost) {
     frontend_ = content::DevToolsFrontendHost::Create(
         handle->GetRenderFrameHost(),
@@ -277,12 +316,48 @@ void Tools::DispatchProtocolMessage(content::DevToolsAgentHost* host,
                                     base::span<const uint8_t> message) {
   const std::string_view text = base::as_string_view(message);
   if (text.size() < kChunk) {
-    Call("dispatchMessage", base::Value(text));
+    const std::string key = KeyOf(text);
+    if (!key.empty()) {
+      const size_t at = sent_ + waiting_.size();
+      const auto [found, fresh] = latest_.try_emplace(key, at);
+      if (!fresh) {
+        waiting_[found->second - sent_].clear();
+        found->second = at;
+      }
+    }
+    waiting_.emplace_back(text);
+    if (!taking_) {
+      Send();
+    }
     return;
+  }
+  while (!waiting_.empty()) {
+    Send();
   }
   for (size_t at = 0; at < text.size(); at += kChunk) {
     Call("dispatchMessageChunk", base::Value(text.substr(at, kChunk)),
          base::Value(base::NumberToString(at ? 0 : text.size())));
+  }
+}
+
+void Tools::Send() {
+  base::ListValue all;
+  size_t size = 0;
+  while (!waiting_.empty() && size < kPortion) {
+    std::string one = std::move(waiting_.front());
+    waiting_.pop_front();
+    ++sent_;
+    if (const std::string key = KeyOf(one); !key.empty()) {
+      latest_.erase(key);
+    }
+    if (!one.empty()) {
+      size += one.size() + kEach;
+      all.Append(std::move(one));
+    }
+  }
+  if (!all.empty()) {
+    taking_ = true;
+    Call("dispatchMessages", base::Value(std::move(all)));
   }
 }
 

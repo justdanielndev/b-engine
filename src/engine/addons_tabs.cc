@@ -1264,7 +1264,7 @@ void AddTabCalls(ExtensionFunctionRegistry* registry) {
   AddCall<&TabsGet>(registry, "tabs.get", TABS_GET);
   AddCall<&TabsGetCurrent>(registry, "tabs.getCurrent", TABS_GETCURRENT);
   AddCall<&TabsQuery>(registry, "tabs.query", TABS_QUERY);
-  AddCall<&TabsCreate>(registry, "tabs.create", TABS_CREATE);
+  AddCall<&Patient<&TabsCreate>>(registry, "tabs.create", TABS_CREATE);
   AddCall<&TabsDuplicate>(registry, "tabs.duplicate", TABS_DUPLICATE);
   AddCall<&TabsUpdate>(registry, "tabs.update", TABS_UPDATE);
   AddCall<&TabsMove>(registry, "tabs.move", TABS_MOVE);
@@ -1280,7 +1280,7 @@ void AddTabCalls(ExtensionFunctionRegistry* registry) {
   AddCall<&WindowsGetLastFocused>(registry, "windows.getLastFocused",
                                   WINDOWS_GETLASTFOCUSED);
   AddCall<&WindowsGetAll>(registry, "windows.getAll", WINDOWS_GETALL);
-  AddCall<&WindowsCreate>(registry, "windows.create", WINDOWS_CREATE);
+  AddCall<&Patient<&WindowsCreate>>(registry, "windows.create", WINDOWS_CREATE);
   AddCall<&WindowsUpdate>(registry, "windows.update", WINDOWS_UPDATE);
   AddCall<&WindowsRemove>(registry, "windows.remove", WINDOWS_REMOVE);
   AddCall<&No>(registry, "extension.isAllowedIncognitoAccess",

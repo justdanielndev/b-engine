@@ -1,9 +1,11 @@
 #include "engine/passkey.h"
 
+#include <algorithm>
 #include <array>
 #include <optional>
 #include <utility>
 
+#include "base/base64url.h"
 #include "base/functional/bind.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
@@ -21,8 +23,10 @@
 #include "device/fido/pin.h"
 #include "engine/addons.h"
 #include "engine/chip.h"
+#include "engine/client.h"
 #include "engine/host.h"
 #include "engine/tab.h"
+#include "engine/ways.h"
 #include "extensions/common/constants.h"
 #include "url/origin.h"
 
@@ -131,6 +135,7 @@ std::unique_ptr<Passkey> Passkey::For(content::RenderFrameHost* frame) {
   auto made = std::make_unique<Passkey>(
       base::BindRepeating(&TabOf, id), base::BindRepeating(&Network, id),
       frame->GetBrowserContext()->IsOffTheRecord());
+  made->frame_ = id;
   if (const url::Origin& from = frame->GetLastCommittedOrigin();
       from.scheme() == extensions::kExtensionScheme) {
     made->from_ = from.Serialize();
@@ -148,6 +153,8 @@ void Passkey::OnTransactionSuccessful(
     RequestSource source,
     device::FidoRequestType type,
     device::AuthenticatorType authenticator) {
+  kind_ = authenticator;
+  used_ = asked_;
   End(EnginePasskeyDone);
 }
 
@@ -237,7 +244,7 @@ void Passkey::OnTransportAvailabilityEnumerated(
     case UIPresentation::kModal:
       break;
     case UIPresentation::kModalImmediate:
-      if (names.empty() && not_found_) {
+      if (names.empty() && not_found_ && WaysHere().empty()) {
         std::move(not_found_).Run();
         return;
       }
@@ -261,20 +268,28 @@ void Passkey::OnTransportAvailabilityEnumerated(
           device::AuthenticatorAttachment::kCrossPlatform) {
     names = Listed(name_.empty() ? site_ : name_);
   }
-  if (presentation_ == UIPresentation::kModal && !phone_ && names.empty()) {
+  offers_ = !make_ || info.make_credential_attachment !=
+                          device::AuthenticatorAttachment::kCrossPlatform;
+  const std::string ways = WaysNow();
+  if (presentation_ == UIPresentation::kModal && !phone_ && names.empty() &&
+      ways_.empty()) {
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(&Passkey::Phone, weak_.GetWeakPtr()));
     return;
   }
   const bool phone = !phone_ || info.available_transports.Has(
                                     device::FidoTransportProtocol::kHybrid);
-  const std::string detail = std::string(make_ ? "make" : "use") +
-                             std::string(1, '\0') + (phone ? code_ : "") +
-                             names;
-  question_ = Ask(tab_.Run(), EngineAskPasskey, site_, detail,
+  before_ = std::string(make_ ? "make" : "use") + std::string(1, '\0') +
+            (phone ? code_ : "");
+  after_ = names;
+  question_ = Ask(tab_.Run(), EngineAskPasskey, site_, before_ + ways + after_,
                   base::BindOnce(&Passkey::Chosen, weak_.GetWeakPtr(),
                                  std::move(found)));
   asked_ = question_;
+  if (!make_ && !ways_.empty()) {
+    WatchWays(content::RenderFrameHost::FromID(frame_),
+              base::BindRepeating(&Passkey::Moved, weak_.GetWeakPtr()));
+  }
   if (!phone || !phone_) {
     return;
   }
@@ -291,10 +306,15 @@ void Passkey::Chosen(
     std::vector<device::DiscoverableCredentialMetadata> found,
     bool yes,
     const std::string& text) {
-  question_ = 0;
+  const EngineRequest question = std::exchange(question_, 0);
   if (yes && !phone_ && text == kPhone &&
       presentation_ == UIPresentation::kModal) {
     Phone();
+    return;
+  }
+  if (yes && std::ranges::contains(ways_, text) &&
+      PickWay(content::RenderFrameHost::FromID(frame_), text, question)) {
+    Cancel();
     return;
   }
   size_t picked = 0;
@@ -303,6 +323,7 @@ void Passkey::Chosen(
     if (!make_) {
       chip_->Choose(found[picked].cred_id);
     }
+    own_ = true;
     request_.Run(chip_->GetId());
   } else if (presentation_ != UIPresentation::kAutofill &&
              presentation_ != UIPresentation::kAmbient) {
@@ -356,6 +377,52 @@ void Passkey::Phone() {
   }
   phone_ = true;
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, again_);
+}
+
+std::string Passkey::WaysNow() {
+  ways_.clear();
+  if (!Client::Get()->ways()) {
+    return std::string();
+  }
+  const std::vector<Way> all = offers_ ? WaysHere() : std::vector<Way>();
+  std::string ways = Listed(base::NumberToString(all.size()));
+  for (const Way& one : all) {
+    ways_.push_back(one.id);
+    ways += Listed(one.id) + Listed(one.name) + Listed(one.state);
+  }
+  return ways;
+}
+
+void Passkey::Moved() {
+  if (!question_) {
+    return;
+  }
+  const std::string ways = WaysNow();
+  if (ways_.empty() && after_.empty() && !phone_ &&
+      presentation_ == UIPresentation::kModal) {
+    Forget(std::exchange(question_, 0));
+    asked_ = 0;
+    Phone();
+    return;
+  }
+  Host().updated(question_, Text(before_ + ways + after_));
+}
+
+void Passkey::CredentialUsed(const std::vector<uint8_t>& id) {
+  if (!used_ || secret_ || !Client::Get()->ways()) {
+    return;
+  }
+  const std::string way =
+      own_ ? "mac" : kind_ == device::AuthenticatorType::kPhone ? "qr" : "key";
+  TellUsed(used_, way,
+           base::Base64UrlEncode(id,
+                                 base::Base64UrlEncodePolicy::OMIT_PADDING));
+}
+
+std::vector<Way> Passkey::WaysHere() {
+  content::RenderFrameHost* frame = content::RenderFrameHost::FromID(frame_);
+  return frame && Client::Get()->ways() ? WaysOf(frame, make_)
+                                        : std::vector<Way>();
 }
 
 void Passkey::Cancel() {

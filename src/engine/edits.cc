@@ -158,6 +158,14 @@ void HoldFrames(content::RenderFrameHost* frame, bool on) {
   }
 }
 
+void StillFrame(content::RenderFrameHost* frame, bool on) {
+  if (frame->IsRenderFrameLive()) {
+    mojo::AssociatedRemote<mojom::Edits> edits;
+    frame->GetRemoteAssociatedInterfaces()->GetInterface(&edits);
+    edits->Still(on);
+  }
+}
+
 void HideFonts(bool on) {
   Lettering().hide = on;
   Lettering().ever |= on;

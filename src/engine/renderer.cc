@@ -52,6 +52,7 @@
 #include "engine/rest_inside.h"
 #include "engine/fields.mojom.h"
 #include "engine/pick_page.h"
+#include "engine/ways_page.h"
 #include "engine/hidden.h"
 #include "engine/hidden.mojom.h"
 #include "mojo/public/cpp/bindings/self_owned_receiver.h"
@@ -92,6 +93,7 @@
 #include "third_party/blink/public/web/web_script_source.h"
 #include "third_party/blink/public/web/web_node.h"
 #include "third_party/blink/public/web/web_option_element.h"
+#include "third_party/blink/public/web/web_still.h"
 #include "third_party/blink/public/web/web_view.h"
 #include "third_party/blink/public/web/web_view_observer.h"
 #include "v8/include/v8-context.h"
@@ -823,6 +825,10 @@ class Edits : public content::RenderFrameObserver,
     }
   }
 
+  void Still(bool on) override {
+    blink::HoldStill(render_frame()->GetWebFrame(), on);
+  }
+
   void Hold(bool on) override {
     InPlace* place = InPlace::Get(render_frame());
     if (place && on) {
@@ -1008,6 +1014,7 @@ class Renderer : public AddonRenderer,
         blink::WebString::FromAscii("controlledframe"));
     blink::g_wanted_keys = &Wants;
     StartPicks();
+    StartWays();
     if (blink::RestsOn()) {
       blink::StartRests();
     }

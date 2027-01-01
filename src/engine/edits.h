@@ -32,6 +32,7 @@ void Dress(content::NavigationHandle* handle);
 void HideFonts(bool on);
 bool HidesFonts();
 void HoldFrames(content::RenderFrameHost* frame, bool on);
+void StillFrame(content::RenderFrameHost* frame, bool on);
 
 class Picking {
  public:

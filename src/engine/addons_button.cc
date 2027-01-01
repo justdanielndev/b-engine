@@ -564,7 +564,7 @@ void AddButtonCalls(ExtensionFunctionRegistry* registry) {
   AddCall<&IsEnabled>(registry, "action.isEnabled", ACTION_ISENABLED);
   AddCall<&GetUserSettings>(registry, "action.getUserSettings",
                             ACTION_GETUSERSETTINGS);
-  AddCall<&OpenPopup>(registry, "action.openPopup", ACTION_OPENPOPUP);
+  AddCall<&Patient<&OpenPopup>>(registry, "action.openPopup", ACTION_OPENPOPUP);
   AddCall<&SetTitle>(registry, "browserAction.setTitle",
                      BROWSERACTION_SETTITLE);
   AddCall<&GetTitle>(registry, "browserAction.getTitle",

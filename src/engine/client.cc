@@ -90,6 +90,8 @@
 #include "engine/profile.h"
 #include "engine/pulse.h"
 #include "engine/pick_host.h"
+#include "engine/ways.h"
+#include "engine/ways.mojom.h"
 #include "engine/rest.h"
 #include "engine/roads.h"
 #include "engine/room.h"
@@ -571,6 +573,9 @@ bool Client::IsClipboardPasteAllowed(content::RenderFrameHost* frame) {
 }
 
 bool Client::ShouldPreconnectNavigation(content::RenderFrameHost* frame) {
+  if (Tools::FromWebContents(content::WebContents::FromRenderFrameHost(frame))) {
+    return false;
+  }
   return AheadAllowed() && !MayBlock(frame);
 }
 
@@ -1199,6 +1204,9 @@ void Client::AppendExtraCommandLineSwitches(base::CommandLine* line,
   if (plain_lines_) {
     line->AppendSwitch("plain-lines");
   }
+  if (ways_) {
+    line->AppendSwitch("ways");
+  }
   if (picks_) {
     line->AppendSwitch("picks");
   }
@@ -1416,6 +1424,9 @@ void Client::Set(EngineSetting setting, bool on) {
         Renew();
       }
       return;
+    case EngineWays:
+      Turn(ways_, on);
+      return;
     case EnginePicks:
       Turn(picks_, on);
       return;
@@ -1566,6 +1577,7 @@ void Client::RegisterBrowserInterfaceBindersForFrame(
       base::BindRepeating(&BindListenHere));
   map->Add<mojom::Fields>(base::BindRepeating(&BindFields));
   map->Add<mojom::Picks>(base::BindRepeating(&BindPicks));
+  map->Add<mojom::Ways>(base::BindRepeating(&BindWays));
   map->Add<mojom::Refusals>(base::BindRepeating(&BindRefusals));
   map->Add<network_hints::mojom::NetworkHintsHandler>(
       base::BindRepeating(&BindHints));

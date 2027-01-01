@@ -8,11 +8,13 @@
 #include <vector>
 
 #include "base/files/file_path.h"
+#include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/functional/function_ref.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/values.h"
 #include "engine/engine.h"
+#include "engine/ways.h"
 #include "extensions/browser/extension_event_histogram_value.h"
 #include "extensions/browser/extension_function.h"
 #include "extensions/browser/extension_function_histogram_value.h"
@@ -93,6 +95,22 @@ class Call : public ExtensionFunction {
 
   const Body body_;
 };
+
+template <Call::Body kBody>
+Call::Action Patient(Call& call) {
+  const bool held = HoldWay(
+      call.browser_context(), call.extension_id(),
+      base::BindOnce(
+          [](scoped_refptr<Call> call, bool go) {
+            if (!go || !call->browser_context()) {
+              call->Lose("The window can't be opened.");
+            } else if (!call->did_respond()) {
+              kBody(*call).Execute();
+            }
+          },
+          base::WrapRefCounted(&call)));
+  return held ? call.Later() : kBody(call);
+}
 
 template <Call::Body kBody>
 scoped_refptr<ExtensionFunction> MakeCall() {

@@ -18,6 +18,7 @@ interface Edits {
   Allow(bool free, bool fonts, bool site);
   Holds();
   Hold(bool on);
+  Still(bool on);
   At(gfx.mojom.PointF point) => (string found);
 };
 
