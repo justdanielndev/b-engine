@@ -1,0 +1,48 @@
+import("../../../scripts/build/ninja/devtools_entrypoint.gni")
+import("../../../scripts/build/ninja/devtools_module.gni")
+import("../../../scripts/build/ninja/generate_css.gni")
+import("../../../scripts/build/typescript/typescript.gni")
+
+generate_css("css_files") {
+  sources = [
+    "reader.css",
+    "table.css",
+  ]
+}
+
+devtools_ui_module("reader") {
+  sources = [
+    "Cookies.ts",
+    "Json.ts",
+    "Kit.ts",
+    "Layers.ts",
+    "Proto.ts",
+    "ReaderView.ts",
+    "Rows.ts",
+    "Tree.ts",
+  ]
+
+  ts_deps = [
+    "../../core/common:bundle",
+    "../../core/host:bundle",
+    "../../models/formatter:bundle",
+    "../../third_party/codemirror.next:bundle",
+    "../components/code_highlighter:bundle",
+    "../components/text_editor:bundle",
+    "../legacy:bundle",
+  ]
+
+  deps = [ ":css_files" ]
+}
+
+devtools_entrypoint("bundle") {
+  entrypoint = "reader.ts"
+
+  ts_deps = [ ":reader" ]
+  deps = [ ":css_files" ]
+
+  visibility = [
+    ":*",
+    "../../panels/*",
+  ]
+}

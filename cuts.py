@@ -7179,6 +7179,30 @@ MORE = {
          'void RenderWidgetHostImpl::SetActive(bool active) {\n'
          '  active |= g_keeps_focus && g_keeps_focus(this);\n'),
     ],
+    'third_party/blink/renderer/core/inspector/dom_patch_support.cc': [
+        ('    while (old_element->AttributesWithoutUpdate().size()) {\n',
+         '      if (!dom_editor_->RemoveAttribute(\n'
+         '              old_element, attribute.GetName().ToString(), exc'
+         'eption_state))\n'
+         '        return false;\n'
+         '    }\n',
+         '    const AttributeVector old_attributes(\n'
+         '        old_element->AttributesWithoutUpdate());\n'
+         '    for (const Attribute& attribute : old_attributes) {\n'
+         '      if (!new_element->hasAttribute(attribute.GetName()) &&\n'
+         '          !dom_editor_->RemoveAttribute(\n'
+         '              old_element, attribute.GetName().ToString(), exc'
+         'eption_state)) {\n'
+         '        return false;\n'
+         '      }\n'
+         '    }\n'),
+        ('    for (const Attribute& attribute : new_attributes) {\n',
+         '    for (const Attribute& attribute : new_attributes) {\n'
+         '      if (old_element->getAttribute(attribute.GetName()) ==\n'
+         '          attribute.Value()) {\n'
+         '        continue;\n'
+         '      }\n'),
+    ],
     'third_party/blink/renderer/core/inspector/inspector_overlay_agent.cc': [
         ('  GetFrontend()->inspectNodeRequested(IdentifiersFactory::IntI'
          'dForNode(node));\n',
@@ -7425,6 +7449,9 @@ TOOLS = {
          ''),
         ("import '../../panels/whats_new/whats_new-meta.js';\n",
          ''),
+        ("import '../../panels/elements/elements-meta.js';\n",
+         "import '../../panels/accessibility/accessibility-meta.js';\n"
+         "import '../../panels/elements/elements-meta.js';\n"),
     ],
     'third_party/devtools-frontend/src/front_end/entrypoints/devtools_app/BUILD.gn': [
         ('    "../../panels/comments:meta",\n',
@@ -7465,6 +7492,9 @@ TOOLS = {
          ''),
         ('    "../../panels/whats_new:meta",\n',
          ''),
+        ('    "../../panels/elements:meta",\n',
+         '    "../../panels/accessibility:meta",\n'
+         '    "../../panels/elements:meta",\n'),
     ],
     'third_party/devtools-frontend/src/front_end/BUILD.gn': [
         ('    "entrypoints/inspector:entrypoint",\n',
@@ -7529,10 +7559,6 @@ TOOLS = {
          'l",\n'
          '                                        "front_end/node_app.ht'
          'ml",\n'
-         '                                        "front_end/panels/acce'
-         'ssibility/accessibility-meta.js",\n'
-         '                                        "front_end/panels/acce'
-         'ssibility/accessibility.js",\n'
          '                                        "front_end/panels/ai_a'
          'ssistance/ai_assistance-meta.js",\n'
          '                                        "front_end/panels/ai_a'
@@ -7858,6 +7884,59 @@ TOOLS = {
          'esizable());\n',
          '      this.networkLogView.switchViewMode(!this.splitWidget.isR'
          'esizable() || window.innerWidth < 640);\n'),
+        ("import {NetworkItemView} from './NetworkItemView.js';\n",
+         "import {RequestReader as NetworkItemView} from './RequestReade"
+         "r.js';\n"),
+        ('    this.networkItemView.show(this.detailsWidget.element);\n'
+         '    this.splitWidget.showBoth();\n',
+         '    this.networkItemView.show(this.detailsWidget.element);\n'
+         '    this.#place();\n'),
+        ('  hideRequestPanel(): void {\n',
+         '  #place(): void {\n'
+         '    if (window.innerWidth < 640) {\n'
+         '      this.splitWidget.hideSidebar();\n'
+         '    } else {\n'
+         '      this.networkLogView.switchViewMode(false);\n'
+         '      this.splitWidget.showBoth();\n'
+         '    }\n'
+         '  }\n'
+         '\n'
+         '  #step(by: number): void {\n'
+         '    const grid = this.networkLogView.columns().dataGrid();\n'
+         '    const next = by < 0 ? grid.selectedNode?.traversePreviousN'
+         'ode(true) : grid.selectedNode?.traverseNextNode(true);\n'
+         '    next?.revealAndSelect();\n'
+         '  }\n'
+         '\n'
+         '  hideRequestPanel(): void {\n'),
+        ('    if (this.splitWidget.showMode() === UI.SplitWidget.ShowMod'
+         'e.BOTH && !shownTab && !takeFocus) {\n',
+         '    if (this.networkItemView?.request() === this.currentReques'
+         't && !shownTab) {\n'
+         '      if (takeFocus) {\n'
+         '        this.networkItemView?.focus();\n'
+         '      }\n'),
+        ('  private updateNetworkItemView(): void {\n'
+         '    if (this.splitWidget.showMode() === UI.SplitWidget.ShowMod'
+         'e.BOTH) {\n',
+         '  private updateNetworkItemView(): void {\n'
+         '    if (this.networkItemView) {\n'),
+        ("    this.detailsWidget.element.classList.add('network-details-"
+         "view');\n",
+         "    this.detailsWidget.element.classList.add('network-details-"
+         "view');\n"
+         '    NetworkItemView.step = by => this.#step(by);\n'
+         '    NetworkItemView.leave = () => this.hideRequestPanel();\n'
+         '    let narrow = window.innerWidth < 640;\n'
+         '    new ResizeObserver(() => {\n'
+         '      if (narrow !== window.innerWidth < 640) {\n'
+         '        narrow = !narrow;\n'
+         '        if (this.networkItemView) {\n'
+         '          this.#place();\n'
+         '          this.#updateUI();\n'
+         '        }\n'
+         '      }\n'
+         '    }).observe(this.element);\n'),
     ],
     'third_party/devtools-frontend/src/front_end/panels/console/ConsoleView.ts': [
         ('      <devtools-button\n'
@@ -7923,6 +8002,16 @@ TOOLS = {
          '  #drawLater?: number;\n'
          '\n'
          '  private scheduleViewportRefresh(): void {\n'),
+        ('        this.viewport.setStickToBottom(this.isScrolledToBottom'
+         '());\n'
+         '      }\n'
+         '      if (this.maybeDirtyWhileMuted) {\n',
+         '        const marked = this.messagesElement.getComponentSelect'
+         'ion();\n'
+         '        this.viewport.setStickToBottom(this.isScrolledToBottom'
+         '() && (!marked || marked.isCollapsed));\n'
+         '      }\n'
+         '      if (this.maybeDirtyWhileMuted) {\n'),
     ],
     'third_party/devtools-frontend/src/front_end/panels/application/ApplicationPanelSidebar.ts': [
         ('      {title: i18nString(UIStrings.application), jslogContext:'
@@ -7956,6 +8045,29 @@ TOOLS = {
     'third_party/devtools-frontend/src/front_end/panels/application/application-meta.ts': [
         ("  application: 'Application',\n",
          "  application: 'Storage',\n"),
+        ('    return Resources.ResourcesPanel.ResourcesPanel.instance();'
+         '\n',
+         '    return Resources.Kept.Kept.instance();\n'),
+        ('UI.ActionRegistration.registerActionExtension({\n'
+         '  category: UI.ActionRegistration.ActionCategory.RESOURCES,\n'
+         "  actionId: 'resources.clear',\n",
+         '    return new Resources.StorageView.StorageRevealer();\n'
+         '  },\n'
+         '});\n',
+         ''),
+        ('function maybeRetrieveContextTypes<T',
+         '  return getClassCallBack(loadedResourcesModule);\n'
+         '}\n'
+         '\n',
+         ''),
+        ("import * as Common from '../../core/common/common.js';\n",
+         "import '../../core/common/common.js';\n"
+         "import '../../core/sdk/sdk.js';\n"),
+        ("import * as SDK from '../../core/sdk/sdk.js';\n",
+         ''),
+        ("import * as PreloadingHelper from './preloading/helper/helper."
+         "js';\n",
+         ''),
     ],
     'third_party/devtools-frontend/src/front_end/panels/sources/SourcesPanel.ts': [
         ('    UI.Context.Context.instance().setFlavor(Workspace.UISource'
@@ -7968,6 +8080,138 @@ TOOLS = {
          '      return;\n'
          '    }\n'
          '    if (!this.#showSourcesViewInWrapper &&\n'),
+        ('      const copyDecodedValueHandler = async(): Promise<void> ='
+         '> {\n',
+         '                                         copyDecodedValueHandl'
+         "er, {jslogContext: 'copy-object'});\n",
+         '      const copyWhole = async(form: string): Promise<void> => '
+         '{\n'
+         '        const result = await remoteObject.callFunctionJSON(\n'
+         '            SDK.PageFunctions.toStringForClipboard, [{value: {'
+         'subtype: remoteObject.subtype, indent, form}}]);\n'
+         '        inspectorFrontendHost.copyText(result ?? remoteObject.'
+         'description);\n'
+         '      };\n'
+         "      if (remoteObject.subtype === 'node') {\n"
+         '        ctxMenuClipboardSection.appendItem(i18nString(UIString'
+         's.copyS, {PH1: String(copyContextMenuTitle)}),\n'
+         '                                           () => void copyWhol'
+         "e('json'), {jslogContext: 'copy-object'});\n"
+         '      } else {\n'
+         "        ctxMenuClipboardSection.appendItem('Copy as JSON', () "
+         "=> void copyWhole('json'), {jslogContext: 'copy-object'});\n"
+         "        ctxMenuClipboardSection.appendItem('Copy as JavaScript"
+         "', () => void copyWhole('js'),\n"
+         "                                           {jslogContext: 'cop"
+         "y-object'});\n"
+         '      }\n'),
+        ('    function toStringForClipboard(this: Object, data: {subtype'
+         ': string, indent: string}): string|undefined {\n',
+         '        return String(this);\n'
+         '      }\n'
+         '    }\n',
+         ''),
+        ('  debuggerPausedMessage: DebuggerPausedMessage;\n'
+         '  sidebarPaneStackWidget',
+         '  paused: boolean;\n'
+         '  stopped: UI.Widget.AnyWidget;\n'
+         '  halts: UI.Widget.AnyWidget;\n'
+         '  debuggerPausedMessage: DebuggerPausedMessage;\n'
+         '  sidebarPaneStackWidget'),
+        ('        name="sources-panel-split-view-state"\n'
+         '        sidebar-initial-size="225"\n'
+         '        show=${!input.isTraceApp && input.isDebuggerSidebarOpe'
+         "n ? 'both' : 'main'}\n",
+         '        name="sources-stopped"\n'
+         '        sidebar-initial-size="0.42"\n'
+         "        show=${input.paused ? 'both' : 'main'}\n"),
+        ('      ${!input.isTraceApp && input.sidebarPaneStackWidget ? (i'
+         'nput.isVertical ? html`\n',
+         '      `) : nothing}\n'
+         '    </devtools-split-view>\n',
+         '      <devtools-widget slot="sidebar" ${widget(UI.Widget.Wrapp'
+         'erWidget, {widget: input.paused ? input.stopped : null})}>\n'
+         '      </devtools-widget>\n'
+         '    </devtools-split-view>\n'
+         '    <devtools-widget class="flex-none" ${widget(UI.Widget.Wrap'
+         'perWidget, {widget: input.halts})}></devtools-widget>\n'),
+        ('          isNavigatorSidebarOpen: this.#isNavigatorSidebarOpen'
+         ',\n',
+         '          isNavigatorSidebarOpen: this.#isNavigatorSidebarOpen'
+         ' && !this.#aside,\n'),
+        ('          onNavigatorSplitChange: (event: CustomEvent<string>)'
+         ' => {\n',
+         '          onNavigatorSplitChange: (event: CustomEvent<string>)'
+         ' => {\n'
+         '            if (this.#aside) {\n'
+         '              return;\n'
+         '            }\n'),
+        ('  toggleNavigatorSidebar(): void {\n',
+         '  toggleNavigatorSidebar(): void {\n'
+         '    if (this.#aside) {\n'
+         '      this.#aside = false;\n'
+         '      this.performUpdate();\n'
+         '      return;\n'
+         '    }\n'),
+        ('  #showDebuggerPausedDetails(details: SDK.DebuggerModel.Debugg'
+         'erPausedDetails): void {\n',
+         '  #showDebuggerPausedDetails(details: SDK.DebuggerModel.Debugg'
+         'erPausedDetails): void {\n'
+         '    window.clearTimeout(this.#back);\n'
+         '    if (!this.#paused && !this.#seen) {\n'
+         '      this.#aside = this.#isNavigatorSidebarOpen && window.inn'
+         'erWidth < 1000;\n'
+         '      this.#seen = true;\n'
+         '    }\n'),
+        ('  #clearInterface(): void {\n',
+         '  #clearInterface(): void {\n'
+         '    window.clearTimeout(this.#back);\n'
+         '    this.#back = window.setTimeout(() => {\n'
+         '      this.#seen = false;\n'
+         '      if (this.#aside) {\n'
+         '        this.#aside = false;\n'
+         '        this.performUpdate();\n'
+         '      }\n'
+         '    }, 400);\n'),
+        ('          debuggerPausedMessage: this.#debuggerPausedMessage,\n'
+         '          sidebar',
+         '          paused: Boolean(this.#paused),\n'
+         '          stopped: this.#stopped,\n'
+         '          halts: this.#halts,\n'
+         '          debuggerPausedMessage: this.#debuggerPausedMessage,\n'
+         '          sidebar'),
+        ('  readonly #debuggerPausedMessage: DebuggerPausedMessage;\n',
+         '  readonly #debuggerPausedMessage: DebuggerPausedMessage;\n'
+         '  readonly #stopped: Stopped = new Stopped();\n'
+         '  readonly #halts: Halts = new Halts();\n'
+         '  #aside = false;\n'
+         '  #seen = false;\n'
+         '  #back = 0;\n'),
+        ('      Breakpoints.BreakpointManager.BreakpointManager.instance'
+         '(),\n'
+         '      Common.Settings.Settings.instance(),\n'
+         '    ]);\n',
+         '      Breakpoints.BreakpointManager.BreakpointManager.instance'
+         '(),\n'
+         '      Common.Settings.Settings.instance(),\n'
+         '    ], reason => this.#stopped.say(reason));\n'),
+        ('    const paused = this.#paused;\n'
+         '    const details = currentDebuggerModel',
+         '    const paused = this.#paused;\n'
+         '    this.performUpdate();\n'
+         '    const details = currentDebuggerModel'),
+        ('    this.sidebarPaneStack = UI.ViewManager.ViewManager.instanc'
+         'e().createStackLocation(\n',
+         '      this.#addExtensionSidebarPane(extensionSidebarPanes[i]);'
+         '\n'
+         '    }\n'
+         '\n',
+         ''),
+        ("import {type EditorClosedEvent, Events, SourcesView} from './S"
+         "ourcesView.js';\n",
+         "import {type EditorClosedEvent, Events, SourcesView} from './S"
+         "ourcesView.js';\n"
+         "import {Halts, Stopped} from './Stopped.js';\n"),
     ],
     'third_party/devtools-frontend/src/front_end/panels/sources/UISourceCodeFrame.ts': [
         ('      CoveragePlugin,\n',
@@ -8068,6 +8312,28 @@ TOOLS = {
          "lineNumberArrow('#171717', '#171717')"),
         ("lineNumberArrow('#5186EC', '#1a73e8')",
          "lineNumberArrow('#5c5c60', '#5c5c60')"),
+        ("    backgroundColor: 'var(--sys-color-yellow-container)',\n"
+         "    outline: '1px solid var(--sys-color-yellow-outline)',\n",
+         "    backgroundColor: 'var(--own-warn-ground, var(--sys-color-y"
+         "ellow-container))',\n"),
+        ("    content: inlineBreakpointArrow('#4285F4', '#1A73E8'),\n",
+         "    content: inlineBreakpointArrow('#171717', '#171717'),\n"),
+        ("    content: inlineBreakpointArrow('#5186EC', '#1A73E8'),\n",
+         "    content: inlineBreakpointArrow('#c8c8cc', '#c8c8cc'),\n"),
+        ("    content: inlineBreakpointArrow('#4285F4', '#1A73E8', '0.2'"
+         '),\n',
+         "    content: inlineBreakpointArrow('#808080', '#808080', '0.3'"
+         '),\n'),
+        ('    to: {\n'
+         "      backgroundColor: 'var(--sys-color-yellow-container)',\n",
+         '    to: {\n'
+         "      backgroundColor: 'var(--own-warn-ground, var(--sys-color"
+         "-yellow-container))',\n"),
+        ("    backgroundColor: 'var(--color-variable-values)',\n"
+         "    marginLeft: '10px',\n"
+         "    padding: '0 5px',\n",
+         "    color: 'var(--sys-color-on-surface-light)',\n"
+         "    marginLeft: '14px',\n"),
     ],
     'third_party/devtools-frontend/src/front_end/panels/elements/DOMTreeElementWidget.ts': [
         ('function renderLinkifiedSrcset(',
@@ -8223,6 +8489,240 @@ TOOLS = {
          '  }\n'
          '  disableEdits = false;\n'
          '  showAIButton = false;\n'),
+        ("import {ImagePreviewPopover} from './ImagePreviewPopover.js';\n",
+         'import {htmlEditor, htmlOf, innerRange, type Message, show, te'
+         "ll} from './HtmlEditor.js';\n"
+         "import {ImagePreviewPopover} from './ImagePreviewPopover.js';\n"),
+        ('  isEditAsHTML?: boolean;\n',
+         '  isEditAsHTML?: boolean;\n'
+         '  inside?: boolean;\n'),
+        ('function createEditAsHTMLState(initialValue: string, callbacks'
+         ': EditAsHTMLCallbacks): CodeMirror.EditorState {\n',
+         '        contextmenu: (event, view) => {\n',
+         "function editorMenu(callbacks: Pick<EditAsHTMLCallbacks, 'onCo"
+         "ntextMenuToggled'>, event: MouseEvent,\n"
+         '                    view: CodeMirror.EditorView): boolean {\n'),
+        ('          void contextMenu.show();\n'
+         '          return true;\n'
+         '        },\n'
+         '      }),\n'
+         '    ],\n'
+         '  });\n'
+         '}\n',
+         '          void contextMenu.show();\n'
+         '          return true;\n'
+         '}\n'
+         '\n'
+         'const droppedEdits = new WeakMap<SDK.DOMModel.DOMNode, string>'
+         '();\n'),
+        ('  private async startEditingAsHTML(commitCallback: (arg0: stri'
+         'ng, arg1: string) => void, disposeCallback: () => void,\n',
+         '    this.editing = {commit, cancel: dispose, resize};\n',
+         '  private async startEditingAsHTML(inside: boolean, done: (wro'
+         'te: boolean) => void,\n'
+         '                                   source: string|null|undefin'
+         'ed): Promise<void> {\n'
+         '    if (source === null || source === undefined || this.editin'
+         'g) {\n'
+         '      done(false);\n'
+         '      return;\n'
+         '    }\n'
+         '    const node = this.node;\n'
+         '    let whole = convertUnicodeCharsToHTMLEntities(source).text'
+         ';\n'
+         '    const part = (html: string): [string, string, string] => {'
+         '\n'
+         '      const range = inside ? innerRange(html) : null;\n'
+         '      return range ? [html.slice(0, range[0]), html.slice(...r'
+         "ange), html.slice(range[1])] : ['', html, ''];\n"
+         '    };\n'
+         '    let [before, shownPart, after] = part(whole);\n'
+         '    let base = source;\n'
+         '    let wrote = false;\n'
+         '    let busy = false;\n'
+         '\n'
+         '    const resize = (): void => {\n'
+         '      if (this.visibleWidth) {\n'
+         '        this.#editorWidth = this.visibleWidth() - this.#getLef'
+         'tIndent() - 30;\n'
+         '        this.requestUpdate();\n'
+         '      }\n'
+         '    };\n'
+         '\n'
+         '    const end = (): void => {\n'
+         '      if (!this.editing && !this.#editorState) {\n'
+         '        return;\n'
+         '      }\n'
+         '      this.editing = null;\n'
+         '      this.#editorState = null;\n'
+         '      this.requestUpdate();\n'
+         '      this.setMultilineEditing?.(null);\n'
+         '      done(wrote);\n'
+         '    };\n'
+         '\n'
+         '    const say = (message: Message|null): void => {\n'
+         '      if (this.#editorRef) {\n'
+         '        tell(this.#editorRef.editor, message);\n'
+         '      }\n'
+         '    };\n'
+         '\n'
+         '    const put = (html: string): void => {\n'
+         '      if (this.#editorRef) {\n'
+         '        show(this.#editorRef.editor, html);\n'
+         '      }\n'
+         '    };\n'
+         '\n'
+         '    const save = async(close: boolean, force = false): Promise'
+         '<void> => {\n'
+         '      const view = this.#editorRef?.editor;\n'
+         '      if (!view || busy) {\n'
+         '        return;\n'
+         '      }\n'
+         '      const value = before + htmlOf(view.state) + after;\n'
+         '      if (value === whole) {\n'
+         '        if (close) {\n'
+         '          end();\n'
+         '        }\n'
+         '        return;\n'
+         '      }\n'
+         '      busy = true;\n'
+         '      const now = await node.getOuterHTML();\n'
+         '      if (now === null || (!force && now !== base)) {\n'
+         '        busy = false;\n'
+         '        say(now === null ? {\n'
+         "          text: 'This element is gone from the page.',\n"
+         "          choices: [{name: 'Close', run: drop}],\n"
+         '        } :\n'
+         '                                  {\n'
+         "                                    text: 'The page changed th"
+         "is element meanwhile.',\n"
+         '                                    choices: [\n'
+         '                                      {\n'
+         "                                        name: 'Take the page\\u"
+         "2019s',\n"
+         '                                        run: () => {\n'
+         '                                          base = now;\n'
+         '                                          whole = convertUnico'
+         'deCharsToHTMLEntities(now).text;\n'
+         '                                          [before, shownPart, '
+         'after] = part(whole);\n'
+         '                                          put(shownPart);\n'
+         '                                        },\n'
+         '                                      },\n'
+         "                                      {name: 'Save mine', run:"
+         ' () => void save(close, true)},\n'
+         '                                    ],\n'
+         '                                  });\n'
+         '        return;\n'
+         '      }\n'
+         '      const changeTracker = this.changeTracker;\n'
+         '      const selector = buildChangeSelector(changeTracker, node'
+         ');\n'
+         '      const error = await new Promise<string|null>(resolve => '
+         'node.setOuterHTML(value, resolve));\n'
+         '      if (error) {\n'
+         '        busy = false;\n'
+         "        say({text: error, choices: [{name: 'Go on', run: () =>"
+         ' say(null)}]});\n'
+         '        return;\n'
+         '      }\n'
+         '      Elements.DOMChanges.trackHTMLEdit(changeTracker, node, s'
+         'elector, whole, value);\n'
+         '      droppedEdits.delete(node);\n'
+         '      wrote = true;\n'
+         '      whole = value;\n'
+         '      const after_ = await node.getOuterHTML();\n'
+         '      busy = false;\n'
+         '      if (close || after_ === null) {\n'
+         '        end();\n'
+         '      } else {\n'
+         '        base = after_;\n'
+         '        say(null);\n'
+         '      }\n'
+         '    };\n'
+         '\n'
+         '    const drop = (): void => {\n'
+         '      const view = this.#editorRef?.editor;\n'
+         '      if (view && before + htmlOf(view.state) + after !== whol'
+         'e) {\n'
+         '        droppedEdits.set(node, htmlOf(view.state));\n'
+         '      }\n'
+         '      end();\n'
+         '    };\n'
+         '\n'
+         '    this.#editorState = htmlEditor(shownPart, {\n'
+         '      save: close => void save(close),\n'
+         '      drop,\n'
+         '      onFocusOut: event => {\n'
+         '        if (!this.#editorRef || this.#editAsHtmlMenuOpen) {\n'
+         '          return;\n'
+         '        }\n'
+         '        const relatedTarget = (event.relatedTarget as Node | n'
+         'ull);\n'
+         '        if (relatedTarget && !relatedTarget.isSelfOrDescendant'
+         '(this.#editorRef) &&\n'
+         '            !relatedTarget.isSelfOrDescendant(this.contentElem'
+         'ent)) {\n'
+         '          void save(true);\n'
+         '        }\n'
+         '      },\n'
+         '      onContextMenu: (event, view) => editorMenu(\n'
+         '          {\n'
+         '            onContextMenuToggled: open => {\n'
+         '              this.#editAsHtmlMenuOpen = open;\n'
+         '            },\n'
+         '          },\n'
+         '          event, view),\n'
+         '    });\n'
+         '    this.requestUpdate();\n'
+         '    resize();\n'
+         '    this.editing = {commit: () => void save(true), cancel: dro'
+         'p, resize};\n'),
+        ('    await this.updateComplete;\n'
+         '    this.#editorRef?.focus();\n',
+         '    await this.updateComplete;\n'
+         '    this.#editorRef?.focus();\n'
+         '    const dropped = droppedEdits.get(node);\n'
+         '    if (dropped) {\n'
+         '      const forget = (): void => {\n'
+         '        droppedEdits.delete(node);\n'
+         '        say(null);\n'
+         '      };\n'
+         '      say({\n'
+         "        text: 'You left here with changes that weren\\u2019t sa"
+         "ved.',\n"
+         '        choices: [\n'
+         "          {name: 'Forget them', run: forget},\n"
+         '          {\n'
+         "            name: 'Bring them back',\n"
+         '            run: () => {\n'
+         '              put(dropped);\n'
+         '              forget();\n'
+         '            },\n'
+         '          },\n'
+         '        ],\n'
+         '      });\n'
+         '    }\n'),
+        ('    const output: ViewOutput = {};\n'
+         '    this.#view({\n',
+         '    if (this.#editorState && this.#editorRef) {\n'
+         '      this.#editorState = this.#editorRef.state;\n'
+         '    }\n'
+         '    const output: ViewOutput = {};\n'
+         '    this.#view({\n'),
+        ('        this.toggleEditAsHTML(edit.editAsHTMLCallback);\n',
+         '        this.toggleEditAsHTML(edit.editAsHTMLCallback, undefin'
+         'ed, edit.inside);\n'),
+        ('  toggleEditAsHTML(callback?: ((arg0: boolean) => void), start'
+         'Editing?: boolean): void {\n',
+         '  toggleEditAsHTML(callback?: ((arg0: boolean) => void), start'
+         'Editing?: boolean, inside = false): void {\n'),
+        ('    const node = this.node;\n'
+         '    const selectNode = (error: string|null): void => {\n',
+         '        .catch(disposeCallback);\n',
+         '    const done = (wrote: boolean): void => callback?.(wrote);\n'
+         '    void this.node.getOuterHTML().then(html => this.startEditi'
+         'ngAsHTML(inside, done, html)).catch(() => done(false));\n'),
     ],
     'third_party/devtools-frontend/src/front_end/panels/elements/DOMTreeWidget.ts': [
         ('      if (event.detail < 2 || UI.UIUtils.isBeingEdited(event.t'
@@ -8493,6 +8993,15 @@ TOOLS = {
          'const WINDOW_FIRST = 50;\n'
          'const WINDOW_STEP = 80;\n'
          'const WINDOW_MOST = 240;\n'),
+        ('  toggleEditAsHTML(node: SDK.DOMModel.DOMNode, startEditing?: '
+         'boolean, callback?: (() => void)): void {\n',
+         '  toggleEditAsHTML(node: SDK.DOMModel.DOMNode, startEditing?: '
+         'boolean, callback?: (() => void), inside = false): void {\n'),
+        ('      isEditAsHTML: true,\n'
+         '      editAsHTMLCallback: editingFinished,\n',
+         '      isEditAsHTML: true,\n'
+         '      inside,\n'
+         '      editAsHTMLCallback: editingFinished,\n'),
     ],
     'third_party/devtools-frontend/src/front_end/panels/elements/domTreeWidget.css': [
         ('.ad-provenance-tooltip {\n',
@@ -8593,6 +9102,31 @@ TOOLS = {
         ('    const activeHeight = visibleHeight * 2;\n',
          '    const activeHeight = this.#stickToBottom ? visibleHeight :'
          ' visibleHeight * 2;\n'),
+        ("    if (element.closest('.hidden-stack-trace, .hidden')) {\n",
+         "    if (!this.#placesToo && element.closest('.console-message-"
+         "anchor')) {\n"
+         '      return false;\n'
+         '    }\n'
+         "    if (element.closest('.hidden-stack-trace, .hidden')) {\n"),
+        ('  private selectedText(): string|null {\n'
+         '    this.updateSelectionModel(this.element.getComponentSelecti'
+         'on());\n'
+         '    if (!this.headSelection || !this.anchorSelection) {\n'
+         '      return null;\n'
+         '    }\n',
+         '  #placesToo = false;\n'
+         '\n'
+         '  private selectedText(): string|null {\n'
+         '    this.updateSelectionModel(this.element.getComponentSelecti'
+         'on());\n'
+         '    if (!this.headSelection || !this.anchorSelection) {\n'
+         '      return null;\n'
+         '    }\n'
+         '    this.#placesToo = [this.headSelection.node, this.anchorSel'
+         'ection.node].every(node => {\n'
+         '      return (node instanceof Element ? node : node?.parentEle'
+         "ment)?.closest('.console-message-anchor');\n"
+         '    });\n'),
     ],
     'third_party/devtools-frontend/src/front_end/core/sdk/DOMModel.ts': [
         ('  async resolvePromise(): Promise<DOMNode|null> {\n',
@@ -8615,6 +9149,485 @@ TOOLS = {
          "=== 'function' &&\n"
          '                              typeof oldConfig?.widgetParams?.'
          "[key] === 'function');\n"),
+    ],
+    'third_party/devtools-frontend/src/front_end/core/sdk/PageFunctions.ts': [
+        ('export function toStringForClipboard(',
+         '    return String(this);\n'
+         '  }\n'
+         '}\n',
+         'export function toStringForClipboard(this: Object, data: {\n'
+         '  subtype: string|undefined,\n'
+         '  indent: string,\n'
+         '  form?: string,\n'
+         '}): string|undefined {\n'
+         "  const script = data.form === 'js';\n"
+         "  const step = typeof data.indent === 'string' ? data.indent :"
+         " '  ';\n"
+         "  if (typeof this === 'undefined') {\n"
+         '    return String(data.subtype);\n'
+         '  }\n'
+         "  if (data.subtype === 'node') {\n"
+         '    return this instanceof Element ? this.outerHTML : this ins'
+         'tanceof Node ? String(this.nodeValue) : undefined;\n'
+         '  }\n'
+         '  const open = new Map<unknown, string>();\n'
+         '  const quote = (text: string): string => JSON.stringify(text)'
+         ';\n'
+         '  const key = (name: string): string => script && /^[A-Za-z_$]'
+         '[\\w$]*$/.test(name) ? name : quote(name);\n'
+         '  const list = (parts: string[], before: string, after: string'
+         ', space: string): string => {\n'
+         '    return parts.length ? `${before}\\n${parts.map(part => spac'
+         "e + step + part).join(',\\n')}\\n${space}${after}` :\n"
+         '                          before + after;\n'
+         '  };\n'
+         '  const write = (value: unknown, path: string, space: string):'
+         ' string|undefined => {\n'
+         '    switch (typeof value) {\n'
+         "      case 'string':\n"
+         '        return quote(value);\n'
+         "      case 'boolean':\n"
+         '        return String(value);\n'
+         "      case 'number':\n"
+         "        return Object.is(value, -0) && script ? '-0' :\n"
+         '            Number.isFinite(value) || script  ? String(value) '
+         ':\n'
+         '                                                quote(String(v'
+         'alue));\n'
+         "      case 'bigint':\n"
+         '        return script ? `${value}n` : quote(String(value));\n'
+         "      case 'undefined':\n"
+         "        return script ? 'undefined' : undefined;\n"
+         "      case 'symbol':\n"
+         "        return script ? `Symbol(${quote(value.description ?? '"
+         "')})` : undefined;\n"
+         "      case 'function':\n"
+         '        return script ? Function.prototype.toString.call(value'
+         ') : undefined;\n'
+         '    }\n'
+         '    if (value === null) {\n'
+         "      return 'null';\n"
+         '    }\n'
+         '    const above = open.get(value);\n'
+         '    if (above !== undefined) {\n'
+         '      return quote(`[the same as ${above}]`);\n'
+         '    }\n'
+         '    if (value instanceof Date) {\n'
+         "      const time = Number.isNaN(value.getTime()) ? 'Invalid Da"
+         "te' : value.toISOString();\n"
+         '      return script ? `new Date(${quote(time)})` : quote(time)'
+         ';\n'
+         '    }\n'
+         '    if (value instanceof RegExp) {\n'
+         '      return script ? String(value) : quote(String(value));\n'
+         '    }\n'
+         '    if (value instanceof Element) {\n'
+         '      return quote(value.outerHTML);\n'
+         '    }\n'
+         '    if (value instanceof Boolean || value instanceof Number ||'
+         ' value instanceof String) {\n'
+         '      return write(value.valueOf(), path, space);\n'
+         '    }\n'
+         '    open.set(value, path);\n'
+         '    const below = space + step;\n'
+         '    const inside = (one: unknown, name: string): string => wri'
+         "te(one, name, below) ?? 'null';\n"
+         '    let text: string;\n'
+         '    if (Array.isArray(value)) {\n'
+         '      text = list(Array.from(value as unknown[], (one, at) => '
+         "inside(one, `${path}[${at}]`)), '[', ']', space);\n"
+         '    } else if (ArrayBuffer.isView(value) && !(value instanceof'
+         ' DataView)) {\n'
+         '      const kind = value.constructor.name;\n'
+         '      const all = [...(value as unknown as Iterable<number>)].'
+         "map(one => write(one, path, below)).join(', ');\n"
+         '      text = script ? `new ${kind}([${all}])` : `[${all}]`;\n'
+         '    } else if (value instanceof Map) {\n'
+         '      const entries = [...value];\n'
+         "      if (script || entries.some(([name]) => typeof name !== '"
+         "string')) {\n"
+         '        const pairs = entries.map(([name, one]) => `[${inside('
+         'name, path)}, ${inside(one, `${path}.get(…)`)}]`);\n'
+         "        text = list(pairs, script ? 'new Map([' : '[', script "
+         "? '])' : ']', space);\n"
+         '      } else {\n'
+         '        text = list(entries.map(([name, one]) => `${quote(name'
+         ")}: ${inside(one, `${path}.${name}`)}`), '{', '}', space);\n"
+         '      }\n'
+         '    } else if (value instanceof Set) {\n'
+         '      text = list([...value].map(one => inside(one, path)), sc'
+         "ript ? 'new Set([' : '[', script ? '])' : ']', space);\n"
+         '    } else {\n'
+         '      const one = value as object;\n'
+         '      const names = Object.keys(one);\n'
+         '      if (value instanceof Error) {\n'
+         "        names.unshift(...['name', 'message', 'stack', 'cause']"
+         '.filter(name => name in one && !names.includes(name)));\n'
+         '      }\n'
+         '      const parts: string[] = [];\n'
+         '      for (const name of names) {\n'
+         '        let part: string|undefined;\n'
+         '        try {\n'
+         '          part = write((value as Record<string, unknown>)[name'
+         '], `${path}.${name}`, below);\n'
+         '        } catch (problem) {\n'
+         '          if (problem instanceof RangeError) {\n'
+         '            throw problem;\n'
+         '          }\n'
+         '          part = quote(`[not readable: ${problem}]`);\n'
+         '        }\n'
+         '        if (part !== undefined) {\n'
+         '          parts.push(`${key(name)}: ${part}`);\n'
+         '        }\n'
+         '      }\n'
+         "      text = list(parts, '{', '}', space);\n"
+         '    }\n'
+         '    open.delete(value);\n'
+         '    return text;\n'
+         '  };\n'
+         '  try {\n'
+         "    return write(this, 'the whole', '');\n"
+         '  } catch {\n'
+         '    try {\n'
+         '      return JSON.stringify(this, null, step);\n'
+         '    } catch (problem) {\n'
+         '      return `[too deep or too large to copy: ${problem}]`;\n'
+         '    }\n'
+         '  }\n'
+         '}\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/core/sdk/sdk.ts': [
+        ("import * as OverlayModel from './OverlayModel.js';\n",
+         "import * as OverlayModel from './OverlayModel.js';\n"
+         "import * as PageFunctions from './PageFunctions.js';\n"),
+        ('  OverlayModel,\n',
+         '  OverlayModel,\n'
+         '  PageFunctions,\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/ui/legacy/Treeoutline.ts': [
+        ('    if (!element || treeElementBylistItemNode.get(element) !=='
+         ' this || element.hasSelection()) {\n',
+         '    if (!element || treeElementBylistItemNode.get(element) !=='
+         ' this || element.hasSelection() ||\n'
+         '        Math.hypot(event.clientX - pressedAt.x, event.clientY '
+         '- pressedAt.y) > 4) {\n'),
+        ("    this.listItemNode.addEventListener('mousedown', (this.hand"
+         'leMouseDown.bind(this) as EventListener), false);\n',
+         "    this.listItemNode.addEventListener('mousedown', (this.hand"
+         'leMouseDown.bind(this) as EventListener), false);\n'
+         '    watchPresses();\n'),
+        ('class TreeViewTreeElement extends TreeElement {\n',
+         'const pressedAt = {x: 0, y: 0};\n'
+         'let watching = false;\n'
+         '\n'
+         'function watchPresses(): void {\n'
+         '  if (!watching) {\n'
+         '    watching = true;\n'
+         "    window.addEventListener('mousedown', event => Object.assig"
+         'n(pressedAt, {x: event.clientX, y: event.clientY}), true);\n'
+         '  }\n'
+         '}\n'
+         '\n'
+         'class TreeViewTreeElement extends TreeElement {\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/elements/BUILD.gn': [
+        ('    "ImagePreviewPopover.ts",\n',
+         '    "HtmlEditor.ts",\n'
+         '    "ImagePreviewPopover.ts",\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/elements/DOMTreeContextMenu.ts': [
+        ("  editAsHtml: 'Edit as HTML',\n",
+         "  editAsHtml: 'Edit HTML',\n"),
+        ("                                         {jslogContext: 'eleme"
+         "nts.edit-as-html'});\n",
+         "                                         {jslogContext: 'eleme"
+         "nts.edit-as-html'});\n"
+         '    if (domNode.nodeType() === Node.ELEMENT_NODE && domNode.ch'
+         'ildNodeCount()) {\n'
+         "      contextMenu.editSection().appendItem('Edit what\\u2019s i"
+         "nside',\n"
+         '                                           () => domTreeWidget'
+         '.toggleEditAsHTML(domNode, undefined, undefined, true),\n'
+         "                                           {jslogContext: 'ele"
+         "ments.edit-as-html'});\n"
+         '    }\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/ui/components/text_editor/BUILD.gn': [
+        ('    "AccessiblePlaceholder.ts",\n',
+         '    "AccessiblePlaceholder.ts",\n'
+         '    "Addresses.ts",\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/ui/components/text_editor/text_editor.ts': [
+        ("export * as AccessiblePlaceholder from './AccessiblePlaceholde"
+         "r.js';\n",
+         "export * as AccessiblePlaceholder from './AccessiblePlaceholde"
+         "r.js';\n"
+         "export * as Addresses from './Addresses.js';\n"),
+    ],
+    'third_party/devtools-frontend/src/front_end/ui/components/text_editor/config.ts': [
+        ("import {editorTheme} from './theme.js';\n",
+         "import {addresses} from './Addresses.js';\n"
+         "import {editorTheme} from './theme.js';\n"),
+        ('    CM.highlightSelectionMatches(),\n'
+         '    CM.history(),\n',
+         '    CM.highlightSelectionMatches(),\n'
+         '    addresses(),\n'
+         '    CM.history(),\n'),
+        ("          const iconName = open ? 'triangle-down' : 'triangle-"
+         "right';\n",
+         "          const iconName = open ? 'chevron-down' : 'chevron-ri"
+         "ght';\n"),
+    ],
+    'third_party/devtools-frontend/src/front_end/ui/legacy/components/object_ui/ObjectPropertiesSection.ts': [
+        ('    content = tooLong ? widget(ExpandableTextPropertyValue, {t'
+         'ext}) : text;\n'
+         '  } else if (isTrustedType) {\n',
+         '    content = tooLong ? widget(ExpandableTextPropertyValue, {t'
+         'ext}) : TextEditor.Addresses.withAddresses(text);\n'
+         '  } else if (isTrustedType) {\n'),
+        ('export function renderPropertyValue(value: SDK.RemoteObject.Re'
+         'moteObject, wasThrown: boolean, showPreview: boolean,\n',
+         'function copyRow(event: Event, object?: SDK.RemoteObject.Remot'
+         'eObject): void {\n'
+         '  const marked = (event.currentTarget as Node | null)?.getComp'
+         'onentSelection();\n'
+         '  if (!object || event.handled || (marked && !marked.isCollaps'
+         'ed)) {\n'
+         '    return;\n'
+         '  }\n'
+         '  event.handled = true;\n'
+         '  event.stopPropagation();\n'
+         '  const host = Host.InspectorFrontendHost.InspectorFrontendHos'
+         'tInstance;\n'
+         "  if (object.type === 'string') {\n"
+         '    host.copyText(object.value as string);\n'
+         '    return;\n'
+         '  }\n'
+         "  if (object.type !== 'object') {\n"
+         '    host.copyText(object.description);\n'
+         '    return;\n'
+         '  }\n'
+         '  void object\n'
+         '      .callFunctionJSON(SDK.PageFunctions.toStringForClipboard'
+         ", [{value: {subtype: object.subtype, indent: '  '}}])\n"
+         '      .then(text => host.copyText(text ?? object.description))'
+         ';\n'
+         '}\n'
+         '\n'
+         'export function renderPropertyValue(value: SDK.RemoteObject.Re'
+         'moteObject, wasThrown: boolean, showPreview: boolean,\n'),
+        ('      @contextmenu=${onContextMenu}\n'
+         '      @expand=${onExpand}\n'
+         '      data-object-property-name-for-test=${property.name}\n',
+         '      @contextmenu=${onContextMenu}\n'
+         '      @expand=${onExpand}\n'
+         '      @clipboard-copy=${(e: Event) => copyRow(e, property.obje'
+         'ct ?? property.property.value)}\n'
+         '      data-object-property-name-for-test=${property.name}\n'),
+        ('                         e.detail.expanded, e.detail.recursive'
+         'ly)} @contextmenu=${onRootItemContextMenuHandler}>\n',
+         '                         e.detail.expanded, e.detail.recursive'
+         'ly)} @contextmenu=${onRootItemContextMenuHandler} @clipboard-c'
+         'opy=${\n'
+         '                     (e: Event) => copyRow(e, input.objectTree'
+         '.object)}>\n'),
+    ],
+    'third_party/devtools-frontend/src/config/gni/devtools_grd_files.gni': [
+        ('  "front_end/ui/lit/lit.js",\n',
+         '  "front_end/ui/lit/lit.js",\n'
+         '  "front_end/ui/reader/reader.js",\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/application/BUILD.gn': [
+        ('    "KeyValueStorageItemsView.ts",\n',
+         '    "Kept.ts",\n'
+         '    "KeptWorld.ts",\n'
+         '    "KeyValueStorageItemsView.ts",\n'),
+        ('    "../../models/issues_manager:bundle",\n'
+         '    "../../models/stack_trace:bundle",\n'
+         '    "../../models/web_mcp:bundle",\n'
+         '    "../../models/workspace:bundle",\n'
+         '    "../../panels/console:bundle",\n',
+         '    "../../models/issues_manager:bundle",\n'
+         '    "../../models/logs:bundle",\n'
+         '    "../../models/stack_trace:bundle",\n'
+         '    "../../models/web_mcp:bundle",\n'
+         '    "../../models/workspace:bundle",\n'
+         '    "../../panels/console:bundle",\n'),
+        ('    "../../ui/lit:bundle",\n'
+         '    "../../ui/settings:bundle",\n',
+         '    "../../ui/lit:bundle",\n'
+         '    "../../ui/reader:bundle",\n'
+         '    "../../ui/settings:bundle",\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/application/application.ts': [
+        ("import * as ApplicationPanelSidebar from './ApplicationPanelSi"
+         "debar.js';\n",
+         '  WebMCPView,\n'
+         '};\n',
+         "import * as Kept from './Kept.js';\n"
+         '\n'
+         'export {\n'
+         '  Kept,\n'
+         '};\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/network/BUILD.gn': [
+        ('    "requestPayloadView.css",\n',
+         '    "requestPayloadView.css",\n'
+         '    "requestReader.css",\n'),
+        ('    "RequestPreviewView.ts",\n',
+         '    "RequestPreviewView.ts",\n'
+         '    "RequestReader.ts",\n'),
+        ('    "RequestTimingView.ts",\n',
+         '    "RequestTimingView.ts",\n'
+         '    "RequestWords.ts",\n'),
+        ('    "../../models/emulation:bundle",\n'
+         '    "../../models/har:bundle",\n',
+         '    "../../models/emulation:bundle",\n'
+         '    "../../models/har:bundle",\n'
+         '    "../../models/issues_manager:bundle",\n'),
+        ('    "../../services/tracing:bundle",\n'
+         '    "../../ui/components/adorners:bundle",\n',
+         '    "../../services/tracing:bundle",\n'
+         '    "../../third_party/diff:bundle",\n'
+         '    "../../ui/components/adorners:bundle",\n'),
+        ('    "../../ui/legacy/theme_support:bundle",\n'
+         '    "../../ui/lit:bundle",\n',
+         '    "../../ui/legacy/theme_support:bundle",\n'
+         '    "../../ui/lit:bundle",\n'
+         '    "../../ui/reader:bundle",\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/network/networkLogView.css': [
+        ('  .network-log-grid.data-grid tr.selected,\n',
+         '  .network-log-grid.data-grid tbody tr.revealed.selected,\n'
+         '  .network-log-grid.data-grid tbody tr.revealed {\n'
+         '    outline: none;\n'
+         '    box-shadow: none;\n'
+         '  }\n'
+         '\n'
+         '  .network-log-grid.data-grid .initiator-column .devtools-link'
+         ',\n'
+         '  .network-log-grid.data-grid .initiator-column button.link {\n'
+         '    color: var(--sys-color-on-surface-subtle);\n'
+         '    text-decoration: none;\n'
+         '\n'
+         '    &:hover {\n'
+         '      text-decoration: underline;\n'
+         '    }\n'
+         '  }\n'
+         '\n'
+         '  .network-log-grid.data-grid :is(.status-column, .type-column'
+         ', .size-column, .time-column) {\n'
+         '    color: var(--sys-color-on-surface-subtle);\n'
+         '    font-variant-numeric: tabular-nums;\n'
+         '  }\n'
+         '\n'
+         '  .network-log-grid.data-grid tr.selected,\n'),
+        ('    white-space: nowrap;\n'
+         '    text-overflow: ellipsis;\n'
+         '    overflow: hidden;\n'
+         '    user-select: text;\n'
+         '  }\n'
+         '\n'
+         '  devtools-toolbar.network-summary-bar {\n'
+         '    border-bottom: 0;\n',
+         '    white-space: nowrap;\n'
+         '    overflow: hidden;\n'
+         '    user-select: text;\n'
+         '  }\n'
+         '\n'
+         '  devtools-toolbar.network-summary-bar {\n'
+         '    border-bottom: 0;\n'
+         '    flex-wrap: wrap;\n'
+         '    max-height: 28px;\n'
+         '    box-sizing: border-box;\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/core/sdk/NetworkManager.ts': [
+        ('      maxPostDataSize: MAX_EAGER_POST_REQUEST_BODY_LENGTH,\n',
+         '      maxPostDataSize: MAX_EAGER_POST_REQUEST_BODY_LENGTH,\n'
+         '      maxResourceBufferSize: 120 * 1000 * 1000,\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/sources/BUILD.gn': [
+        ('    "sourcesView.css",\n',
+         '    "sourcesView.css",\n'
+         '    "stopped.css",\n'),
+        ('    "SourcesView.ts",\n',
+         '    "SourcesView.ts",\n'
+         '    "Stopped.ts",\n'),
+        ('    "../../ui/lit:bundle",\n'
+         '    "../../ui/settings:bundle",\n'
+         '    "../../ui/visual_logging:bundle",\n'
+         '    "../common:bundle",\n',
+         '    "../../ui/lit:bundle",\n'
+         '    "../../ui/reader:bundle",\n'
+         '    "../../ui/settings:bundle",\n'
+         '    "../../ui/visual_logging:bundle",\n'
+         '    "../common:bundle",\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/sources/SourcesView.ts': [
+        ('import {Events as UISourceCodeFrameEvents, UISourceCodeFrame} '
+         "from './UISourceCodeFrame.js';\n",
+         "import {pause, pauseOn} from './Stopped.js';\n"
+         'import {Events as UISourceCodeFrameEvents, UISourceCodeFrame} '
+         "from './UISourceCodeFrame.js';\n"),
+        ('  const debuggerHidden = !isDebuggerSidebarOpen;\n',
+         '    ></devtools-button>`;\n',
+         '  if (!isDebuggerSidebarButtonEnabled) {\n'
+         '    return nothing;\n'
+         '  }\n'
+         '  return html`\n'
+         '    <devtools-button\n'
+         '      class="toolbar-button"\n'
+         '      title="Pause script execution"\n'
+         '      aria-label="Pause script execution"\n'
+         "      .iconName=${'pause'}\n"
+         '      .variant=${Buttons.Button.Variant.TOOLBAR}\n'
+         '      @click=${() => pause()}\n'
+         '    ></devtools-button>\n'
+         '    <devtools-button\n'
+         '      class="toolbar-button"\n'
+         '      title="Pause on…"\n'
+         '      aria-label="Pause on…"\n'
+         "      .iconName=${'chevron-down'}\n"
+         '      .variant=${Buttons.Button.Variant.TOOLBAR}\n'
+         '      @click=${(event: MouseEvent) => pauseOn(event)}\n'
+         '    ></devtools-button>`;\n'),
+        ('      ((!input.isInWrapper && !input.isTraceApp && input.isVer'
+         'tical) ?\n',
+         '      ((!input.isInWrapper && !input.isTraceApp) ?\n'),
+        ('  const bottomToolbarContent: LitTemplate = (!input.isInWrappe'
+         'r && !input.isTraceApp && !input.isVertical) ?\n',
+         '      nothing;\n',
+         '  const bottomToolbarContent: LitTemplate = nothing;\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/accessibility/accessibility.ts': [
+        ("import * as AccessibilityAnnouncementRecordingListView from '."
+         "/AccessibilityAnnouncementRecordingListView.js';\n",
+         '};\n',
+         "import * as Reach from './Reach.js';\n"
+         '\n'
+         'export {\n'
+         '  Reach,\n'
+         '};\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/accessibility/accessibility-meta.ts': [
+        ('  location: UI.ViewManager.ViewLocationValues.ELEMENTS_SIDEBAR'
+         ',\n',
+         '  location: UI.ViewManager.ViewLocationValues.PANEL,\n'),
+        ('  order: 10,\n'
+         '  persistence: UI.ViewManager.ViewPersistence.PERMANENT,\n',
+         '  order: 90,\n'
+         '  persistence: UI.ViewManager.ViewPersistence.CLOSEABLE,\n'),
+        ('    return Accessibility.AccessibilitySidebarView.Accessibilit'
+         'ySidebarView.instance();\n',
+         '    return Accessibility.Reach.Reach.instance();\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/accessibility/BUILD.gn': [
+        ('    "AccessibilitySubPane.ts",\n',
+         '    "AccessibilitySubPane.ts",\n'
+         '    "Reach.ts",\n'),
+        ('    "../../ui/lit:bundle",\n',
+         '    "../../ui/lit:bundle",\n'
+         '    "../../ui/reader:bundle",\n'),
     ],
 }
 

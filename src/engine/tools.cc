@@ -336,7 +336,7 @@ void Tools::DispatchProtocolMessage(content::DevToolsAgentHost* host,
   }
   for (size_t at = 0; at < text.size(); at += kChunk) {
     Call("dispatchMessageChunk", base::Value(text.substr(at, kChunk)),
-         base::Value(base::NumberToString(at ? 0 : text.size())));
+         at ? base::Value() : base::Value(static_cast<int>(text.size())));
   }
 }
 

@@ -105,6 +105,7 @@ function show(id: string): void {
 export function fill(menu: UI.ContextMenu.ContextMenu): void {
   const first = menu.headerSection();
   first.appendItem('Memory', () => show('heap-profiler'), {jslogContext: 'heap-profiler'});
+  first.appendItem('Accessibility', () => show('accessibility.view'), {jslogContext: 'accessibility.view'});
   first.appendAction('sources.search', 'Search in all files', true);
   first.appendAction('main.toggle-drawer',
                      UI.InspectorView.InspectorView.instance().drawerVisible() ? 'Hide the console below' :
