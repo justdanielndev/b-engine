@@ -69,6 +69,7 @@ void Alike(Isolate*, const void*, std::vector<const void*>*);
 void AdoptWorld(Isolate*, Local<Context>, MicrotaskQueue*);
 int DataCount(Local<Context>);
 bool Unheard(Isolate*, Local<Promise>);
+void Waits(Isolate*, std::vector<std::pair<Local<Promise>, Local<Function>>>*);
 void Sweep(Isolate*);
 bool IsTask(Isolate*, Local<Object>);
 void MoveTask(Isolate*, Local<Object>, Local<Object>);

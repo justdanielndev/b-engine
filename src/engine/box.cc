@@ -2,6 +2,7 @@
 #include <mach-o/dyld.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 #include "base/allocator/early_zone_registration_apple.h"
 #include "sandbox/mac/seatbelt_exec.h"
@@ -22,7 +23,7 @@ __attribute__((constructor)) void Close(int argc, char** argv) {
       sandbox::SeatbeltExecServer::CreateFromArguments(path, argc, argv);
   if (seatbelt.sandbox_required &&
       (!seatbelt.server || !seatbelt.server->InitializeSandbox())) {
-    abort();
+    _exit(1);
   }
   g_closed = true;
 }

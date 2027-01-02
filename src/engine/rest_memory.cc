@@ -49,6 +49,7 @@
 #include "src/objects/js-segment-iterator-inl.h"
 #include "src/objects/js-segmenter-inl.h"
 #include "src/objects/js-segments-inl.h"
+#include "src/objects/promise-inl.h"
 #include "src/objects/visitors.h"
 #include "src/snapshot/context-serializer.h"
 #include "src/snapshot/snapshot-utils.h"
@@ -802,6 +803,39 @@ void Sweep(Isolate* raw) {
 bool Unheard(Isolate* raw, Local<Promise> one) {
   auto p = Utils::OpenDirectHandle(*one);
   return p->status() == Promise::kPending && internal::IsSmi(p->reactions());
+}
+
+void Waits(Isolate* raw,
+           std::vector<std::pair<Local<Promise>, Local<Function>>>* out) {
+  namespace i = internal;
+  auto* isolate = reinterpret_cast<i::Isolate*>(raw);
+  std::vector<
+      std::pair<i::DirectHandle<i::JSPromise>, i::DirectHandle<i::JSReceiver>>>
+      found;
+  {
+    i::HeapObjectIterator it(isolate->heap());
+    for (i::Tagged<i::HeapObject> o = it.Next(); !o.is_null(); o = it.Next()) {
+      if (!i::IsJSPromise(o) ||
+          i::Cast<i::JSPromise>(o)->status() != Promise::kPending)
+        continue;
+      for (i::Tagged<i::Object> at = i::Cast<i::JSPromise>(o)->reactions();
+           i::IsPromiseReaction(at);
+           at = i::Cast<i::PromiseReaction>(at)->next()) {
+        auto one = i::Cast<i::PromiseReaction>(at);
+        const i::Tagged<i::Object> ends[] = {one->fulfill_handler(),
+                                             one->reject_handler()};
+        for (i::Tagged<i::Object> end : ends)
+          if (i::IsJSFunction(end) &&
+              i::Cast<i::JSFunction>(end)->shared()->IsApiFunction())
+            found.emplace_back(
+                i::direct_handle(i::Cast<i::JSPromise>(o), isolate),
+                i::direct_handle(i::Cast<i::JSReceiver>(end), isolate));
+      }
+    }
+  }
+  for (auto& [p, f] : found)
+    out->emplace_back(Utils::ToLocal(i::Cast<i::JSObject>(p)).As<Promise>(),
+                      Utils::ToLocal(i::Cast<i::JSObject>(f)).As<Function>());
 }
 
 StartupData WriteMemory(

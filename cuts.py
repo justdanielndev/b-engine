@@ -9631,7 +9631,230 @@ TOOLS = {
     ],
 }
 
-for files in (MORE, TOOLS):
+GLASS = {
+    'third_party/blink/renderer/core/paint/build.gni': [
+        ('  "highlight_overlay.cc",\n',
+         (
+             '  "ground.cc",\n'
+             '  "ground.h",\n'
+             '  "highlight_overlay.cc",\n')),
+    ],
+    'third_party/blink/renderer/core/paint/view_painter.cc': [
+        ((
+             '#include "third_party/blink/renderer/core/paint/object_painter.h"\n'),
+         (
+             '#include "third_party/blink/renderer/core/paint/ground.h"\n'
+             '#include "third_party/blink/renderer/core/paint/object_painter.h"\n')),
+        ((
+             '          : base_background_color.Blend(root_element_background_color);\n'),
+         (
+             '          : base_background_color.Blend(root_element_background_color);\n'
+             '  if (const auto ground = GroundOf(document)) {\n'
+             '    combined_background_color = *ground;\n'
+             '  }\n')),
+    ],
+    'third_party/blink/renderer/core/paint/box_fragment_painter.cc': [
+        ((
+             '#include "third_party/blink/renderer/core/paint/box_decoration_data.h"\n'),
+         (
+             '#include "third_party/blink/renderer/core/paint/box_decoration_data.h"\n'
+             '#include "third_party/blink/renderer/core/paint/ground.h"\n')),
+        ((
+             '  if (layout_box.BackgroundIsKnownToBeObscured())\n'
+             '    return;\n'),
+         (
+             '  if (layout_box.BackgroundIsKnownToBeObscured() || IsGround(layout_box)) {\n'
+             '    return;\n'
+             '  }\n')),
+        ((
+             '    DisplayItem::Type display_item_type,\n'
+             '    const BoxDecorationData& box_decoration_data) {\n'),
+         (
+             '    DisplayItem::Type display_item_type,\n'
+             '    const BoxDecorationData& box_decoration_data) {\n'
+             '  PaintBar(paint_info, To<LayoutBox>(*box_fragment_.GetLayoutObject()),\n'
+             '           paint_rect, background_client);\n')),
+    ],
+    'third_party/blink/renderer/core/frame/local_frame_view.cc': [
+        ((
+             '#include "third_party/blink/renderer/core/paint/paint_layer.h"\n'),
+         (
+             '#include "third_party/blink/renderer/core/paint/ground.h"\n'
+             '#include "third_party/blink/renderer/core/paint/paint_layer.h"\n')),
+        ('    GetPage()->GetLinkHighlight().UpdateBeforePrePaint();\n',
+         (
+             '    GetPage()->GetLinkHighlight().UpdateBeforePrePaint();\n'
+             '    UpdateGround(*this);\n')),
+        ((
+             '  Color result = BaseBackgroundColor();\n'
+             '\n'
+             '  bool blend_with_base = true;\n'),
+         (
+             '  if (const auto ground = GroundOf(*frame_->GetDocument())) {\n'
+             '    return *ground;\n'
+             '  }\n'
+             '  Color result = BaseBackgroundColor();\n'
+             '\n'
+             '  bool blend_with_base = true;\n')),
+    ],
+    'third_party/blink/renderer/core/exported/web_view_impl.cc': [
+        ((
+             '#include "third_party/blink/renderer/core/paint/paint_layer_scrollable_area.h"\n'),
+         (
+             '#include "third_party/blink/renderer/core/paint/ground.h"\n'
+             '#include "third_party/blink/renderer/core/paint/paint_layer_scrollable_area.h"\n')),
+        ('namespace blink {\n',
+         (
+             'namespace blink {\n'
+             'namespace {\n'
+             '\n'
+             'int ShareOf(SkColor color) {\n'
+             '  const int alpha = SkColorGetA(color);\n'
+             '  return alpha ? alpha : 255;\n'
+             '}\n'
+             '\n'
+             '}\n')),
+        ((
+             '  page_->SetRendererPreferences(renderer_preferences_);\n'
+             '  CoreInitializer'),
+         (
+             '  page_->SetRendererPreferences(renderer_preferences_);\n'
+             '  SetGroundShare(*page_, ShareOf(page_base_background_color_));\n'
+             '  CoreInitializer')),
+        ('    return Color::FromSkColor(page_base_background_color_);\n',
+         (
+             '    return Color::FromSkColor(\n'
+             '        ShareOf(page_base_background_color_) < 255\n'
+             '            ? SkColorSetA(page_base_background_color_, 255)\n'
+             '            : page_base_background_color_);\n')),
+        ('  page_base_background_color_ = new_color;\n',
+         (
+             '  page_base_background_color_ = new_color;\n'
+             '  SetGroundShare(*page_, ShareOf(new_color));\n')),
+    ],
+    'content/browser/renderer_host/render_widget_host_view_base.cc': [
+        ((
+             '  return bg_color ? SkColorGetA(*bg_color) == SK_AlphaOPAQUE : true;\n'),
+         (
+             '  return !bg_color || SkColorGetA(*bg_color) == SK_AlphaOPAQUE ||\n'
+             '         (clear_ && SkColorGetA(*bg_color) != SK_AlphaTRANSPARENT);\n')),
+        ((
+             '  default_background_color_ = other_base.default_background_color_;\n'),
+         (
+             '  default_background_color_ = other_base.default_background_color_;\n'
+             '  clear_ = other_base.clear_;\n')),
+        ('void RenderWidgetHostViewBase::CopyFromSurface(\n',
+         (
+             'namespace {\n'
+             '\n'
+             'base::OnceCallback<void(const content::CopyFromSurfaceResult&)> Solid(\n'
+             '    std::optional<SkColor> color,\n'
+             '    bool glass,\n'
+             '    base::OnceCallback<void(const content::CopyFromSurfaceResult&)> callback) {\n'
+             '  const int alpha = color ? SkColorGetA(*color) : SK_AlphaOPAQUE;\n'
+             '  if (!glass || g_copies_raw || alpha == SK_AlphaOPAQUE || alpha == SK_AlphaTRANSPARENT) {\n'
+             '    return callback;\n'
+             '  }\n'
+             '  return base::BindOnce(\n'
+             '      [](SkColor color,\n'
+             '         base::OnceCallback<void(const content::CopyFromSurfaceResult&)>\n'
+             '             callback,\n'
+             '         const content::CopyFromSurfaceResult& copied) {\n'
+             '        SkBitmap solid;\n'
+             '        if (!copied.has_value() || copied->bitmap.drawsNothing() ||\n'
+             '            !solid.tryAllocPixels(copied->bitmap.info().makeAlphaType(\n'
+             '                kOpaque_SkAlphaType))) {\n'
+             '          std::move(callback).Run(copied);\n'
+             '          return;\n'
+             '        }\n'
+             '        solid.eraseColor(color);\n'
+             '        SkCanvas(solid).drawImage(copied->bitmap.asImage(), 0, 0);\n'
+             '        std::move(callback).Run(viz::CopyOutputBitmapWithMetadata(\n'
+             '            solid, copied->tracked_element_rects));\n'
+             '      },\n'
+             '      SkColorSetA(*color, SK_AlphaOPAQUE), std::move(callback));\n'
+             '}\n'
+             '\n'
+             '}\n'
+             '\n'
+             'void RenderWidgetHostViewBase::SetClear(bool clear) {\n'
+             '  if (std::exchange(clear_, std::optional<bool>(clear)) != clear &&\n'
+             '      RenderWidgetHostViewBase::GetBackgroundColor()) {\n'
+             '    UpdateBackgroundColor();\n'
+             '  }\n'
+             '}\n'
+             '\n'
+             'void RenderWidgetHostViewBase::CopyFromSurface(\n')),
+        ((
+             '  CopyFromSurfaceImpl(src_rect, output_size, /*is_copy_request_secure=*/false,\n'
+             '                      timeout, std::move(callback));\n'),
+         (
+             '  CopyFromSurfaceImpl(src_rect, output_size, false, timeout,\n'
+             '                      Solid(content_background_color_, clear_.has_value(),\n'
+             '                            std::move(callback)));\n')),
+        ((
+             '  CopyFromSurfaceImpl(src_rect, output_size, /*is_copy_request_secure=*/true,\n'
+             '                      timeout, std::move(callback));\n'),
+         (
+             '  CopyFromSurfaceImpl(src_rect, output_size, true, timeout,\n'
+             '                      Solid(content_background_color_, clear_.has_value(),\n'
+             '                            std::move(callback)));\n')),
+        ((
+             '#include "content/browser/renderer_host/render_widget_host_view_base.h"\n'),
+         (
+             '#include "content/browser/renderer_host/render_widget_host_view_base.h"\n'
+             '\n'
+             '#include "third_party/skia/include/core/SkCanvas.h"\n'
+             '#include "third_party/skia/include/core/SkImage.h"\n')),
+    ],
+    'content/browser/renderer_host/render_widget_host_view_base.h': [
+        ('  void SetContentBackgroundColor(SkColor color);\n',
+         (
+             '  void SetContentBackgroundColor(SkColor color);\n'
+             '  void SetClear(bool clear) override;\n'
+             '  std::optional<bool> clear() const { return clear_; }\n')),
+        ('  std::optional<SkColor> content_background_color_;\n',
+         (
+             '  std::optional<SkColor> content_background_color_;\n'
+             '  std::optional<bool> clear_;\n')),
+    ],
+    'content/public/browser/render_widget_host_view.h': [
+        ('class CONTENT_EXPORT RenderWidgetHostView {\n',
+         (
+             'inline bool g_copies_raw = false;\n'
+             '\n'
+             'class CONTENT_EXPORT RenderWidgetHostView {\n')),
+        ('  virtual void SetBackgroundColor(SkColor color) = 0;\n',
+         (
+             '  virtual void SetBackgroundColor(SkColor color) = 0;\n'
+             '  virtual void SetClear(bool clear) {}\n')),
+    ],
+    'content/browser/renderer_host/render_widget_host_view_mac.mm': [
+        ((
+             '  SkColor color = *RenderWidgetHostViewBase::GetBackgroundColor();\n'
+             '  SetBackgroundLayerColor(color);\n'),
+         (
+             '  SkColor color = *RenderWidgetHostViewBase::GetBackgroundColor();\n'
+             '  if (clear() && SkColorGetA(color) != SK_AlphaTRANSPARENT) {\n'
+             '    color = *clear() && SkColorGetA(color) != SK_AlphaOPAQUE\n'
+             '                ? SK_ColorTRANSPARENT\n'
+             '                : SkColorSetA(color, SK_AlphaOPAQUE);\n'
+             '  }\n'
+             '  SetBackgroundLayerColor(color);\n')),
+    ],
+}
+
+CALLS = {
+    'third_party/blink/renderer/bindings/core/v8/script_function.cc': [
+        ('    ScriptState* script_state = ScriptState::ForCurrentRealm(isolate);\n'
+         '    holder->function_->CallRaw(script_state, args);\n',
+         '    if (!holder || !holder->function_) {\n      return;\n    }\n'
+         '    ScriptState* script_state = ScriptState::ForCurrentRealm(isolate);\n'
+         '    holder->function_->CallRaw(script_state, args);\n'),
+    ],
+}
+
+for files in (MORE, TOOLS, GLASS, CALLS):
     for name, edits in files.items():
         CUTS.setdefault(name, []).extend(edits)
 

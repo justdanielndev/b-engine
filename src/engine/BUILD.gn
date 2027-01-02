@@ -229,6 +229,8 @@ source_set("library") {
     "front.cc",
     "front.h",
     "front_mac.mm",
+    "glass.cc",
+    "glass.h",
     "host.cc",
     "host.h",
     "kept.cc",

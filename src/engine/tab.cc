@@ -78,6 +78,7 @@
 #include "engine/addons.h"
 #include "engine/client.h"
 #include "engine/edits.h"
+#include "engine/glass.h"
 #include "engine/front.h"
 #include "engine/held.h"
 #include "engine/host.h"
@@ -1013,6 +1014,7 @@ uint32_t Tab::State() {
   set(stuck_, EngineIsStuck);
   set(contents_->IsBeingCaptured(), EngineIsShared);
   set(frozen_, EngineIsFrozen);
+  set(Glass::Is(contents_.get()), EngineIsGlass);
   set(contents_->NeedToFireBeforeUnload(), EngineGuards);
   set(contents_->HasPictureInPictureVideo(), EngineIsFloating);
   set(Mate::Of(contents_.get()), EngineIsJoined);

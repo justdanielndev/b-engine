@@ -2726,6 +2726,25 @@ void KeepNow(LocalDOMWindow* window) {
           native && keeping.ids.contains(native))
         loaded.push_back(one);
 
+    std::vector<std::pair<v8::Local<v8::Promise>, v8::Local<v8::Function>>>
+        waits;
+    v8::Waits(isolate, &waits);
+    for (auto& [promise, call] : waits) {
+      v8::Local<v8::Context> its;
+      if (std::ranges::any_of(loaded,
+                              [&](auto& one) { return one.first == call; }) ||
+          !promise->GetCreationContext(isolate).ToLocal(&its))
+        continue;
+      if (const int r = realm_of(its);
+          r >= 0 ? realms[r].gone
+                 : !ScriptState::MaybeFrom(isolate, its) ||
+                       !ScriptState::MaybeFrom(isolate, its)
+                            ->World()
+                            .IsMainWorld())
+        continue;
+      keeping.strange.Soon();
+    }
+
     std::vector<v8::Local<v8::Function>> usual;
     std::vector<std::array<int, 3>> usual_at;
     for (size_t r = 0; r < realms.size(); ++r)

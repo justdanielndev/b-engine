@@ -46,15 +46,20 @@ class Mate : public content::WebContentsObserver,
     Done done;
   };
 
+  struct Sight {
+    std::string address;
+    std::string title;
+    std::vector<std::string> lines;
+  };
+
   using Heard = base::OnceCallback<void(base::DictValue)>;
-  using Seen = base::OnceCallback<void(std::vector<std::string>)>;
+  using Seen = base::OnceCallback<void(Sight)>;
 
   explicit Mate(content::WebContents* contents);
 
   void Send(const std::string& method, base::DictValue params, Heard heard);
   void Tell(const std::string& method, base::DictValue params);
-  void See(Seen seen);
-  void Sees(std::vector<std::string> lines);
+  void See(Seen seen, int tries = 3);
 
   void Next();
   void Begin();
@@ -65,7 +70,7 @@ class Mate : public content::WebContentsObserver,
   void Type();
   void Key(const std::string& name);
   void Settle(int last, base::TimeTicks since);
-  void Settled(std::vector<std::string> lines);
+  void Settled(Sight sight);
   void Finish(base::DictValue result);
   void Refuse(const std::string& why);
   void Late();

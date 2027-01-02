@@ -218,6 +218,13 @@ void KeepInside(WorkerThread* thread, WorkerKept* kept) {
         if (met)
           strange.Add();
     }
+    {
+      std::vector<std::pair<v8::Local<v8::Promise>, v8::Local<v8::Function>>>
+          waits;
+      v8::Waits(isolate, &waits);
+      if (!waits.empty())
+        strange.Add();
+    }
     std::vector<int> dropped;
     std::vector<v8::Local<v8::Data>> known = values;
     known.insert(known.end(), plates.begin(), plates.end());

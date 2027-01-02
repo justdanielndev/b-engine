@@ -79,6 +79,7 @@ typedef enum : uint32_t {
   EngineIsKept = 1 << 21,
   EngineIsFrozen = 1 << 22,
   EngineGuards = 1 << 23,
+  EngineIsGlass = 1 << 24,
 } EngineState;
 
 typedef enum : uint32_t {
@@ -498,6 +499,7 @@ ENGINE_EXPORT void EngineDo(EngineTab tab, EngineAction action);
 ENGINE_EXPORT void EngineGo(EngineTab tab, int32_t steps);
 ENGINE_EXPORT bool EngineRestore(EngineTab tab, EngineText history);
 ENGINE_EXPORT void EngineZoom(EngineTab tab, double percent);
+ENGINE_EXPORT void EngineGlass(EngineTab tab, double clear);
 ENGINE_EXPORT uint32_t EngineGet(EngineTab tab);
 ENGINE_EXPORT size_t EngineRead(EngineTab tab,
                                 EngineChange what,

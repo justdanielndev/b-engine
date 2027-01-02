@@ -23,6 +23,7 @@
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/host_zoom_map.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
@@ -56,7 +57,8 @@ const S=self.S||=(()=>{const s={n:0,m:0,of:new WeakMap,el:new Map};
 new MutationObserver(()=>s.m++).observe(document,{subtree:true,childList:true,attributes:true,characterData:true});return s})();
 const secret=e=>e.type==='password'||/(^|\s)(cc-|current-password|new-password|one-time-code)/.test(e.getAttribute?.('autocomplete')||'')||/^(cvc|cvv|card.?number|cc.?num)/i.test(e.name||'');
 const plain=s=>(s||'').replace(/(?![\u200c\u200d])\p{Cf}|[\ufe00-\ufe0e\u{e0100}-\u{e01ef}\u115f\u1160\u3164\uffa0]/gu,'').replace(/\s+/g,' ');
-const clip=(s,n)=>{s=plain(s).trim();return s.length>n?s.slice(0,n)+'\u2026':s};
+const calm=s=>s.replace(/[\[\uff3b]/g,'(').replace(/[\]\uff3d]/g,')').replace(/[\x22\uff02]/g,'\u201d');
+const clip=(s,n)=>{s=calm(plain(s)).trim();return s.length>n?s.slice(0,n)+'\u2026':s};
 )";
 
 constexpr char kLook[] = R"(
@@ -129,11 +131,11 @@ const kind=e=>{const r=e.getAttribute('role');if(r&&ROLE.test(r))return r;const 
 if(t==='INPUT')return e.type==='hidden'?'':/^(submit|button|reset|image|file)$/.test(e.type)?(e.type==='file'?'file':'button'):/^(checkbox|radio)$/.test(e.type)?e.type:e.type==='range'?'slider':'textbox';
 if(e.isContentEditable&&!e.parentElement?.isContentEditable)return 'textbox';if(e.hasAttribute('onclick')||(e.tabIndex>=0&&e.hasAttribute('tabindex')))return 'button';return ''};
 const state=(e,k)=>{let s='';if(k==='link'){try{const u=new URL(e.href);s+=' \u2192 '+clip(u.origin===location.origin?u.pathname+u.search+u.hash:u.host+u.pathname,80)}catch{}}
-if(secret(e))s+=e.value?' (filled, hidden)':' (empty, for a person)';else if(k==='textbox')s+=/^(INPUT|TEXTAREA)$/.test(e.tagName)&&e.value&&!reads(about(e),about(e).bgs)?' = (not readable)':' = "'+clip(e.value??says(e),120)+'"';else if(k==='select')s+=' = "'+clip(e.selectedOptions?.[0]?.text,60)+'" of '+[...(e.options||[])].slice(0,20).map(o=>clip(o.text,30)).join(' | ');else if(k==='slider')s+=' = '+(e.value??e.getAttribute('aria-valuenow'));
+if(secret(e))s+=e.value?' (filled, hidden)':' (empty, for a person)';else if(k==='textbox')s+=/^(INPUT|TEXTAREA)$/.test(e.tagName)&&e.value&&!reads(about(e),about(e).bgs)?' = (not readable)':' = "'+clip(e.value??says(e),120)+'"';else if(k==='select')s+=' = "'+clip(e.selectedOptions?.[0]?.text,60)+'" of '+[...(e.options||[])].slice(0,20).map(o=>clip(o.text,30)).join(' | ');else if(k==='slider')s+=' = '+clip(String(e.value??e.getAttribute('aria-valuenow')),30);
 if(e.checked||e.getAttribute('aria-checked')==='true'||e.getAttribute('aria-selected')==='true')s+=' (on)';if(e.disabled||e.getAttribute('aria-disabled')==='true')s+=' (off limits)';const x=e.getAttribute('aria-expanded');if(x)s+=x==='true'?' (open)':' (closed)';if(e.matches?.(':user-invalid'))s+=' (not valid)';return s};
 let out,line,size;const flush=(a='')=>{const t=plain(line).trim();line='';if(t){out.push(a+t);size+=t.length}};
 const inner='input,select,textarea,button,a[href]';
-const walk=(e,pointer)=>{if(size>40000)return;if(e.nodeType===3){const p=up(e);if(p)line+=words(e,p);return}if(e.nodeType!==1)return;const t=e.tagName;if(/^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT|HEAD|LINK|META)$/i.test(t))return;const c=about(e);if(c.dead)return;
+const walk=(e,pointer)=>{if(size>40000)return;if(e.nodeType===3){const p=up(e);if(p)line+=calm(words(e,p));return}if(e.nodeType!==1)return;const t=e.tagName;if(/^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT|HEAD|LINK|META)$/i.test(t))return;const c=about(e);if(c.dead)return;
 const d=c.s,block=!/^(inline|contents|none|ruby)/.test(d.display)||t==='BR';let k=kind(e)||(d.cursor==='pointer'&&!pointer&&e.childElementCount<8&&says(e,2)?'button':'');if(k&&!(/^(checkbox|radio|switch|file)$/.test(k)?shown(e)||tags(e):shown(e)||(!/^(INPUT|SELECT|TEXTAREA)$/.test(t)&&says(e,2))))k='';if(block)flush();
 if(k){line+=' ['+id(e)+' '+k+' "'+name(e)+'"'+state(e,k)+'] ';if(!/^(link|button|tab|menuitem|option)$/.test(k)||e.querySelector(inner))for(const x of e.children)if(kind(x)||x.querySelector(inner))walk(x,true)}
 else if(t==='IMG'){if(e.alt&&shown(e))line+=' (picture: '+clip(e.alt,60)+') '}else if(t==='IFRAME'||t==='VIDEO'||t==='CANVAS'){if(shown(e))line+=' ('+t.toLowerCase()+(e.title?': '+clip(e.title,60):'')+') '}else if(!dull.test(t))each(e,x=>walk(x,pointer));
@@ -220,11 +222,23 @@ std::string Plain(std::u16string_view text) {
                      (letter >= 0xE0100 && letter <= 0xE01EF) ||
                      letter == 0x115F || letter == 0x1160 ||
                      letter == 0x3164 || letter == 0xFFA0;
-    if (joins || (!odd && u_charType(letter) != U_FORMAT_CHAR)) {
+    if (letter == '[' || letter == 0xFF3B) {
+      kept.push_back('(');
+    } else if (letter == ']' || letter == 0xFF3D) {
+      kept.push_back(')');
+    } else if (letter == '"' || letter == 0xFF02) {
+      kept.push_back(0x201D);
+    } else if (joins || (!odd && u_charType(letter) != U_FORMAT_CHAR)) {
       kept.append(text.substr(from, i - from));
     }
   }
   return base::UTF16ToUTF8(base::CollapseWhitespace(kept, true));
+}
+
+std::string Headed(content::WebContents* contents) {
+  content::NavigationEntry* entry =
+      contents->GetController().GetLastCommittedEntry();
+  return entry ? Plain(entry->GetTitleForDisplay()) : std::string();
 }
 
 std::string Written(const base::DictValue& value) {
@@ -244,6 +258,8 @@ struct Part {
   std::vector<std::string> lines;
   std::vector<std::string> dark;
   std::string kids;
+  std::string address;
+  std::string title;
 };
 
 struct Place {
@@ -265,8 +281,7 @@ std::vector<std::string> Strings(const base::ListValue* list) {
 }
 
 std::vector<std::string> Joined(std::vector<Part> parts,
-                                const std::vector<Place>& places,
-                                const std::vector<std::string>& sites) {
+                                const std::vector<Place>& places) {
   std::ranges::sort(parts, {}, &Part::index);
   std::vector<char> look(parts.size(), 'x');
   std::vector<std::string> lines;
@@ -289,7 +304,7 @@ std::vector<std::string> Joined(std::vector<Part> parts,
         look[i] == 'd' && !parts[i].dark.empty() ? parts[i].dark
                                                  : parts[i].lines;
     if (i && !from.empty()) {
-      lines.push_back("--- inside " + sites[i].substr(0, 160));
+      lines.push_back("--- inside " + parts[i].address.substr(0, 160));
     }
     std::ranges::move(from, std::back_inserter(lines));
   }
@@ -412,10 +427,10 @@ content::RenderFrameHost* Mate::Frame(const std::string& on) {
   return found;
 }
 
-void Mate::See(Seen seen) {
+void Mate::See(Seen seen, int tries) {
   std::vector<content::RenderFrameHost*> frames;
   std::vector<Place> places;
-  std::vector<std::string> sites;
+  std::vector<Part> blank;
   std::map<content::RenderFrameHost*, size_t> known;
   web_contents()->GetPrimaryMainFrame()->ForEachRenderFrameHost(
       [&](content::RenderFrameHost* frame) {
@@ -429,9 +444,13 @@ void Mate::See(Seen seen) {
           known[frame] = frames.size();
           frames.push_back(frame);
           places.push_back(place);
-          sites.push_back(frame->GetLastCommittedURL().spec());
+          blank.push_back({.index = blank.size(),
+                           .address = frame->GetLastCommittedURL().spec()});
         }
       });
+  if (!blank.empty()) {
+    blank[0].title = Headed(web_contents());
+  }
   shown_.clear();
   for (content::RenderFrameHost* frame : frames) {
     shown_.push_back(frame->GetWeakDocumentPtr());
@@ -439,25 +458,49 @@ void Mate::See(Seen seen) {
   auto all = base::BarrierCallback<Part>(
       frames.size(),
       base::BindOnce(
-          [](Seen seen, std::vector<Place> places,
-             std::vector<std::string> sites, std::vector<Part> parts) {
-            std::move(seen).Run(Joined(std::move(parts), places, sites));
+          [](base::WeakPtr<Mate> self, Seen seen, int tries,
+             std::vector<Place> places, std::vector<Part> parts) {
+            if (!self) {
+              std::move(seen).Run(Sight());
+              return;
+            }
+            const auto main = std::ranges::find(parts, 0u, &Part::index);
+            if (tries && (self->shown_.empty() ||
+                          !self->shown_[0].AsRenderFrameHostIfValid())) {
+              self->See(std::move(seen), tries - 1);
+              return;
+            }
+            Sight sight;
+            if (main != parts.end()) {
+              sight.address = main->address;
+              sight.title = main->title;
+            }
+            sight.lines = Joined(std::move(parts), places);
+            std::move(seen).Run(std::move(sight));
           },
-          std::move(seen), std::move(places), std::move(sites)));
+          weak_.GetWeakPtr(), std::move(seen), tries, std::move(places)));
   for (size_t i = 0; i < frames.size(); ++i) {
     if (!frames[i]->IsRenderFrameLive() || Shut(frames[i])) {
-      all.Run(Part{.index = i});
+      all.Run(blank[i]);
       continue;
     }
     auto heard = base::BindRepeating(
-        [](base::RepeatingCallback<void(Part)> all, size_t i,
+        [](base::RepeatingCallback<void(Part)> all, Part part,
+           content::GlobalRenderFrameHostId id,
            scoped_refptr<base::RefCountedData<bool>> given,
            base::Value value) {
           if (std::exchange(given->data, true)) {
             return;
           }
-          Part part{.index = i};
-          if (const base::DictValue* page = value.GetIfDict()) {
+          content::RenderFrameHost* frame =
+              content::RenderFrameHost::FromID(id);
+          const base::DictValue* page = value.GetIfDict();
+          if (page && frame && !Shut(frame)) {
+            part.address = frame->GetLastCommittedURL().spec();
+            if (frame->IsInPrimaryMainFrame()) {
+              part.title = Headed(
+                  content::WebContents::FromRenderFrameHost(frame));
+            }
             part.lines = Strings(page->FindList("lines"));
             size_t room = kMostWords;
             for (size_t n = 0; n < part.lines.size(); ++n) {
@@ -474,7 +517,8 @@ void Mate::See(Seen seen) {
           }
           all.Run(std::move(part));
         },
-        all, i, base::MakeRefCounted<base::RefCountedData<bool>>(false));
+        all, blank[i], frames[i]->GetGlobalId(),
+        base::MakeRefCounted<base::RefCountedData<bool>>(false));
     frames[i]->ExecuteJavaScriptInIsolatedWorld(
         Code(kLook, "P", std::string(1, static_cast<char>('a' + i))), heard,
         kWorld);
@@ -489,16 +533,15 @@ void Mate::Look(Done done) {
     return;
   }
   See(base::BindOnce(
-      [](base::WeakPtr<Mate> self, Done done, std::vector<std::string> lines) {
+      [](base::WeakPtr<Mate> self, Done done, Sight sight) {
         if (!self || Closed(self->web_contents())) {
           std::move(done).Run(std::string());
           return;
         }
         const std::string text = base::StrCat(
-            {Plain(self->web_contents()->GetTitle()), "\n",
-             self->web_contents()->GetVisibleURL().spec(), "\n",
-             base::JoinString(lines, "\n")});
-        self->before_ = std::move(lines);
+            {sight.title, "\n", sight.address, "\n",
+             base::JoinString(sight.lines, "\n")});
+        self->before_ = std::move(sight.lines);
         std::move(done).Run(text);
       },
       weak_.GetWeakPtr(), std::move(done)));
@@ -893,7 +936,7 @@ void Mate::Settle(int last, base::TimeTicks since) {
       kBeat);
 }
 
-void Mate::Settled(std::vector<std::string> lines) {
+void Mate::Settled(Sight sight) {
   if (Closed(web_contents())) {
     before_.clear();
     Refuse("private");
@@ -903,7 +946,7 @@ void Mate::Settled(std::vector<std::string> lines) {
   base::ListValue fresh;
   size_t size = 0;
   int more = 0;
-  for (const std::string& line : lines) {
+  for (const std::string& line : sight.lines) {
     if (auto found = old.find(line); found != old.end()) {
       old.erase(found);
     } else if (size < kMostNew) {
@@ -915,14 +958,14 @@ void Mate::Settled(std::vector<std::string> lines) {
   }
   base::DictValue result;
   result.Set("ok", true);
-  result.Set("address", web_contents()->GetVisibleURL().spec());
-  result.Set("title", Plain(web_contents()->GetTitle()));
+  result.Set("address", sight.address);
+  result.Set("title", sight.title);
   result.Set("new", std::move(fresh));
   result.Set("gone", static_cast<int>(old.size()));
   if (more) {
     result.Set("more", more);
   }
-  before_ = std::move(lines);
+  before_ = std::move(sight.lines);
   Finish(std::move(result));
 }
 
