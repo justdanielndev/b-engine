@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <tuple>
 
 #include "base/command_line.h"
@@ -42,6 +43,10 @@ struct Stretch {
   float from, to;
 };
 
+inline float RowAt(int row, int rows, float wide) {
+  return wide / 2 * (1 - std::cos(std::numbers::pi_v<float> * row / rows));
+}
+
 struct Gap {
   Vector<float> from, to;
   float first() const { return *std::ranges::min_element(from); }
@@ -68,29 +73,54 @@ inline Vector<Gap> GapsOf(const Font& font,
   if (through.empty())
     return {};
 
-  const float top = std::max(upper - pen.room,
-                             std::min(letters_end, upper + .5f)),
-              bottom = lower + pen.room;
-  const int slices = pen.wide < 3
-                         ? 4
-                         : std::min(14, static_cast<int>(std::ceil(
-                                            (bottom - top) /
-                                            std::max(1.f, pen.wide / 5)))),
-            rows = pen.wide < 3
-                       ? 1
-                       : std::min(10, static_cast<int>(std::ceil(pen.wide)));
+  const float top = upper - pen.room, bottom = lower + pen.room;
+  const int slices =
+                pen.wide < 3
+                    ? 4
+                    : std::clamp(static_cast<int>(std::ceil((bottom - top) /
+                                                            (pen.wide / 8))),
+                                 8, 24),
+            rows = pen.wide < 3 ? 4 : 16;
   struct Piece {
     float from, to, top, bottom;
   };
   Vector<Piece> pieces;
-  for (int n = 0; n < slices; ++n) {
+  struct Stem {
+    float from, to, left, right;
+  };
+  Vector<Stem> below;
+  for (int n = slices - 1; n >= 0; --n) {
     const float a = top + (bottom - top) * n / slices,
                 b = top + (bottom - top) * (n + 1) / slices;
     ink.clear();
     font.GetTextIntercepts(info, cjk, flags, {a, b}, ink);
-    for (const auto& one : ink)
-      if (std::isfinite(one.begin_) && std::isfinite(one.end_))
-        pieces.push_back(Piece{one.begin_, one.end_, a, b});
+    Vector<Stem> here;
+    for (const auto& one : ink) {
+      if (!std::isfinite(one.begin_) || !std::isfinite(one.end_))
+        continue;
+      const Stem* its = nullptr;
+      for (const Stem& under : below)
+        if (under.from <= one.end_ && under.to >= one.begin_ &&
+            (!its || under.to - under.from > its->to - its->from))
+          its = &under;
+      Stem stem{one.begin_, one.end_, 0, 0};
+      if (its && a < letters_end) {
+        const float more = (b - a) * .1f;
+        stem.from = std::max(stem.from, its->from - its->left - more);
+        stem.to = std::min(stem.to, its->to + its->right + more);
+      } else if (a < letters_end) {
+        continue;
+      }
+      if (its) {
+        stem.left = std::clamp(its->from - stem.from, 0.f, (b - a) * 2);
+        stem.right = std::clamp(stem.to - its->to, 0.f, (b - a) * 2);
+      }
+      if (stem.from <= stem.to)
+        here.push_back(stem);
+    }
+    for (const Stem& one : here)
+      pieces.push_back(Piece{one.from, one.to, a, b});
+    below = std::move(here);
   }
   struct Taken {
     float from, to;
@@ -98,7 +128,7 @@ inline Vector<Gap> GapsOf(const Font& font,
   };
   Vector<Taken> taken;
   for (int row = 0; row <= rows; ++row) {
-    const float y = upper + pen.wide * row / rows;
+    const float y = upper + RowAt(row, rows, pen.wide);
     for (const Piece& one : pieces) {
       const float off = std::max({0.f, one.top - y, y - one.bottom});
       if (off >= pen.room)
@@ -142,6 +172,65 @@ inline Vector<Gap> GapsOf(const Font& font,
     n = next;
   }
   return gaps;
+}
+
+struct Shape {
+  Vector<float> from, to;
+};
+
+inline Shape Smooth(const Vector<float>& from,
+                    const Vector<float>& to,
+                    float wide,
+                    float round) {
+  constexpr int kMost = 12;
+  const int rows = static_cast<int>(from.size()) - 1,
+            centres = rows < 16 ? 4 : kMost;
+  float lo[kMost + 1], hi[kMost + 1], at[kMost + 1];
+  int first = 0, last = -1;
+  float best = -1;
+  for (int n = 0, start = 0; n <= centres; ++n) {
+    at[n] = round + (wide - 2 * round) * n / centres;
+    lo[n] = -std::numeric_limits<float>::infinity();
+    hi[n] = std::numeric_limits<float>::infinity();
+    for (int row = 0; row <= rows; ++row) {
+      const float off = RowAt(row, rows, wide) - at[n];
+      if (std::abs(off) > round)
+        continue;
+      const float reach = std::sqrt(round * round - off * off);
+      lo[n] = std::max(lo[n], from[row] + reach);
+      hi[n] = std::min(hi[n], to[row] - reach);
+    }
+    if (lo[n] > hi[n]) {
+      start = n + 1;
+      continue;
+    }
+    float length = 0;
+    for (int k = start; k <= n; ++k)
+      length += hi[k] - lo[k] + round;
+    if (length > best) {
+      best = length;
+      first = start;
+      last = n;
+    }
+  }
+  Shape shape;
+  if (last < first)
+    return shape;
+  for (int row = 0; row <= rows; ++row) {
+    const float y = RowAt(row, rows, wide);
+    float a = std::numeric_limits<float>::infinity(), b = -a;
+    for (int n = first; n <= last; ++n) {
+      const float off = y - at[n];
+      if (std::abs(off) > round * 1.001f)
+        continue;
+      const float reach = std::sqrt(std::max(0.f, round * round - off * off));
+      a = std::min(a, lo[n] - reach);
+      b = std::max(b, hi[n] + reach);
+    }
+    shape.from.push_back(a);
+    shape.to.push_back(b);
+  }
+  return shape;
 }
 
 inline bool DrawRoomyLine(GraphicsContext& context,
@@ -196,8 +285,8 @@ inline bool DrawRoomyLine(GraphicsContext& context,
   Vector<Part> left = free(gaps);
   const float shortest = pen.wide * 1.8f;
   auto reads = [&](const Part& one) {
-    return one.to - one.from >= shortest || (!begins && !one.before) ||
-           (!ends && !one.after);
+    const bool goes_on = (!begins && !one.before) || (!ends && !one.after);
+    return one.to - one.from >= (goes_on ? pen.wide * .8f : shortest);
   };
   float drawn = 0;
   for (const Part& one : left)
@@ -244,42 +333,44 @@ inline bool DrawRoomyLine(GraphicsContext& context,
         path.addOval(box);
     }
   } else {
-    const float low = top + pen.wide;
+    const int rows = pen.wide < 3 ? 4 : 16;
+    const float round = pen.wide * .36f, past = pen.wide * 2,
+                start = begins ? x : std::round(x),
+                stop = std::max(
+                    start, ends ? x + length : std::round(x + length));
     for (const Part& one : left) {
       if (!reads(one))
         continue;
+      Vector<float> from, to;
+      for (int row = 0; row <= rows; ++row) {
+        const float off = RowAt(row, rows, pen.wide) - half,
+                    end = half -
+                          std::sqrt(std::max(0.f, half * half - off * off));
+        from.push_back(one.before ? one.before->to[row]
+                       : begins   ? one.from + end
+                                  : one.from - past);
+        to.push_back(one.after ? one.after->from[row]
+                     : ends    ? one.to - end
+                               : one.to + past);
+      }
+      const Shape shape = Smooth(from, to, pen.wide, round);
+      bool open = false;
+      auto point = [&](float across, int row) {
+        const SkPoint p{std::clamp(x + across, start, stop),
+                        top + RowAt(row, rows, pen.wide)};
+        open ? path.lineTo(p) : path.moveTo(p);
+        open = true;
+      };
+      const int count = static_cast<int>(shape.from.size());
+      for (int row = 0; row < count; ++row)
+        if (shape.from[row] <= shape.to[row])
+          point(shape.to[row], row);
+      for (int row = count - 1; row >= 0; --row)
+        if (shape.from[row] <= shape.to[row])
+          point(shape.from[row], row);
+      if (!open)
+        continue;
       any = true;
-      const float a = x + one.from, b = x + one.to;
-      if (one.before) {
-        const Vector<float>& edge = one.before->to;
-        const int rows = static_cast<int>(edge.size()) - 1;
-        for (int row = rows; row >= 0; --row) {
-          const SkPoint p{x + edge[row], top + pen.wide * row / rows};
-          if (row == rows)
-            path.moveTo(p);
-          else
-            path.lineTo(p);
-        }
-      } else if (begins) {
-        path.moveTo(a + half, low);
-        path.arcTo(SkRect::MakeXYWH(a, top, pen.wide, pen.wide), 90, 180,
-                   false);
-      } else {
-        path.moveTo(a, low);
-        path.lineTo(a, top);
-      }
-      if (one.after) {
-        const Vector<float>& edge = one.after->from;
-        const int rows = static_cast<int>(edge.size()) - 1;
-        for (int row = 0; row <= rows; ++row)
-          path.lineTo(x + edge[row], top + pen.wide * row / rows);
-      } else if (ends) {
-        path.arcTo(SkRect::MakeXYWH(b - pen.wide, top, pen.wide, pen.wide), 270,
-                   180, false);
-      } else {
-        path.lineTo(b, top);
-        path.lineTo(b, low);
-      }
       path.close();
     }
   }
