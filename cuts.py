@@ -12402,6 +12402,8 @@ COURSE = {
         ('    "src/debug/debug-coverage.cc",\n',
          '    "src/debug/course.cc",\n'
          '    "src/debug/debug-coverage.cc",\n'),
+        ('        "--abort-on-bad-builtin-profile-data",\n',
+         '        "--warn-about-builtin-profile-data",\n'),
     ],
     'v8/include/js_protocol.pdl': [
         ('  command pause\n',
