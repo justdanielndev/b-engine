@@ -23,6 +23,7 @@
 #include "content/public/browser/page_navigator.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
+#include "engine/addons_inside.h"
 #include "engine/host.h"
 #include "engine/kept.h"
 #include "engine/quiet.h"
@@ -189,6 +190,7 @@ EngineTab Tools::Open(content::WebContents* page, int x, int y) {
   const EngineTab id = Tab::Open(page->GetBrowserContext());
   content::WebContents* contents = Tab::Find(id)->web_contents();
   Tools::CreateForWebContents(contents, page, x, y);
+  UnwatchTab(contents);
   contents->GetController().LoadURLWithParams(
       content::NavigationController::LoadURLParams(GURL(base::StrCat(
           {"https://", kToolsHost, "/devtools_app.html?targetType=tab"}))));
@@ -286,6 +288,7 @@ content::WebContents* Tools::Stage(
   self_ = Tab::IdOf(web_contents());
   seen_ = Tab::IdOf(page_.get());
   stage_ = Tab::Adopt(std::move(contents));
+  UnwatchTab(stage);
   ++g_stages;
   placed_ = gfx::Rect();
   stage->SetPageBaseBackgroundColor(ground_);

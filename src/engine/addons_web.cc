@@ -328,6 +328,10 @@ void WatchPaths(WebContents* contents) {
   }
 }
 
+void UnwatchPaths(WebContents* contents) {
+  contents->RemoveUserData(Paths::UserDataKey());
+}
+
 void AddWebCalls(ExtensionFunctionRegistry* registry) {
   using namespace extensions::functions;
   AddCall<&GetFrame>(registry, "webNavigation.getFrame",

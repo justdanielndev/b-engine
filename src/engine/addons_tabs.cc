@@ -1220,6 +1220,11 @@ void WatchTab(WebContents* contents) {
   WatchPaths(contents);
 }
 
+void UnwatchTab(WebContents* contents) {
+  UnwatchPaths(contents);
+  contents->RemoveUserData(Listed::UserDataKey());
+}
+
 void Addons::Closed(WebContents* contents, EngineTab tab) {
   if (!IsListed(contents)) {
     return;

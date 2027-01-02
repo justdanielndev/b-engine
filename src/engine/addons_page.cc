@@ -133,6 +133,12 @@ class Binder : public content::RenderFrameObserver,
         base::BindRepeating(&Binder::Bind, base::Unretained(this)));
     out_ = next_out_ = Out();
     blink::WebFrame* parent = frame->GetWebFrame()->Parent();
+    blink::WebFrame* opener = frame->GetWebFrame()->Opener();
+    if (!parent && opener && opener->IsWebLocalFrame()) {
+      const Binder* from = Get(
+          content::RenderFrame::FromWebFrame(opener->ToWebLocalFrame()));
+      covered_ = next_ = from && from->covered_;
+    }
     if (parent && parent->IsWebLocalFrame()) {
       const Binder* above = Get(
           content::RenderFrame::FromWebFrame(parent->ToWebLocalFrame()));

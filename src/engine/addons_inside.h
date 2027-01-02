@@ -175,6 +175,9 @@ int WindowFor(Call& call);
 int WindowForSender(content::WebContents* sender);
 std::vector<EngineTab> TabsIn(int window);
 void WatchTab(content::WebContents* contents);
+void UnwatchTab(content::WebContents* contents);
+void UnwatchPaths(content::WebContents* contents);
+bool IsOfTools(const GURL& url);
 EngineTab OpenFor(content::BrowserContext* context,
                   const GURL& url,
                   EngineTab from,

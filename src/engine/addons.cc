@@ -64,6 +64,7 @@
 #include "engine/pane.h"
 #include "engine/roads.h"
 #include "engine/tab.h"
+#include "engine/tools.h"
 #include "extensions/browser/api/cookies/cookies_api_delegate.h"
 #include "extensions/browser/api/declarative_net_request/web_contents_helper.h"
 #include "extensions/browser/api/extensions_api_client.h"
@@ -242,6 +243,10 @@ DOCUMENT_USER_DATA_KEY_IMPL(Covered);
 
 }
 
+bool IsOfTools(const GURL& url) {
+  return url.SchemeIs(url::kHttpsScheme) && url.host() == kToolsHost;
+}
+
 bool IsCovered(content::RenderFrameHost* frame) {
   return Covered::GetForCurrentDocument(frame->GetOutermostMainFrame());
 }
@@ -249,7 +254,8 @@ bool IsCovered(content::RenderFrameHost* frame) {
 namespace {
 
 bool WantsCover(content::NavigationHandle* handle) {
-  return IsShielded(handle->GetURL(), handle->GetResponseHeaders());
+  return IsShielded(handle->GetURL(), handle->GetResponseHeaders()) ||
+         IsOfTools(handle->GetURL());
 }
 
 std::set<std::string>& Waiting() {
@@ -393,7 +399,7 @@ class Shown : public content::WebContentsObserver,
         }
         cover->Bound(bounds);
       }
-      if (!parent && WantsCover(handle)) {
+      if (!parent && !IsOfTools(handle->GetURL()) && WantsCover(handle)) {
         AddSite(web_contents()->GetBrowserContext(), handle->GetURL(), true);
       }
     }
@@ -461,7 +467,8 @@ class Messages : public extensions::MessagingDelegate {
   std::optional<base::DictValue> MaybeGetTabInfo(
       content::WebContents* contents) override {
     contents = BehindPane(contents);
-    if (!contents || !Shown::FromWebContents(contents)) {
+    if (!contents || !IsListed(contents) ||
+        !Shown::FromWebContents(contents)) {
       return std::nullopt;
     }
     base::DictValue tab = DescribeTab(contents, nullptr);
@@ -523,7 +530,8 @@ class Functions : public extensions::ExtensionsAPIClient {
       const extensions::WebRequestInfo& request) const override {
     content::RenderFrameHost* frame =
         content::RenderFrameHost::FromID(request.global_id);
-    if (!Addons::Serves(context) || (frame && IsCovering(frame))) {
+    if (!Addons::Serves(context) || (frame && IsCovering(frame)) ||
+        IsOfTools(request.url)) {
       return true;
     }
     return IsCoveredSite(request.url) &&
