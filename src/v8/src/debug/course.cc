@@ -8,11 +8,14 @@
 #include "src/deoptimizer/deoptimizer.h"
 #include "src/execution/frames-inl.h"
 #include "src/execution/isolate-inl.h"
+#include "src/execution/v8threads.h"
 #include "src/handles/handles-inl.h"
 #include "src/heap/factory.h"
 #include "src/heap/heap-inl.h"
 #include "src/numbers/conversions.h"
 #include "src/objects/descriptor-array-inl.h"
+#include "src/objects/feedback-cell-inl.h"
+#include "src/objects/feedback-vector-inl.h"
 #include "src/objects/field-index-inl.h"
 #include "src/objects/js-function-inl.h"
 #include "src/objects/js-generator-inl.h"
@@ -21,6 +24,7 @@
 #include "src/objects/property-details.h"
 #include "src/objects/shared-function-info-inl.h"
 #include "src/objects/string-inl.h"
+#include "src/sandbox/js-dispatch-table-inl.h"
 #include "src/tasks/cancelable-task.h"
 
 namespace v8::internal {
@@ -106,6 +110,24 @@ void Write(CourseState* state, Course::Kind kind, uint32_t number = 0) {
   one[3] = 0;
   ++state->at;
 }
+
+class Running : public ThreadVisitor {
+ public:
+  explicit Running(std::unordered_set<Address>* out) : out_(out) {}
+
+  void VisitThread(Isolate* isolate, ThreadLocalTop* top) override {
+    for (JavaScriptStackFrameIterator it(isolate, top); !it.done();
+         it.Advance()) {
+      std::vector<Tagged<SharedFunctionInfo>> list;
+      it.frame()->GetFunctions(&list);
+      for (Tagged<SharedFunctionInfo> one : list)
+        out_->insert(one.address());
+    }
+  }
+
+ private:
+  std::unordered_set<Address>* const out_;
+};
 
 class Teller {
  public:
@@ -294,17 +316,13 @@ void Course::Discard(Isolate* isolate) {
   Deoptimizer::DeoptimizeAll(isolate);
   isolate->compilation_cache()->Clear();
   DirectHandleVector<SharedFunctionInfo> found(isolate);
-  DirectHandleVector<JSFunction> functions(isolate);
   {
     HeapObjectIterator all(isolate->heap());
     DisallowGarbageCollection no_gc;
     std::unordered_set<Address> busy;
-    for (JavaScriptStackFrameIterator it(isolate); !it.done(); it.Advance()) {
-      std::vector<Tagged<SharedFunctionInfo>> list;
-      it.frame()->GetFunctions(&list);
-      for (Tagged<SharedFunctionInfo> one : list)
-        busy.insert(one.address());
-    }
+    Running running(&busy);
+    running.VisitThread(isolate, isolate->thread_local_top());
+    isolate->thread_manager()->IterateArchivedThreads(&running);
     std::vector<Tagged<SharedFunctionInfo>> every;
     for (Tagged<HeapObject> one = all.Next(); !one.is_null();
          one = all.Next()) {
@@ -315,8 +333,6 @@ void Course::Discard(Isolate* isolate) {
         }
       } else if (IsSharedFunctionInfo(one)) {
         every.push_back(Cast<SharedFunctionInfo>(one));
-      } else if (IsJSFunction(one)) {
-        functions.push_back(direct_handle(Cast<JSFunction>(one), isolate));
       }
     }
     for (Tagged<SharedFunctionInfo> one : every) {
@@ -335,8 +351,35 @@ void Course::Discard(Isolate* isolate) {
       SharedFunctionInfo::DiscardCompiled(isolate, one);
     }
   }
-  for (DirectHandle<JSFunction> one : functions) {
-    one->ResetIfCodeFlushed(isolate);
+  HeapObjectIterator all(isolate->heap());
+  DisallowGarbageCollection no_gc;
+  JSDispatchTable& table = isolate->js_dispatch_table();
+  Tagged<v8::internal::Code> lazy = *BUILTIN_CODE(isolate, CompileLazy);
+  std::unordered_set<uint32_t> held;
+  std::vector<Tagged<FeedbackCell>> cells;
+  for (Tagged<HeapObject> one = all.Next(); !one.is_null(); one = all.Next()) {
+    if (IsJSFunction(one)) {
+      Tagged<JSFunction> function = Cast<JSFunction>(one);
+      function->ResetIfCodeFlushed(isolate);
+      held.insert(function->dispatch_handle().value());
+    } else if (IsFeedbackCell(one)) {
+      Tagged<FeedbackCell> cell = Cast<FeedbackCell>(one);
+      if (cell->dispatch_handle() != kNullJSDispatchHandle)
+        cells.push_back(cell);
+    }
+  }
+  for (Tagged<FeedbackCell> cell : cells) {
+    const JSDispatchHandle handle = cell->dispatch_handle();
+    if (!held.count(handle.value()) && table.GetCode(handle) != lazy) {
+      table.ResetTieringRequest(handle);
+      table.SetCodeNoWriteBarrier(handle, lazy, isolate);
+    }
+    if (IsFeedbackVector(cell->value()) &&
+        !Cast<FeedbackVector>(cell->value())
+             ->shared_function_info()
+             ->is_compiled()) {
+      cell->reset_feedback_vector();
+    }
   }
 }
 
