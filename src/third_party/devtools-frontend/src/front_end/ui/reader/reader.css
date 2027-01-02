@@ -8,6 +8,15 @@
   mask: var(--r-glyph) center / contain no-repeat;
 }
 
+.r-box,
+.r-box .r-glyph {
+  transition: background-color 120ms ease-out, opacity 120ms ease-out, scale 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.r-check:not([aria-checked='true']) .r-glyph {
+  scale: 0.6;
+}
+
 .r-press,
 .r-act,
 .r-choose button,
@@ -541,4 +550,116 @@ mark {
   &:focus-within {
     box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--own-ink) 40%, transparent);
   }
+}
+
+.r-reads {
+  text-decoration: underline dotted;
+  text-decoration-color: var(--own-third);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.r-opened {
+  display: inline-block;
+  width: 100%;
+  white-space: normal;
+}
+
+.r-said {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 5px;
+  color: var(--own-third);
+  vertical-align: -2px;
+
+  .r-glyph {
+    width: 12px;
+    height: 12px;
+  }
+}
+
+.r-value:has(> .r-note) {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  min-width: 0;
+
+  > .r-string {
+    flex: 0 4 auto;
+    min-width: 32px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+
+.r-free .r-row {
+  position: relative;
+  align-items: flex-start;
+  min-height: 20px;
+}
+
+.r-free .r-value:has(> .r-hint) {
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  gap: 0 12px;
+
+  > .r-string {
+    flex: 0 1 auto;
+    max-width: 100%;
+  }
+
+  > .r-hint {
+    display: block;
+    padding-left: 0;
+    line-height: 18px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+.r-note {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+
+  > span:first-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  > span:has(> .r-write) {
+    flex: 1 0 auto;
+    overflow: visible;
+  }
+
+  > .r-said {
+    flex: none;
+  }
+}
+
+.r-free .r-note > span:first-child:has(+ .r-said) {
+  padding-right: 17px;
+
+  + .r-said {
+    margin-left: -12px;
+  }
+}
+
+.r-write {
+  box-sizing: border-box;
+  max-width: 100%;
+  height: 18px;
+  margin: -1px -4px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 5px;
+  outline: 0;
+  font: inherit;
+  color: var(--own-ink);
+  background: var(--own-over);
 }

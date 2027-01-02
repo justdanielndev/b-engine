@@ -1,3 +1,5 @@
+import * as UI from '../legacy/legacy.js';
+
 import {make} from './Kit.js';
 
 const TALLEST = 30_000_000;
@@ -10,6 +12,7 @@ export class Rows {
   readonly #seen: Map<number, HTMLElement> = new Map();
   #count = 0;
   #frame = 0;
+  #isFree = false;
 
   constructor(high: number, draw: (index: number, row: HTMLElement) => void) {
     this.#high = high;
@@ -25,14 +28,30 @@ export class Rows {
     return this.#count;
   }
 
-  fill(count: number): void {
+  fill(count: number, free = false): void {
     this.#count = count;
-    this.#room.style.height = `${Math.min(TALLEST, count * this.#high)}px`;
+    this.#isFree = free;
+    this.element.classList.toggle('r-free', free);
+    this.#room.style.height = free ? '' : `${Math.min(TALLEST, count * this.#high)}px`;
     for (const row of this.#seen.values()) {
       row.remove();
     }
     this.#seen.clear();
     this.#show();
+  }
+
+  shift(from: number, many: number): void {
+    if (!many || !UI.Motion.ready()) {
+      return;
+    }
+    const size = Math.min(Math.abs(many) * this.#high, this.element.clientHeight) * Math.sign(many);
+    for (const [index, row] of this.#seen) {
+      if (index > from + Math.max(0, many)) {
+        UI.Motion.play(row, [{transform: `translateY(${- size}px)`}, {transform: 'none'}], 240);
+      } else if (index > from) {
+        UI.Motion.play(row, [{opacity: 0}, {opacity: 0, offset: 0.25}, {opacity: 1}], 240);
+      }
+    }
   }
 
   redraw(): void {
@@ -59,6 +78,13 @@ export class Rows {
 
   reveal(index: number, middle = false): void {
     const box = this.element;
+    if (this.#isFree) {
+      const row = this.#seen.get(index);
+      if (row && (row.offsetTop < box.scrollTop || row.offsetTop + row.offsetHeight > box.scrollTop + box.clientHeight)) {
+        row.scrollIntoView({block: middle ? 'center' : 'nearest'});
+      }
+      return;
+    }
     const top = index * this.#high;
     const room = box.clientHeight - parseFloat(getComputedStyle(box).paddingBottom || '0');
     const at = this.#offset();
@@ -91,6 +117,9 @@ export class Rows {
 
   #place(row: HTMLElement, index: number): void {
     row.dataset.at = String(index);
+    if (this.#isFree) {
+      return;
+    }
     row.style.height = `${this.#high}px`;
     row.style.top = `${index * this.#high - this.#offset() + this.element.scrollTop}px`;
   }
@@ -157,8 +186,9 @@ export class Rows {
     cancelAnimationFrame(this.#frame);
     this.#frame = 0;
     const offset = this.#offset();
-    const first = Math.max(0, Math.floor(offset / this.#high) - 8);
-    const last = Math.min(this.#count, Math.ceil((offset + this.element.clientHeight) / this.#high) + 8);
+    const first = this.#isFree ? 0 : Math.max(0, Math.floor(offset / this.#high) - 8);
+    const last = this.#isFree ? this.#count :
+                                Math.min(this.#count, Math.ceil((offset + this.element.clientHeight) / this.#high) + 8);
     const held = this.#held();
     const keep = (index: number): boolean => (index >= first && index < last) ||
         Boolean(held && index >= held[0] && index <= held[1] && held[1] - held[0] < 5000);
@@ -168,7 +198,7 @@ export class Rows {
         this.#seen.delete(index);
       }
     }
-    const scaled = this.#ratio() !== 1;
+    const scaled = !this.#isFree && this.#ratio() !== 1;
     for (let index = first; index < last; ++index) {
       const have = this.#seen.get(index);
       if (have) {

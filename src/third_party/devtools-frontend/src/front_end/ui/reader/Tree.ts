@@ -1,7 +1,10 @@
 import {Json, Kind, plain} from './Json.js';
+import {isTimeName} from './Decode.js';
 import {around, command, copy, glyph, make, mark, menu, moment, put} from './Kit.js';
 import {close, mayOpen, open, type Opened} from './Layers.js';
+import * as Reads from './Reads.js';
 import {Rows} from './Rows.js';
+import * as Said from './Said.js';
 
 const HIGH = 20;
 const STEP = 14;
@@ -38,6 +41,7 @@ export class Tree {
   #field: HTMLInputElement|null = null;
   edit: ((text: string) => void)|null = null;
   found: ((find: Find) => void)|null = null;
+  tell: Record<string, Said.Told>|null = null;
 
   constructor() {
     this.#rows = new Rows(HIGH, (index, row) => this.#draw(index, row));
@@ -51,6 +55,7 @@ export class Tree {
         this.#rows.redraw();
       }
     }).observe(this.element);
+    Reads.watch(this.element);
     this.element.addEventListener('mousedown', event => this.#press(event));
     this.element.addEventListener('dblclick', event => this.#double(event));
     this.element.addEventListener('contextmenu', event => this.#menu(event));
@@ -66,8 +71,13 @@ export class Tree {
 
   #size(): void {
     if (this.#tallest) {
-      this.element.style.height = `${Math.min(this.#tallest, this.#list.length * HIGH)}px`;
+      this.element.style.maxHeight = `${this.#tallest}px`;
+      this.element.style.height = this.#free() ? 'auto' : `${Math.min(this.#tallest, this.#list.length * HIGH)}px`;
     }
+  }
+
+  #free(): boolean {
+    return Boolean(this.#tallest && this.tell && Object.keys(this.tell).length) && this.#list.length <= 300;
   }
 
   get json(): Json|null {
@@ -91,7 +101,7 @@ export class Tree {
     this.#list = this.#below(0, 0, true);
     this.#chosen = Math.min(this.#chosen, this.#list.length - 1);
     this.#size();
-    this.#rows.fill(this.#list.length);
+    this.#rows.fill(this.#list.length, this.#free());
     this.element.scrollTop = keep ? top : 0;
     if (this.#query) {
       void this.find(this.#query, false);
@@ -179,7 +189,7 @@ export class Tree {
     if (changed) {
       this.#list = this.#below(0, 0, true);
       this.#size();
-    this.#rows.fill(this.#list.length);
+    this.#rows.fill(this.#list.length, this.#free());
     }
     this.#touched = true;
     this.#chosen = this.#list.indexOf(node);
@@ -282,7 +292,7 @@ export class Tree {
     this.#list = this.#below(0, 0, true);
     this.#chosen = Math.max(0, this.#list.indexOf(chosen));
     this.#size();
-    this.#rows.fill(this.#list.length);
+    this.#rows.fill(this.#list.length, this.#free());
   }
 
   #deep(page: Page, node: number): number {
@@ -340,7 +350,9 @@ export class Tree {
       this.#enter(id, way);
     }
     this.#chosen = index;
+    const before = this.#list.length;
     this.#refill();
+    this.#rows.shift(index, this.#list.length - before);
   }
 
   #enter(id: number, way: 'holds'|'value'|'lines'): void {
@@ -436,23 +448,46 @@ export class Tree {
     }
     if (kind === Kind.STRING) {
       const all = json.string(node);
-      const names = way === 'value' ? this.#names(all) : '';
-      return make('span', 'r-value', names && make('span', 'r-chip', names),
-                  make('span', 'r-string', ...mark((all.length > 3000 ? all.slice(0, 3000) : all).replace(/\s*\n\s*/g, ' '), this.#query)),
-                  !all && make('span', 'r-size', 'empty'));
+      const text = make('span', 'r-string', ...mark((all.length > 3000 ? all.slice(0, 3000) : all).replace(/\s*\n\s*/g, ' '), this.#query));
+      Reads.sign(text, {
+        text: all,
+        name: this.#called(json, node),
+        show: way === 'value' ? () => this.#toggle(this.#list.indexOf(this.#pages.indexOf(page) * SPAN + node)) : null,
+        shown: () => isOpen,
+      });
+      return make('span', 'r-value', text, !all && make('span', 'r-size', 'empty'), this.#note(page, node));
     }
     const raw = json.raw(node);
     const date = kind === Kind.SPECIAL ? /^new Date\("([^"]+)"/.exec(raw) : null;
-    const time = date ? Date.parse(date[1]) : kind === Kind.NUMBER ? moment(raw) : null;
+    const time = date ? Date.parse(date[1]) : kind === Kind.NUMBER && isTimeName(this.#called(json, node)) ? moment(raw) : null;
     const name = ['', '', '', 'r-number', 'r-word', 'r-word', 'r-special'][kind];
     return make('span', 'r-value', make('span', name, ...mark(kind === Kind.SPECIAL ? say(raw) : raw, this.#query)),
-                time !== null && make('span', 'r-hint', around(time)));
+                time !== null && make('span', 'r-hint', around(time)), this.#note(page, node));
   }
 
-  #names(text: string): string {
-    const opened = open(text);
-    return [...opened.layers.map(layer => layer.name), opened.tree ? 'JSON' : ''].filter(Boolean).join(', ').replace(
-        'JWT, JSON', 'JWT').replace('Form, JSON', 'Form');
+  #called(json: Json, node: number): string {
+    let at = node;
+    while (at > 0 && !json.hasKey(at)) {
+      at = json.parent(at);
+    }
+    return at > 0 ? json.key(at) : '';
+  }
+
+  #note(page: Page, node: number): HTMLElement|null {
+    const json = page.json;
+    if (!this.tell || !json || page !== this.#pages[0] || !json.hasKey(node)) {
+      return null;
+    }
+    const up = json.parent(node);
+    const holder = up > 0 ? json.parent(up) : -1;
+    const top = up === 0 || holder === 0 && json.kind(0) === Kind.ARRAY;
+    const key = json.key(node);
+    if (!top || !Object.hasOwn(this.tell, key)) {
+      return null;
+    }
+    const hint = Said.hold(make('span', 'r-hint r-note', make('span', '', Said.textOf(this.tell[key])), Said.sign(this.tell[key])), this.tell[key]);
+    hint.title = Said.textOf(this.tell[key]);
+    return hint;
   }
 
   #press(event: MouseEvent): void {
@@ -657,6 +692,7 @@ export class Tree {
     const marked = root.getSelection?.()?.toString() ?? '';
     this.choose(index);
     menu(event, list => {
+      Said.items(list, event);
       const clip = list.clipboardSection();
       if (marked) {
         clip.appendItem('Copy selection', () => copy(marked), {jslogContext: 'copy'});
@@ -671,6 +707,7 @@ export class Tree {
         }
         clip.appendItem('Copy path', () => copy(this.#path(index)), {jslogContext: 'copy'});
       }
+      Reads.items(list, event);
       if (!json || !this.edit) {
         return;
       }

@@ -53,7 +53,7 @@ class Routes {
   void Forget(std::string_view host);
   bool Lent(const std::string& host) const;
   std::vector<net::IPAddress> Left(const std::string& host,
-                                   const net::IPAddress& bad) const;
+                                   const net::IPAddress& bad);
   bool Kin(std::string_view ranges);
   std::vector<net::IPAddress> KinOf(
       const std::vector<net::IPAddress>& bad) const;
@@ -83,6 +83,7 @@ class Routes {
     std::vector<net::IPAddress> addresses;
     base::TimeTicks until;
     bool lent = false;
+    int again = 0;
   };
 
   static bool In(const Family& family, const net::IPAddress& one);

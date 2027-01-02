@@ -573,7 +573,7 @@ bool Client::IsClipboardPasteAllowed(content::RenderFrameHost* frame) {
 }
 
 bool Client::ShouldPreconnectNavigation(content::RenderFrameHost* frame) {
-  if (Tools::FromWebContents(content::WebContents::FromRenderFrameHost(frame))) {
+  if (Tools::Around(content::WebContents::FromRenderFrameHost(frame))) {
     return false;
   }
   return AheadAllowed() && !MayBlock(frame);
@@ -975,8 +975,14 @@ void Client::OverrideWebPreferences(content::WebContents* contents,
               ui::NativeTheme::PreferredColorScheme::kDark
           ? blink::mojom::PreferredColorScheme::kDark
           : blink::mojom::PreferredColorScheme::kLight;
+  const Tools* tools = Tools::Around(contents);
+  if (tools) {
+    prefs->preferred_color_scheme =
+        tools->dark() ? blink::mojom::PreferredColorScheme::kDark
+                      : blink::mojom::PreferredColorScheme::kLight;
+  }
   prefs->force_dark_mode_enabled =
-      dark_pages_ && prefs->preferred_color_scheme ==
+      !tools && dark_pages_ && prefs->preferred_color_scheme ==
                          blink::mojom::PreferredColorScheme::kDark;
   if (no_autoplay_) {
     prefs->autoplay_policy =
@@ -1005,8 +1011,8 @@ void Client::WillCreateURLLoaderFactory(
     network::mojom::URLLoaderFactoryOverridePtr* factory_override,
     scoped_refptr<base::SequencedTaskRunner> runner,
     bool for_network_service) {
-  if (frame && Tools::FromWebContents(
-                   content::WebContents::FromRenderFrameHost(frame))) {
+  if (frame &&
+      Tools::Around(content::WebContents::FromRenderFrameHost(frame))) {
     ServeTools(builder);
     return;
   }

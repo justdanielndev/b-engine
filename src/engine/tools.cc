@@ -9,9 +9,11 @@
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/memory/raw_ptr.h"
 #include "base/no_destructor.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
@@ -26,14 +28,26 @@
 #include "engine/quiet.h"
 #include "engine/tab.h"
 #include "ui/base/window_open_disposition.h"
+#include "ui/gfx/color_utils.h"
 #include "url/gurl.h"
 
 namespace engine {
 namespace {
 
+constexpr size_t kHeld = 4 << 20;
 constexpr size_t kChunk = 32 << 20;
 constexpr size_t kPortion = 192 << 10;
 constexpr size_t kEach = 200;
+constexpr SkColor kGround = SkColorSetRGB(0x1c, 0x1c, 0x1d);
+constexpr float kLight = .6f;
+constexpr float kDeep = .07f;
+
+int g_stages = 0;
+
+std::string Written(SkColor color) {
+  return base::StringPrintf("%02x%02x%02x", SkColorGetR(color),
+                            SkColorGetG(color), SkColorGetB(color));
+}
 
 std::string KeyOf(std::string_view text) {
   constexpr std::string_view kChanged = "{\"method\":\"DOM.attributeModified\",";
@@ -93,6 +107,28 @@ void WritePreferences() {
 
 }
 
+class Tools::Page : public content::WebContentsObserver {
+ public:
+  Page(content::WebContents* page, Tools* tools)
+      : content::WebContentsObserver(page), tools_(tools) {}
+
+  void OnBackgroundColorChanged() override { tools_->Paint(); }
+
+  void PrimaryMainFrameRenderProcessGone(
+      base::TerminationStatus status) override {
+    tools_->Unstage();
+  }
+
+  void DidToggleFullscreenModeForTab(bool entered, bool resizes) override {
+    if (entered) {
+      tools_->Unstage();
+    }
+  }
+
+ private:
+  const raw_ptr<Tools> tools_;
+};
+
 Tools* Tools::For(content::WebContents* page) {
   Tools* open = nullptr;
   Tab::ForEach(base::BindRepeating(
@@ -111,6 +147,31 @@ void Tools::Close(content::WebContents* page) {
   if (Tools* open = For(page)) {
     Tab::CloseAndTell(Tab::IdOf(open->web_contents()));
   }
+}
+
+void Tools::Unstage(content::WebContents* page) {
+  if (Tools* open = For(page)) {
+    open->Unstage();
+  }
+}
+
+const Tools* Tools::Around(content::WebContents* contents) {
+  if (const Tools* tools = Tools::FromWebContents(contents)) {
+    return tools;
+  }
+  const Tools* found = nullptr;
+  const EngineTab id = g_stages ? Tab::IdOf(contents) : 0;
+  if (id) {
+    Tab::ForEach(base::BindRepeating(
+        [](EngineTab id, const Tools** found, content::WebContents* one) {
+          const Tools* tools = Tools::FromWebContents(one);
+          if (tools && tools->stage_ == id) {
+            *found = tools;
+          }
+        },
+        id, &found));
+  }
+  return found;
 }
 
 EngineTab Tools::Open(content::WebContents* page, int x, int y) {
@@ -141,15 +202,27 @@ Tools::Tools(content::WebContents* contents,
     : content::WebContentsObserver(contents),
       content::WebContentsUserData<Tools>(*contents),
       page_(page->GetWeakPtr()),
+      watch_(std::make_unique<Page>(page, this)),
       x_(x),
-      y_(y) {}
+      y_(y) {
+  Paint();
+}
 
 Tools::~Tools() = default;
 
+void Tools::PrimaryMainFrameRenderProcessGone(
+    base::TerminationStatus status) {
+  ready_ = false;
+  Leave();
+}
+
 void Tools::WebContentsDestroyed() {
+  ready_ = false;
+  Unstage();
   if (page_) {
     Quiet::End(page_.get());
   }
+  watch_.reset();
   weak_.InvalidateWeakPtrs();
   frontend_.reset();
   if (host_) {
@@ -190,8 +263,146 @@ void Tools::Call(const std::string& method,
                                  std::move(arguments), base::NullCallback());
 }
 
+void Tools::Color(uint32_t color) {
+  told_ = color == 0xffffffff
+              ? std::nullopt
+              : std::optional<SkColor>(SkColorSetA(color, SK_AlphaOPAQUE));
+  Paint();
+}
+
+void Tools::Corner(int radius) {
+  corner_ = radius;
+  if (ready_) {
+    Call("corner", base::Value(corner_));
+  }
+}
+
+content::WebContents* Tools::Stage(
+    std::unique_ptr<content::WebContents> contents) {
+  if (stage_ || !page_) {
+    return nullptr;
+  }
+  content::WebContents* stage = contents.get();
+  self_ = Tab::IdOf(web_contents());
+  seen_ = Tab::IdOf(page_.get());
+  stage_ = Tab::Adopt(std::move(contents));
+  ++g_stages;
+  placed_ = gfx::Rect();
+  stage->SetPageBaseBackgroundColor(ground_);
+  stage->OnWebPreferencesChanged();
+  Host().stage(self_, seen_, stage_);
+  return stage_ ? stage : nullptr;
+}
+
+void Tools::Unstage() {
+  const EngineTab stage = std::exchange(stage_, 0);
+  if (!stage) {
+    return;
+  }
+  --g_stages;
+  Host().stage(self_, seen_, 0);
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&Tab::Close, stage));
+  if (ready_) {
+    Call("unstaged");
+  }
+}
+
+void Tools::Leave() {
+  if (!stage_) {
+    return;
+  }
+  Unstage();
+  if (host_) {
+    std::exchange(host_, nullptr)->DetachClient(this);
+  }
+}
+
+void Tools::Place(const base::ListValue& bounds) {
+  Tab* stage = stage_ ? Tab::Find(stage_) : nullptr;
+  if (!stage || bounds.size() != 4) {
+    return;
+  }
+  gfx::Rect wanted(bounds[0].GetIfInt().value_or(0),
+                   bounds[1].GetIfInt().value_or(0),
+                   bounds[2].GetIfInt().value_or(0),
+                   bounds[3].GetIfInt().value_or(0));
+  wanted.Intersect(
+      gfx::Rect(stage->web_contents()->GetContainerBounds().size()));
+  if (wanted.IsEmpty() || std::exchange(placed_, wanted) == wanted) {
+    return;
+  }
+  Host().place(seen_, wanted.x(), wanted.y(), wanted.width(), wanted.height());
+}
+
+void Tools::Tell(std::string_view text) {
+  if (ready_ && !Secret()) {
+    Call("told", base::Value(text));
+  }
+}
+
+SkColor Tools::Ground() const {
+  SkColor color = told_.value_or(kGround);
+  if (!told_ && page_) {
+    const std::optional<SkColor> own = page_->GetBackgroundColor();
+    const bool empty = page_->GetLastCommittedURL().is_empty() ||
+                       page_->GetLastCommittedURL().IsAboutBlank();
+    if (own && !(empty && *own == SK_ColorWHITE)) {
+      color = color_utils::GetResultingPaintColor(*own, SK_ColorWHITE);
+    }
+  }
+  if (color_utils::GetRelativeLuminance(color) >= kLight) {
+    return color;
+  }
+  while (color_utils::GetRelativeLuminance(color) > kDeep) {
+    color = color_utils::AlphaBlend(SK_ColorBLACK, color, .04f);
+  }
+  return color;
+}
+
+void Tools::Paint() {
+  const SkColor ground = Ground();
+  if (ground == ground_) {
+    return;
+  }
+  ground_ = ground;
+  Tab* stage = stage_ ? Tab::Find(stage_) : nullptr;
+  web_contents()->SetPageBaseBackgroundColor(ground);
+  if (stage) {
+    stage->web_contents()->SetPageBaseBackgroundColor(ground);
+  }
+  const bool dark = color_utils::GetRelativeLuminance(ground) < kLight;
+  if (std::exchange(dark_, dark) != dark) {
+    web_contents()->OnWebPreferencesChanged();
+    if (stage) {
+      stage->web_contents()->OnWebPreferencesChanged();
+    }
+  }
+  if (ready_) {
+    Call("ground", base::Value(Written(ground)));
+  }
+}
+
 bool Tools::Secret() {
   return web_contents()->GetBrowserContext()->IsOffTheRecord();
+}
+
+void Tools::Refuse(const std::string& asked) {
+  std::optional<base::DictValue> message =
+      base::JSONReader::ReadDict(asked, base::JSON_PARSE_RFC);
+  if (!message) {
+    return;
+  }
+  base::DictValue answer;
+  answer.Set("id", message->FindInt("id").value_or(0));
+  if (const std::string* session = message->FindString("sessionId")) {
+    answer.Set("sessionId", *session);
+  }
+  answer.Set("error", base::DictValue()
+                          .Set("code", -32000)
+                          .Set("message", "Not in a private window"));
+  DispatchProtocolMessage(host_.get(),
+                          base::as_byte_span(*base::WriteJson(answer)));
 }
 
 void Tools::Acknowledge(int id, base::Value value) {
@@ -223,6 +434,11 @@ void Tools::Heard(base::DictValue message) {
   };
   if (*method == "dispatchProtocolMessage") {
     if (host_ && text(0)) {
+      if (Secret() && text(0)->find("\"Debugger.setCourseRecording\"") !=
+                          std::string::npos) {
+        Refuse(*text(0));
+        return;
+      }
       host_->DispatchProtocolMessage(this, base::as_byte_span(*text(0)));
     }
     return;
@@ -274,6 +490,21 @@ void Tools::Heard(base::DictValue message) {
       open.user_gesture = true;
       web_contents()->OpenURL(open, {});
     }
+  } else if (*method == "getHostConfig") {
+    ready_ = true;
+    Acknowledge(
+        id, base::Value(base::DictValue()
+                            .Set("ground", Written(ground_))
+                            .Set("corner", corner_)));
+    return;
+  } else if (*method == "place") {
+    Place(*params);
+  } else if (*method == "unstage") {
+    Unstage();
+  } else if (*method == "ask") {
+    if (text(0) && Host().asked && !Secret()) {
+      Host().asked(Tab::IdOf(web_contents()), Text(*text(0)));
+    }
   } else if (*method == "still") {
     Quiet* quiet = page_ ? Quiet::FromWebContents(page_.get()) : nullptr;
     if (quiet && !params->empty()) {
@@ -292,8 +523,12 @@ void Tools::ReadyToCommitNavigation(content::NavigationHandle* handle) {
   if (!handle->IsInPrimaryMainFrame()) {
     return;
   }
+  ready_ = false;
+  Leave();
   frontend_.reset();
   waiting_.clear();
+  size_ = 0;
+  Release();
   latest_.clear();
   taking_ = false;
   if (handle->GetURL().host() == kToolsHost) {
@@ -321,11 +556,14 @@ void Tools::DispatchProtocolMessage(content::DevToolsAgentHost* host,
       const size_t at = sent_ + waiting_.size();
       const auto [found, fresh] = latest_.try_emplace(key, at);
       if (!fresh) {
-        waiting_[found->second - sent_].clear();
+        std::string& old = waiting_[found->second - sent_];
+        size_ -= old.size();
+        std::string().swap(old);
         found->second = at;
       }
     }
     waiting_.emplace_back(text);
+    size_ += text.size();
     if (!taking_) {
       Send();
     }
@@ -346,6 +584,7 @@ void Tools::Send() {
   while (!waiting_.empty() && size < kPortion) {
     std::string one = std::move(waiting_.front());
     waiting_.pop_front();
+    size_ -= one.size();
     ++sent_;
     if (const std::string key = KeyOf(one); !key.empty()) {
       latest_.erase(key);
@@ -358,6 +597,27 @@ void Tools::Send() {
   if (!all.empty()) {
     taking_ = true;
     Call("dispatchMessages", base::Value(std::move(all)));
+  }
+  if (size_ < kHeld / 2) {
+    Release();
+  }
+}
+
+void Tools::WhenReady(base::OnceClosure done) {
+  if (size_ < kHeld) {
+    std::move(done).Run();
+    return;
+  }
+  held_.push_back(std::move(done));
+  if (!late_.IsRunning()) {
+    late_.Start(FROM_HERE, base::Seconds(1), this, &Tools::Release);
+  }
+}
+
+void Tools::Release() {
+  late_.Stop();
+  for (base::OnceClosure& one : std::exchange(held_, {})) {
+    std::move(one).Run();
   }
 }
 

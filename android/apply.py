@@ -129,12 +129,14 @@ def ours(source, edits):
                 os.remove(path)
     for name, text in texts.items():
         put(os.path.join(target, name), text)
-    more = os.path.join(ENGINE, 'src', 'third_party')
+    more = os.path.join(ENGINE, 'src')
     names = [f'engine/{name}' for name in texts]
     for root, _, files in os.walk(more):
+        if os.path.relpath(root, more).split(os.sep)[0] == 'engine':
+            continue
         for name in files:
             path = os.path.join(root, name)
-            place = os.path.relpath(path, os.path.dirname(more))
+            place = os.path.relpath(path, more)
             put(os.path.join(source, place), read(path))
             names.append(place)
     return names

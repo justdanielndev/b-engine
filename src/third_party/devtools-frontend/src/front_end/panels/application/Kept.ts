@@ -1,4 +1,6 @@
 import * as Common from '../../core/common/common.js';
+import * as Host from '../../core/host/host.js';
+import type * as Platform from '../../core/platform/platform.js';
 import * as SDK from '../../core/sdk/sdk.js';
 import * as Protocol from '../../generated/protocol.js';
 import * as Logs from '../../models/logs/logs.js';
@@ -23,10 +25,10 @@ type Kind = 'cookie'|'local'|'session'|'db'|'cache'|'file';
 
 const NAMES: Record<Kind, [string, string]> = {
   cookie: ['Cookies', 'Cookie'],
-  local: ['Local storage', 'Local'],
-  session: ['Session storage', 'Session'],
+  local: ['LocalStorage', 'LocalStorage'],
+  session: ['SessionStorage', 'SessionStorage'],
   db: ['IndexedDB', 'IndexedDB'],
-  cache: ['Cache storage', 'Cache'],
+  cache: ['Cache Storage', 'Cache Storage'],
   file: ['Files', 'File'],
 };
 const KINDS = Object.keys(NAMES) as Kind[];
@@ -46,6 +48,8 @@ interface Item {
   cache?: CacheInfo;
   file?: FileInfo;
   isLocal?: boolean;
+  owner?: Reading.Owners.Owner;
+  members?: Item[];
 }
 
 interface Line {
@@ -76,6 +80,9 @@ interface Field {
   check?: boolean;
   hint?: string;
   quiet?: boolean;
+  words?: boolean;
+  link?: boolean;
+  owner?: Reading.Owners.Owner;
 }
 
 const flat = (text: string): string => text.slice(0, 600).replace(/\s+/g, ' ');
@@ -98,6 +105,9 @@ export class Kept extends UI.Panel.Panel {
   #pages = new Map<string, Map<number, Line[]>>();
   #asked = new Set<string>();
   #open = new Set<string>();
+  #folded = new Set<string>();
+  #foldedNow = new Set<string>();
+  #rooms = new Map<string, number>();
   #hits = new Map<string, Hits>();
   #kind: Kind|null = null;
   #origin: string|null = null;
@@ -154,6 +164,7 @@ export class Kept extends UI.Panel.Panel {
     list.addEventListener('mousedown', event => this.#press(event));
     list.addEventListener('dblclick', event => this.#double(event));
     list.addEventListener('contextmenu', event => this.#menu(event));
+    Reading.Reads.watch(list);
     this.contentElement.addEventListener('keydown', event => this.#key(event));
     list.addEventListener('copy', event => {
       const root = list.getRootNode() as ShadowRoot & {getSelection?: () => Selection | null};
@@ -367,19 +378,26 @@ export class Kept extends UI.Panel.Panel {
     this.#take([...items, ...slow.filter(item => this.#worlds.includes(item.world as World))]);
     const more: Item[] = [];
     const ready = new Set<Kind>();
+    const unread = new Set<string>();
     const show = (kind: Kind, list: Item[]): void => {
-      more.push(...list);
+      more.push(...list, ...slow.filter(item => item.kind === kind && unread.has(`${kind} ${item.world?.key}`)));
       ready.add(kind);
       this.#take([...items, ...more, ...slow.filter(item => !ready.has(item.kind) && this.#worlds.includes(item.world as World))]);
     };
-    const ask = async<T>(op: string): Promise<Array<[World, T]>> => {
+    const ask = async<T>(op: string, kind: Kind): Promise<Array<[World, T]>> => {
       const late = new Promise<null>(go => setTimeout(() => go(null), 4000));
       const lists = await Promise.all(this.#worlds.map(
-          async world => (await Promise.race([world.do<T[]>(op).catch(() => []), late]) ?? []).map(one => [world, one] as [World, T])));
+          async world => {
+            const got = await Promise.race([world.do<T[]>(op).catch(() => []), late]);
+            if (!got) {
+              unread.add(`${kind} ${world.key}`);
+            }
+            return (got ?? []).map(one => [world, one] as [World, T]);
+          }));
       return lists.flat();
     };
     await Promise.all([
-      ask<StoreInfo>('stores').then(list => show('db', list.map(([world, store]) => ({
+      ask<StoreInfo>('stores', 'db').then(list => show('db', list.map(([world, store]) => ({
                                                                   id: `db ${world.key} ${store.db}/${store.store}`,
                                                                   kind: 'db',
                                                                   world,
@@ -389,7 +407,7 @@ export class Kept extends UI.Panel.Panel {
                                                                   size: -1,
                                                                   store,
                                                                 })))),
-      ask<CacheInfo>('caches').then(list => show('cache', list.map(([world, cache]) => ({
+      ask<CacheInfo>('caches', 'cache').then(list => show('cache', list.map(([world, cache]) => ({
                                                                      id: `cache ${world.key} ${cache.cache}`,
                                                                      kind: 'cache',
                                                                      world,
@@ -399,7 +417,7 @@ export class Kept extends UI.Panel.Panel {
                                                                      size: -1,
                                                                      cache,
                                                                    })))),
-      ask<FileInfo>('files').then(list => show('file', list.map(([world, file]) => {
+      ask<FileInfo>('files', 'file').then(list => show('file', list.map(([world, file]) => {
         this.#changed.set(`file ${world.key} ${file.path}`, file.changed);
         return {
           id: `file ${world.key} ${file.path}`,
@@ -533,16 +551,21 @@ export class Kept extends UI.Panel.Panel {
     return out;
   }
 
+  #whose(item: Item): Reading.Whose.Found|null {
+    const host = item.cookie?.domain.replace(/^\./, '') ?? item.origin.replace(/^\w+:\/\//, '').replace(/:\d+$/, '');
+    return Reading.Whose.whose(item.kind, item.store?.db ?? item.key, item.value, host);
+  }
+
   #fits(item: Item): boolean {
     const need = this.#query.toLowerCase();
-    return !need || item.key.toLowerCase().includes(need) || item.value.toLowerCase().includes(need) ||
+    return !need || Boolean(this.#whose(item)?.owner.name.toLowerCase().includes(need)) || item.key.toLowerCase().includes(need) || item.value.toLowerCase().includes(need) ||
         Boolean(item.cookie && `${item.cookie.domain}${item.cookie.path}`.toLowerCase().includes(need)) ||
         this.#opened(item.value).includes(need) ||
         Boolean(item.store?.indexes.some(one => one.toLowerCase().includes(need)));
   }
 
   #many(item: Item): number {
-    return item.store?.count ?? item.cache?.count ?? 0;
+    return item.members?.length ?? item.store?.count ?? item.cache?.count ?? 0;
   }
 
   #refresh(): void {
@@ -574,8 +597,11 @@ export class Kept extends UI.Panel.Panel {
       items.sort((a, b) => down ? way(b, a) : way(a, b));
     }
     const lines: Line[] = [];
-    for (const item of items) {
+    for (const item of this.#sort ? items : this.#grouped(items)) {
       lines.push({id: item.id, item, at: -1});
+      if (item.members) {
+        continue;
+      }
       const hits = this.#query ? this.#hits.get(item.id) : undefined;
       if (hits && !this.#fits({...item, value: ''})) {
         if (!this.#open.has('shut ' + item.id)) {
@@ -597,6 +623,37 @@ export class Kept extends UI.Panel.Panel {
     this.#rows.element.dataset.say = this.#items.length ? `Nothing with “${this.#query}”` :
         this.#loading                                   ? '' :
                                                           'This site keeps nothing';
+  }
+
+  #grouped(items: Item[]): Item[] {
+    const own: Item[] = [];
+    const groups = new Map<Reading.Owners.Owner, Item[]>();
+    for (const item of items) {
+      const owner = this.#whose(item)?.owner;
+      const group = owner && groups.get(owner);
+      if (group) {
+        group.push(item);
+      } else if (owner) {
+        groups.set(owner, [item]);
+      } else {
+        own.push(item);
+      }
+    }
+    return own.concat(...[...groups].sort((a, b) => a[0].name.localeCompare(b[0].name)).map(([owner, members]) => {
+      const origins = new Set(members.map(one => one.origin));
+      const group: Item = {
+        id: `owner ${owner.id}`,
+        kind: members[0].kind,
+        world: null,
+        origin: origins.size === 1 ? members[0].origin : '',
+        key: owner.name,
+        value: '',
+        size: members.every(one => one.size >= 0) ? members.reduce((sum, one) => sum + one.size, 0) : -1,
+        owner,
+        members,
+      };
+      return this.#isOpen(group) ? [group, ...members] : [group];
+    }));
   }
 
   #drawSwitches(all: Item[], fit: Item[]): void {
@@ -661,18 +718,31 @@ export class Kept extends UI.Panel.Panel {
     return new Set(this.#items.map(item => item.origin)).size;
   }
 
+  #room(name: string): number {
+    let out = this.#rooms.get(name) ?? 0;
+    if (!out) {
+      const probe = make('span', 'k-probe', name);
+      this.#split.append(probe);
+      out = Math.ceil(probe.getBoundingClientRect().width);
+      probe.remove();
+      out && this.#rooms.set(name, out);
+    }
+    return out;
+  }
+
   #columns(): void {
     const wide = this.#rows.element.clientWidth || this.contentElement.clientWidth;
     const shown = this.#shown !== null && !this.#narrow();
     const some = this.#items.some(item => !item.file && this.#changed.has(item.id));
     const plan: Array<['key'|'value'|'kind'|'size'|'changed'|'origin', string, string]> = [
-      ['key', 'Key', shown || wide < 560 ? 'minmax(0, 2fr)' : 'minmax(0, 3fr)'],
+      ['key', 'Key', shown || wide < 560 ? 'minmax(72px, 2fr)' : 'minmax(72px, 3fr)'],
       ['value', 'Value', shown ? 'minmax(0, 2fr)' : wide < 560 ? 'minmax(0, 3fr)' : 'minmax(0, 6fr)'],
     ];
     if (this.#origins() > 1 && !this.#origin && wide > 620) {
       plan.push(['origin', 'Origin', 'minmax(0, 2fr)']);
     }
-    plan.push(['kind', 'Kind', wide < 420 ? '62px' : '74px']);
+    const kinds = new Set(this.#items.map(item => item.refused ? 'Refused' : NAMES[item.kind][1]));
+    plan.push(['kind', 'Kind', `${Math.max(40, ...[...kinds].map(name => this.#room(name)))}px`]);
     if (wide > 430) {
       plan.push(['size', 'Size', '62px']);
     }
@@ -716,6 +786,10 @@ export class Kept extends UI.Panel.Panel {
     row.toggleAttribute('data-chosen', this.#chosen.has(line.id));
     row.toggleAttribute('data-inner', inner);
     row.toggleAttribute('data-refused', Boolean(item.refused));
+    const found = item.members ? null : this.#whose(item);
+    const owner = item.owner ?? found?.owner;
+    row.toggleAttribute('data-known', Boolean(found));
+    row.toggleAttribute('data-member', Boolean(found) && !this.#sort);
     if (inner && line.key === undefined) {
       this.#ask(item, Math.floor(line.at / PAGE));
       put(row, make('span', 'key'), make('span', 'value'));
@@ -725,20 +799,24 @@ export class Kept extends UI.Panel.Panel {
     const cells = columns.map(name => {
       switch (name) {
         case 'key': {
-          const holds = !inner && (item.store || item.cache) && this.#many(item) > 0;
+          const holds = !inner && (item.store || item.cache || item.members) && this.#many(item) > 0;
+          const logo = owner && !inner && (item.members || (this.#sort && owner.logo)) ? Reading.Whose.logo(owner) : null;
+          if (logo) {
+            logo.title = owner?.name ?? '';
+          }
           const open = holds && this.#isOpen(item);
           const chevron = holds ? make('button', 'r-chevron', glyph('chevron-right')) : null;
           chevron?.toggleAttribute('data-open', Boolean(open));
           chevron?.setAttribute('aria-label', open ? 'Close' : 'Open');
           chevron && (chevron.tabIndex = -1);
           const text = inner ? this.#plainKey(line) : item.key;
-          return cell('key', item.refused && glyph('warning'), chevron,
+          return cell('key', item.refused && glyph('warning'), chevron, logo,
                       make('span', 'k-text', ...mark(text, this.#query), !text && make('i', 'r-size', 'no name')));
         }
         case 'value':
           return inner ? this.#inside(line) : this.#value(item);
         case 'kind':
-          return cell('kind', inner ? '' : item.refused ? 'Refused' : NAMES[item.kind][1]);
+          return cell('kind', inner || item.members ? '' : item.refused ? 'Refused' : NAMES[item.kind][1]);
         case 'size': {
           const size = inner ? line.entry?.size ?? -1 : item.size;
           return cell('size', size >= 0 && bytes(size));
@@ -764,6 +842,10 @@ export class Kept extends UI.Panel.Panel {
   }
 
   #value(item: Item): HTMLElement {
+    if (item.members) {
+      const many = item.members.length;
+      return make('span', 'value quiet', `${count(many)} ${many === 1 ? 'entry' : 'entries'}`);
+    }
     if (item.refused) {
       return make('span', 'value', make('span', 'k-why', item.refused.split('\n')[0]));
     }
@@ -798,8 +880,10 @@ export class Kept extends UI.Panel.Panel {
       chip = opened.chip;
       text = need ? text : opened.text;
     }
-    const time = moment(item.value);
-    return make('span', 'value', chip && make('span', 'r-chip', chip), ...mark(text, this.#query),
+    const time = Reading.Decode.isTimeName(item.key) ? moment(item.value) : null;
+    const shown = make('span', 'k-shown', ...mark(text, this.#query));
+    Reading.Reads.sign(shown, {text: item.value, name: item.key, show: chip || opensTree(item.value) ? () => this.#choose(item.id) : null});
+    return make('span', 'value', chip && make('span', 'r-chip', chip), shown,
                 time !== null && make('span', 'r-hint', around(time)), !item.value && make('i', 'r-size', 'empty'));
   }
 
@@ -827,6 +911,9 @@ export class Kept extends UI.Panel.Panel {
   }
 
   #isOpen(item: Item): boolean {
+    if (item.members) {
+      return !(this.#query ? this.#foldedNow : this.#folded).has(item.id);
+    }
     return this.#query && this.#hits.get(item.id)?.lines.length && !this.#fits({...item, value: ''}) ?
         !this.#open.has('shut ' + item.id) :
         this.#open.has(item.id);
@@ -880,9 +967,61 @@ export class Kept extends UI.Panel.Panel {
     return {id: `${item.id} key ${entry.url}`, item, at, key: entry.url, entry};
   }
 
+  async find(text: string, fits: (text: string) => boolean,
+             tell: (found: Array<{id: string, place: string, key: string, value: string}>) => boolean): Promise<void> {
+    if (!this.isShowing() || !this.#items.length) {
+      await this.#load();
+    }
+    const shown = (line: Line): {id: string, place: string, key: string, value: string} => ({
+      id: line.id,
+      place: line.at < 0 ? NAMES[line.item.kind][0] : line.item.key,
+      key: line.key ?? line.item.key,
+      value: line.value ?? line.item.value,
+    });
+    const own = this.#items.filter(item => fits(`${item.key}\n${item.value}`));
+    if (!tell(own.map(item => shown({id: item.id, item, at: -1})))) {
+      return;
+    }
+    for (const item of this.#items) {
+      if (item.cache?.count) {
+        const entries = await item.world?.do<CachedEntry[]>('seekCached', {...item.cache, query: text}).catch(() => []);
+        if (!tell((entries ?? []).filter(one => fits(one.url)).map((one, at) => shown(this.#entry(item, one, at))))) {
+          return;
+        }
+      }
+      let after = item.store?.store && item.store.count ? 0 : -1;
+      while (after >= 0) {
+        const part = await item.world?.do<{found: RecordText[], seen: number, after: number}>(
+            'seek', {...item.store, query: text, after}).catch(() => null);
+        const found = (part?.found ?? []).filter(one => fits(`${one.key}\n${one.value}`));
+        if (!tell(found.map((one, at) => shown(this.#record(item, one, at))))) {
+          return;
+        }
+        after = part?.after || -1;
+      }
+    }
+  }
+
+  async reach(id: string, text: string): Promise<void> {
+    this.#kind = null;
+    this.#origin = null;
+    const inner = id.includes(' key ');
+    this.#filter.value = inner ? text : '';
+    this.#search(this.#filter.value);
+    for (let left = 40; left && !this.#line(id); --left) {
+      await new Promise(go => window.setTimeout(go, 50));
+    }
+    const at = this.#lines.findIndex(line => line.id === id);
+    if (at >= 0) {
+      this.#choose(id);
+      this.#rows.reveal(at, true);
+    }
+  }
+
   #search(text: string): void {
     this.#query = text.trim();
     this.#hits.clear();
+    this.#foldedNow.clear();
     for (const one of this.#open) {
       if (one.startsWith('shut ')) {
         this.#open.delete(one);
@@ -930,6 +1069,14 @@ export class Kept extends UI.Panel.Panel {
   }
 
   #toggle(item: Item): void {
+    if (item.members) {
+      const folded = this.#query ? this.#foldedNow : this.#folded;
+      if (!folded.delete(item.id)) {
+        folded.add(item.id);
+      }
+      this.#refresh();
+      return;
+    }
     const id = this.#isOpen(item) !== this.#open.has(item.id) || this.#open.has('shut ' + item.id) ? 'shut ' + item.id :
                                                                                                     item.id;
     if (this.#open.has(id)) {
@@ -1075,7 +1222,7 @@ export class Kept extends UI.Panel.Panel {
       void this.#showRecord(line);
       return;
     }
-    if (item.store || item.cache) {
+    if (item.store || item.cache || item.members) {
       this.#showHolder(item);
       return;
     }
@@ -1088,7 +1235,7 @@ export class Kept extends UI.Panel.Panel {
       this.#reader.save = null;
       this.#plan(item.key, 'Refused cookie', [], [
         make('div', 'k-reason', glyph('warning'), make('span', '', why)),
-        this.#fields([{name: 'Sent by', value: url}, {name: 'As sent', value: cookie}]),
+        this.#fields([...this.#about(item), {name: 'Sent by', value: url}, {name: 'As sent', value: cookie}]),
         this.#reader.element,
       ]);
       this.#reader.show({text: item.value, name: item.id}, keep);
@@ -1099,7 +1246,8 @@ export class Kept extends UI.Panel.Panel {
       press('Duplicate', 'r-twin', () => void this.#twin([line])),
       press('Delete', 'bin', () => void this.#remove([line])),
     ];
-    this.#plan(item.key, NAMES[item.kind][1], own, [item.cookie ? this.#crumbs(item) : null, this.#reader.element],
+    const about = this.#about(item);
+    this.#plan(item.key, NAMES[item.kind][1], own, [item.cookie ? this.#crumbs(item, about) : about.length > 0 && this.#fields(about), this.#reader.element],
                name => this.#write(item, name, item.value));
     this.#reader.show({text: item.value, name: item.id}, keep);
   }
@@ -1189,8 +1337,16 @@ export class Kept extends UI.Panel.Panel {
         box.append(button);
       } else if (field.go) {
         box.append(this.#field(field));
+      } else if (field.link) {
+        const link = make('button', 'k-link', new URL(field.value).hostname);
+        link.title = field.value;
+        link.addEventListener('click', () => Host.InspectorFrontendHost.InspectorFrontendHostInstance.openInNewTab(
+                                           field.value as Platform.DevToolsPath.UrlString));
+        box.append(link);
+      } else if (field.owner) {
+        box.append(make('span', 'k-fact k-owner', field.owner.logo ? Reading.Whose.logo(field.owner) : null, field.value));
       } else {
-        box.append(make('span', field.quiet ? 'k-fact quiet' : 'k-fact', field.value));
+        box.append(make('span', field.quiet ? 'k-fact quiet' : field.words ? 'k-fact words' : 'k-fact', field.value));
       }
     }
     if (checks.length) {
@@ -1199,18 +1355,36 @@ export class Kept extends UI.Panel.Panel {
     return box;
   }
 
-  #crumbs(item: Item): HTMLElement {
+  #about(item: Item): Field[] {
+    const found = this.#whose(item);
+    if (!found) {
+      return [];
+    }
+    const {owner, known} = found;
+    const fields: Field[] = [
+      {name: 'Owner', value: owner.name, owner},
+      {name: 'Purpose', value: known.what ?? '', words: true},
+      {name: 'Lasts', value: known.lasts ?? '', words: true},
+      {name: 'If deleted', value: known.gone ?? '', words: true},
+      ...Reading.Whose.parts(found, item.value).map(([name, value, kind]) => ({name, value, words: kind !== ''})),
+      {name: 'Documentation', value: known.docs ?? '', link: true},
+    ];
+    return fields.filter(one => one.value);
+  }
+
+  #crumbs(item: Item, about: Field[]): HTMLElement {
     const cookie = item.cookie as Protocol.Network.Cookie;
     const change = (next: Partial<Protocol.Network.Cookie>): Promise<string|null> =>
         this.#bake(item, {...cookie, ...next});
     const ends = cookie.session ? '' : new Date(cookie.expires * 1000).toISOString().replace(/\.\d+Z/, 'Z');
     return this.#fields([
+      ...about,
       {name: 'Domain', value: cookie.domain, go: domain => change({domain: domain.trim()})},
       {name: 'Path', value: cookie.path, go: path => change({path: path.trim()})},
       {
         name: 'Expires',
         value: ends,
-        hint: 'Session, until the browser closes',
+        hint: 'Until the browser closes',
         go: text => {
           const time = Date.parse(text);
           return !text.trim()  ? change({session: true, expires: -1}) :
@@ -1268,13 +1442,27 @@ export class Kept extends UI.Panel.Panel {
     } else if (item.cache) {
       own.push(press('Delete', 'bin', () => void this.#drop(item)));
       facts.push({name: 'Entries', value: count(item.cache.count)});
+    } else if (item.members && item.owner) {
+      const lines = this.#whole([{id: item.id, item, at: -1}]).filter(line => !line.item.refused);
+      if (lines.length) {
+        own.push(press(`Delete ${lines.length === 1 ? 'the entry' : `the ${count(lines.length)} entries`}`, 'bin',
+                       () => void this.#remove(lines)));
+      }
+      facts.push({name: 'Purpose', value: item.owner.does ?? '', words: true},
+                 {name: 'Documentation', value: item.owner.docs ?? '', link: true},
+                 {name: 'Entries', value: count(item.members.length)});
     }
+    facts.unshift(...item.members ? [] : this.#about(item));
     facts.push({name: 'Origin', value: item.origin});
-    this.#plan(item.key, NAMES[item.kind][1], own, [this.#fields(facts.filter(one => one.value)),
+    this.#plan(item.key, item.members ? '' : NAMES[item.kind][1], own, [this.#fields(facts.filter(one => one.value)),
                                                      this.#many(item) > 0 && make('div', 'k-more', act(this.#isOpen(item) ? 'Close the list' : 'Show them in the list', () => {
                                                        this.#toggle(item);
                                                        this.#detail();
                                                      }))]);
+    if (item.owner?.logo) {
+      this.#side.querySelector('.k-title')?.classList.add('words');
+      this.#side.querySelector('.k-bar')?.prepend(Reading.Whose.logo(item.owner));
+    }
   }
 
   async #showRecord(line: Line): Promise<void> {
@@ -1593,16 +1781,28 @@ export class Kept extends UI.Panel.Panel {
     this.#did(`Deleted ${item.store?.db ?? item.key}`, () => item.world?.do(back, {undo: done?.undo}));
   }
 
+  #whole(lines: Line[]): Line[] {
+    const all = new Map<string, Line>();
+    for (const line of lines) {
+      for (const one of line.item.members?.map(item => ({id: item.id, item, at: -1})) ?? [line]) {
+        all.set(one.id, one);
+      }
+    }
+    return [...all.values()];
+  }
+
   #taken(): Line[] {
-    return this.#lines.filter(line => this.#chosen.has(line.id));
+    return this.#whole(this.#lines.filter(line => this.#chosen.has(line.id)));
   }
 
   async #remove(lines: Line[], say?: string): Promise<void> {
     const backs: Array<() => Promise<unknown>> = [];
     const gone = new Set<string>();
     const many = new Map<Item, Line[]>();
-    const next = this.#lines.findIndex(line => line.id === lines[lines.length - 1]?.id) + 1;
-    const after = this.#lines[next] ?? this.#lines[this.#lines.findIndex(line => line.id === lines[0]?.id) - 1];
+    const going = new Set(lines.map(line => line.id));
+    const stays = (line: Line): boolean => !going.has(line.id) && !line.item.members?.every(one => going.has(one.id));
+    const begin = this.#lines.findIndex(line => !stays(line));
+    const after = begin < 0 ? undefined : this.#lines.slice(begin).find(stays) ?? this.#lines.slice(0, begin).findLast(stays);
     let wrong = '';
     for (const line of lines) {
       const {item} = line;
@@ -1736,7 +1936,7 @@ export class Kept extends UI.Panel.Panel {
     menu(event, list => {
       const first = list.defaultSection();
       for (const one of ['cookie', 'local', 'session'] as const) {
-        first.appendItem({cookie: 'Cookie', local: 'Local storage', session: 'Session storage'}[one], () => this.#draft(one),
+        first.appendItem({cookie: 'Cookie', local: 'LocalStorage', session: 'SessionStorage'}[one], () => this.#draft(one),
                          {jslogContext: one});
       }
       for (const item of stores) {
@@ -1892,7 +2092,9 @@ export class Kept extends UI.Panel.Panel {
 
   #clearMenu(event: MouseEvent): void {
     const lines = this.#lines.filter(line => line.key !== undefined || (line.at < 0 && !(this.#query && this.#hits.get(line.item.id)?.lines.length)));
-    const tops = this.#query ? lines : lines.filter(line => line.at < 0 && !line.item.refused);
+    const tops = this.#whole(this.#query ? lines : lines.filter(line => line.at < 0 && !line.item.refused))
+                     .filter(line => !line.item.refused);
+    const mine = tops.filter(line => !this.#whose(line.item));
     const only = this.#query || this.#kind || this.#origin;
     menu(event, list => {
       const section = list.defaultSection();
@@ -1904,6 +2106,10 @@ export class Kept extends UI.Panel.Panel {
       if (tops.length) {
         section.appendItem(only ? `Delete the ${count(tops.length)} shown` : `Delete all ${count(tops.length)} entries`,
                            () => void this.#remove(tops), {jslogContext: 'delete'});
+      }
+      if (mine.length && mine.length < tops.length) {
+        section.appendItem(`Delete only the site’s own ${count(mine.length)}`, () => void this.#remove(mine),
+                           {jslogContext: 'delete'});
       }
       list.footerSection().appendItem('Delete everything, service workers too. Can not be undone', () => void this.#wipe(),
                                       {jslogContext: 'wipe'});
@@ -2042,12 +2248,13 @@ export class Kept extends UI.Panel.Panel {
   }
 
   #menu(event: MouseEvent): void {
-    const line = this.#lines[this.#rows.indexOf(event)];
-    if (!line) {
+    const pressed = this.#lines[this.#rows.indexOf(event)];
+    if (!pressed) {
       return;
     }
     const lines = this.#taken();
     const one = lines.length === 1;
+    const line = one ? lines[0] : pressed;
     const root = this.#rows.element.getRootNode() as ShadowRoot & {getSelection?: () => Selection | null};
     const marked = root.getSelection?.()?.toString() ?? '';
     const {item} = line;
@@ -2062,6 +2269,7 @@ export class Kept extends UI.Panel.Panel {
                         {jslogContext: 'copy'});
       }
       if (one) {
+        Reading.Reads.items(list, event);
         clip.appendItem('Copy key', () => copy(line.key !== undefined ? this.#plainKey(line) : item.key), {jslogContext: 'copy'});
       }
       if (!holder && !line.entry) {
@@ -2160,6 +2368,9 @@ export class Kept extends UI.Panel.Panel {
           this.#toggle(line.item);
         } else if (line.key !== undefined && event.key === 'ArrowLeft') {
           move(this.#lines.findIndex(one => one.id === line.item.id));
+        } else if (event.key === 'ArrowLeft') {
+          const group = this.#lines.findIndex(one => one.item.members?.includes(line.item));
+          group >= 0 && move(group);
         }
         break;
       case 'Enter':
@@ -2167,7 +2378,7 @@ export class Kept extends UI.Panel.Panel {
           return;
         }
         this.#show(line.id);
-        if (!line.item.refused && !(line.key === undefined && (line.item.store || line.item.cache))) {
+        if (!line.item.refused && !line.item.members && !(line.key === undefined && (line.item.store || line.item.cache))) {
           window.setTimeout(() => this.#reader.edit(), 120);
         }
         break;
@@ -2263,12 +2474,12 @@ export class Kept extends UI.Panel.Panel {
     }
     const names: Record<string, string> = {
       indexeddb: 'IndexedDB',
-      cache_storage: 'Cache storage',
+      cache_storage: 'Cache Storage',
       service_workers: 'Service workers',
       file_systems: 'Files',
       websql: 'WebSQL',
       shared_storage: 'Shared storage',
-      local_storage: 'Local storage',
+      local_storage: 'LocalStorage',
       interest_groups: 'Interest groups',
       other: 'Other',
     };
@@ -2311,3 +2522,6 @@ function typingIn(element: HTMLElement): boolean {
       (active.isContentEditable || active.matches('input, textarea'));
 }
 
+function opensTree(value: string): boolean {
+  return Reading.Layers.looksLikeJson(value);
+}

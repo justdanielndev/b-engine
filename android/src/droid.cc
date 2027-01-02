@@ -386,6 +386,8 @@ EngineHost MakeHost() {
     Java_Engine_onAddon(AttachCurrentThread(), J(id), static_cast<jlong>(tab));
   };
   h.play = [](EngineTab, EngineRequest, EngineCast, EngineText) {};
+  h.stage = [](EngineTab, EngineTab, EngineTab) {};
+  h.place = [](EngineTab, int32_t, int32_t, int32_t, int32_t) {};
   return h;
 }
 

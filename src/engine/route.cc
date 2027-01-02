@@ -78,6 +78,7 @@ constexpr base::TimeDelta kFade = base::Minutes(1);
 constexpr size_t kMostAnswers = 200;
 constexpr size_t kMostAddresses = 8;
 constexpr size_t kMostKin = 3;
+constexpr int kMostAgain = 3;
 constexpr size_t kMostWorked = 24;
 constexpr size_t kMostRanges = 1000;
 constexpr size_t kMostNames = 3;
@@ -854,8 +855,9 @@ void Routes::Learn(const std::string& host,
   if (answers_.size() >= kMostAnswers) {
     answers_.clear();
   }
-  answers_[host] = {std::move(addresses), base::TimeTicks::Now() + kKept,
-                    lent};
+  Answer& answer = answers_[host];
+  const int again = answer.addresses == addresses ? answer.again : 0;
+  answer = {std::move(addresses), base::TimeTicks::Now() + kKept, lent, again};
   if (!fading_.IsRunning()) {
     fading_.Start(FROM_HERE, kFade, this, &Routes::Fade);
   }
@@ -874,11 +876,15 @@ bool Routes::Lent(const std::string& host) const {
 }
 
 std::vector<net::IPAddress> Routes::Left(const std::string& host,
-                                         const net::IPAddress& bad) const {
+                                         const net::IPAddress& bad) {
   std::vector<net::IPAddress> left;
   if (const auto found = answers_.find(host); found != answers_.end()) {
     left = found->second.addresses;
     const auto at = std::ranges::find(left, bad);
+    if (at == left.end() && found->second.again < kMostAgain) {
+      ++found->second.again;
+      return left;
+    }
     left.erase(at == left.end() ? left.begin() : at);
   }
   return left;

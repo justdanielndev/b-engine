@@ -975,6 +975,7 @@ void Tab::Unload(Rested how) {
       (how == Rested::kNot && Busy())) {
     return;
   }
+  Tools::Unstage(contents_.get());
   if (how == Rested::kOver) {
     EndRest(contents_.get());
   } else {
@@ -2073,6 +2074,10 @@ content::WebContents* Tab::AddNewContents(
     const blink::mojom::WindowFeatures& features,
     bool clicked,
     bool* blocked) {
+  Tools* tools = Tools::FromWebContents(contents_.get());
+  if (tools && url.host() == kToolsHost) {
+    return tools->Stage(std::move(contents));
+  }
   using Floats = content::PictureInPictureWindowController;
   const bool floats =
       disposition == WindowOpenDisposition::kNewPictureInPicture;
@@ -2688,6 +2693,42 @@ void EngineFind(EngineTab tab, EngineText text, bool forward, bool again) {
 void EngineFindStop(EngineTab tab) {
   if (engine::Tab* found = engine::Tab::Find(tab)) {
     found->StopSearch();
+  }
+}
+
+void EngineToolsColor(EngineTab tools, uint32_t color) {
+  engine::Tab* tab = engine::Tab::Find(tools);
+  engine::Tools* open =
+      tab ? engine::Tools::FromWebContents(tab->web_contents()) : nullptr;
+  if (open) {
+    open->Color(color);
+  }
+}
+
+void EngineToolsTell(EngineTab tools, EngineText text) {
+  engine::Tab* tab = engine::Tab::Find(tools);
+  engine::Tools* open =
+      tab ? engine::Tools::FromWebContents(tab->web_contents()) : nullptr;
+  if (open) {
+    open->Tell(engine::View(text));
+  }
+}
+
+void EngineToolsCorner(EngineTab tools, int32_t radius) {
+  engine::Tab* tab = engine::Tab::Find(tools);
+  engine::Tools* open =
+      tab ? engine::Tools::FromWebContents(tab->web_contents()) : nullptr;
+  if (open) {
+    open->Corner(radius);
+  }
+}
+
+void EngineToolsUnstage(EngineTab tools) {
+  engine::Tab* tab = engine::Tab::Find(tools);
+  engine::Tools* open =
+      tab ? engine::Tools::FromWebContents(tab->web_contents()) : nullptr;
+  if (open) {
+    open->Unstage();
   }
 }
 

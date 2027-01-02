@@ -32,10 +32,16 @@ class WebContents;
 namespace extensions {
 class Extension;
 class ExtensionInstallPromptClient;
+class ManagementAPIDelegate;
+class ValueStoreCache;
 }
 
 namespace user_prefs {
 class PrefRegistrySyncable;
+}
+
+namespace value_store {
+class ValueStoreFactory;
 }
 
 namespace net {
@@ -200,6 +206,10 @@ void ReadHolds(content::BrowserContext* context,
 void DropHolds(const extensions::ExtensionId& id);
 void AddPrivacyCalls(ExtensionFunctionRegistry* registry);
 
+extensions::ManagementAPIDelegate* MakeManager();
+std::unique_ptr<extensions::ValueStoreCache> MakeSyncStores(
+    scoped_refptr<value_store::ValueStoreFactory> factory);
+std::unique_ptr<extensions::ValueStoreCache> MakeManagedStores();
 std::unique_ptr<extensions::ExtensionInstallPromptClient> MakeConsent();
 void SureOfAddons(bool on);
 void ForgetAddon(content::BrowserContext* context, const std::string& id);

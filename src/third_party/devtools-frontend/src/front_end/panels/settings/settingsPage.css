@@ -1,0 +1,159 @@
+.s-page {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  container-type: inline-size;
+  font: 13px/20px var(--default-font-family);
+  color: var(--own-ink);
+  background: var(--own-ground);
+}
+
+.s-topics {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+  box-sizing: border-box;
+  width: 196px;
+  padding: 10px 8px;
+  overflow: hidden auto;
+  scrollbar-width: none;
+}
+
+.s-topic {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 9px;
+  height: 30px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 9px;
+  font: inherit;
+  color: var(--own-second);
+  background: transparent;
+  cursor: default;
+
+  &:hover {
+    color: var(--own-ink);
+    background: var(--own-soft);
+  }
+
+  &[aria-selected="true"] {
+    color: var(--own-ink);
+    background: var(--own-over);
+  }
+
+  &:disabled {
+    opacity: 35%;
+    background: transparent;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--own-second);
+    outline-offset: -2px;
+  }
+}
+
+.s-find {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  box-sizing: border-box;
+  height: 28px;
+  margin-bottom: 8px;
+  padding: 0 9px;
+  border-radius: 9px;
+  color: var(--own-third);
+  background: var(--own-soft);
+
+  &:focus-within {
+    background: var(--own-over);
+  }
+
+  input {
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    outline: 0;
+    font: inherit;
+    color: var(--own-ink);
+    background: none;
+  }
+
+  input::placeholder {
+    color: var(--own-third);
+  }
+}
+
+.s-side {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.s-head {
+  flex: none;
+  padding: 10px 44px 6px 14px;
+  font: 600 19px/26px var(--default-font-family);
+}
+
+.s-cards {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  padding: 4px 14px 40px;
+  overflow: hidden auto;
+  overflow-anchor: none;
+}
+
+.s-links[hidden],
+.s-empty[hidden] {
+  display: none;
+}
+
+.s-empty {
+  padding: 8px 2px;
+  color: var(--own-second);
+}
+
+.s-cards > .s-links {
+  max-width: 600px;
+}
+
+.s-side .s-find {
+  display: none;
+  margin: 0 14px 8px;
+}
+
+@container (width < 560px) {
+  .s-topics {
+    width: 46px;
+  }
+
+  .s-topics .s-find,
+  .s-topic span {
+    display: none;
+  }
+
+  .s-topic {
+    gap: 0;
+    padding: 0 7px;
+  }
+
+  .s-side .s-find {
+    display: flex;
+  }
+
+  .s-cards,
+  .s-head {
+    padding-left: 10px;
+  }
+
+  .s-side .s-find {
+    margin: 0 14px 8px 10px;
+  }
+}

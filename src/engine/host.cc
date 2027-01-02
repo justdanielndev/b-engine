@@ -156,7 +156,7 @@ bool SetHost(const EngineHost* host) {
       !host->passkey || !host->sign ||
       !host->unlock || !host->visited ||
       !host->said || !host->updated || !host->floated || !host->swiped || !host->play ||
-      !host->want || !host->addon) {
+      !host->want || !host->addon || !host->stage || !host->place) {
     return false;
   }
   State& state = GetState();

@@ -11,8 +11,10 @@ import * as Reading from '../../ui/reader/reader.js';
 
 import * as NetworkForward from './forward/forward.js';
 import {NetworkLogView} from './NetworkLogView.js';
+import {heard, line, owned, told} from './Owned.js';
 import requestReaderStyles from './requestReader.css.js';
 import {causes, course, crumb, type Span} from './RequestWords.js';
+import {offer} from './Told.js';
 
 const {act, around, bytes, command, copy, count, glyph, grip, lasting, make, mark, menu, press, put, save, seek, when} =
     Reading.Kit;
@@ -125,7 +127,7 @@ export class RequestReader extends UI.Widget.VBox {
   static #side: 'request'|'response' = 'response';
   static #pending: Request|null = null;
   static #query = '';
-  static #share = 0.4;
+  static #share: number|null = null;
   readonly #request: Request;
   readonly #head: HTMLElement;
   readonly #causes: HTMLElement;
@@ -145,10 +147,13 @@ export class RequestReader extends UI.Widget.VBox {
   #payload: string|null = null;
   #rendered = false;
   #aim: {line: number, column: number}|null = null;
+  readonly #unpacked = new Map<string, boolean>();
+  #unheard: (() => void)|null = null;
+  #brief: boolean|null = null;
 
   constructor(request: Request, _calculator?: unknown, tab?: NetworkForward.UIRequestLocation.UIRequestTabs) {
     super({useShadowDom: true});
-    this.registerRequiredCSS(Reading.readerStyles, requestReaderStyles);
+    this.registerRequiredCSS(Reading.readerStyles, Reading.causeStyles, requestReaderStyles);
     this.#request = request;
     if (RequestReader.#pending && RequestReader.#pending !== request) {
       this.#other = RequestReader.#pending;
@@ -177,6 +182,7 @@ export class RequestReader extends UI.Widget.VBox {
     put(this.contentElement, this.#head, this.#causes, this.#tabs, this.#columns);
     this.contentElement.classList.add('q-view', 'network-item-view');
     this.contentElement.addEventListener('keydown', event => this.#key(event));
+    Reading.Reads.watch(this.contentElement);
     new ResizeObserver(() => this.#fit()).observe(this.contentElement);
     this.#find.addEventListener('keydown', event => {
       if (event.key === 'Enter') {
@@ -201,6 +207,13 @@ export class RequestReader extends UI.Widget.VBox {
 
   override wasShown(): void {
     super.wasShown();
+    this.#unheard?.();
+    this.#unheard = heard(request => {
+      if (request === this.#request) {
+        this.#drawn = '';
+        this.#soon();
+      }
+    });
     for (const event of this.#events()) {
       this.#request.addEventListener(event, this.#soon, this);
     }
@@ -210,6 +223,7 @@ export class RequestReader extends UI.Widget.VBox {
 
   override willHide(): void {
     super.willHide();
+    this.#unheard?.();
     for (const event of this.#events()) {
       this.#request.removeEventListener(event, this.#soon, this);
     }
@@ -256,7 +270,9 @@ export class RequestReader extends UI.Widget.VBox {
     if (!this.#timer) {
       this.#timer = window.setTimeout(() => {
         this.#timer = 0;
-        if (!this.#writing && !this.#other) {
+        if (Reading.Said.writing()) {
+          this.#soon();
+        } else if (!this.#writing && !this.#other) {
           this.#draw(true);
         }
       }, 80);
@@ -270,15 +286,22 @@ export class RequestReader extends UI.Widget.VBox {
   #fit(): void {
     this.contentElement.toggleAttribute('data-wide', this.#wide());
     this.contentElement.dataset.side = RequestReader.#side;
-    this.#left.style.width = this.#wide() ? `${RequestReader.#share * 100}%` : '';
+    const one = owned(this.#request);
+    this.#brief ??= this.#request.finished && this.#request.resourceSize < 200 && !this.#hasMessages();
+    const wanted = this.#brief || one?.fields || one?.said ? Math.max(0.4, Math.min(0.58, 340 / this.contentElement.clientWidth)) : 0.4;
+    this.#left.style.width = this.#wide() ? `${(RequestReader.#share ?? wanted) * 100}%` : '';
   }
 
   #show(side: 'request'|'response'): void {
     RequestReader.#side = side;
+    const old = this.#tabs.querySelector<HTMLElement>('[aria-selected="true"]');
+    const next = this.#tabs.querySelector<HTMLElement>(`[data-side="${side}"]`);
+    const glide = next && UI.Motion.glide(this.#tabs, old, next);
     this.#fit();
     for (const one of this.#tabs.children) {
       one.setAttribute('aria-selected', String((one as HTMLElement).dataset.side === side));
     }
+    glide?.(side === 'request' ? this.#left : this.#right);
   }
 
   #search(text: string): void {
@@ -286,11 +309,15 @@ export class RequestReader extends UI.Widget.VBox {
     for (const row of this.contentElement.querySelectorAll<HTMLElement>('.q-pair')) {
       const name = row.dataset.name ?? '';
       const value = row.dataset.value ?? '';
-      const fits = !text || `${name} ${value}`.toLowerCase().includes(text.toLowerCase());
+      const fits = !text || `${name} ${value} ${row.dataset.also ?? ''}`.toLowerCase().includes(text.toLowerCase());
       row.toggleAttribute('data-away', !fits);
       const [key, cell] = [row.querySelector('.q-name'), row.querySelector('.q-text')];
       key && put(key, ...mark(name, text));
       cell && put(cell, ...mark(value, text));
+      for (const part of row.querySelectorAll<HTMLElement>('.q-part')) {
+        put(part.querySelector('.q-name') as Element, ...mark(part.dataset.name ?? '', text));
+        put(part.querySelector('.q-text') as Element, ...mark(part.dataset.value ?? '', text));
+      }
     }
     for (const tree of this.#trees) {
       void tree.find(text, false);
@@ -366,7 +393,10 @@ export class RequestReader extends UI.Widget.VBox {
     const query = request.queryString();
     const address = make('div', 'q-address', make('span', 'q-host', url.isValid ? `${url.scheme}://${url.host}${url.port ? ':' + url.port : ''}` : ''),
                          path.split('?')[0], query !== null && make('span', 'q-query', `?${query}`));
-    address.addEventListener('contextmenu', event => menu(event, list => this.#copies(list)));
+    address.addEventListener('contextmenu', event => menu(event, list => {
+                                              offer(list, request);
+                                              this.#copies(list);
+                                            }));
     const facts = [
       request.transferSize ? bytes(request.transferSize) : '',
       request.duration > 0 ? lasting(request.duration * 1000) : '',
@@ -384,19 +414,23 @@ export class RequestReader extends UI.Widget.VBox {
              press('Compare with another', 'r-compare', event => this.#compareMenu(event)),
              sends && press('Edit and send again', 'r-send', () => this.#write()),
              press('Copy', 'copy', event => menu(event, list => this.#copies(list)))),
-        address, make('div', 'q-find r-seeks', this.#find));
+        address, this.#known(), make('div', 'q-find r-seeks', this.#find));
+  }
+
+  #known(): HTMLElement|null {
+    const one = owned(this.#request, () => {
+      this.#drawn = '';
+      this.#soon();
+    });
+    return one && line(one);
   }
 
   #asker(): HTMLElement|null {
     const info = Logs.NetworkLog.NetworkLog.instance().initiatorInfoForRequest(this.#request);
     const target = SDK.NetworkManager.NetworkManager.forRequest(this.#request)?.target() ?? null;
-    for (let stack: Protocol.Runtime.StackTrace|undefined|null = info.stack; stack; stack = stack.parent) {
-      const frame = stack.callFrames.find(one => one.url) ?? stack.callFrames[0];
-      if (frame) {
-        return linkifier.linkifyScriptLocation(target, frame.scriptId, frame.url as never, frame.lineNumber, {columnNumber: frame.columnNumber});
-      }
-    }
-    return null;
+    const frame = Reading.Cause.ownFrame(info.stack);
+    return frame &&
+        linkifier.linkifyScriptLocation(target, frame.scriptId, frame.url as never, frame.lineNumber, {columnNumber: frame.columnNumber});
   }
 
   #drawCauses(): void {
@@ -442,45 +476,90 @@ export class RequestReader extends UI.Widget.VBox {
     return box;
   }
 
-  #pairs(pairs: readonly Pair[]): HTMLElement {
+  #pairs(pairs: readonly Pair[], way: 'sent'|'got'|'' = ''): HTMLElement {
     const box = make('div', 'q-pairs');
     for (const [name, value, note] of pairs) {
-      const open = Reading.Layers.mayOpen(value) ? Reading.Layers.open(value) : null;
-      const readable = open && (open.layers.some(one => one.name !== 'JSON text') || open.tree) ? open : null;
-      const text = make('span', 'q-text', value);
-      const cell = make('div', 'q-value', text, note && make('span', 'q-note', note));
-      const row = make('div', 'q-pair', make('span', 'q-name', name), cell);
+      const row = make('div', 'q-pair');
+      const from = Reading.Decode.sure(value, name, way !== '') ? Reading.Decode.read(value, name, way !== '') : null;
+      const id = `${way} ${name} ${value}`;
+      const isOpen = (): boolean => from !== null && (this.#unpacked.get(id) ?? from.first ?? false);
+      const turn = (): void => {
+        Reading.Reads.hide();
+        this.#unpacked.set(id, !isOpen());
+        draw();
+        RequestReader.#query && this.#search(RequestReader.#query);
+      };
+      const draw = (): void => {
+        const now = isOpen() ? Reading.Decode.read(value, name, way !== '') : null;
+        const key = make('span', 'q-name', name);
+        if (now) {
+          put(row, key, make('div', 'q-value', make('span', 'q-kind', Reading.Reads.headline(now), make('button', 'q-raw', 'Raw')),
+                             note && make('span', 'q-note', note)),
+              ...now.rows.map(one => {
+                const says = way ? Reading.Said.pick(one.note, told(this.#request, way, `${name}.${one.name}`)) : one.note ?? '';
+                const deep = make('span', 'q-name', one.name);
+                deep.style.setProperty('--q-deep', String((one.deep ?? 0) + 1));
+                const part = make('div', 'q-part', deep,
+                                  make('div', 'q-value', make('span', 'q-text', one.value), one.value && says && ' ',
+                                       says && Reading.Said.hold(make('span', one.bad ? 'q-means bad' : 'q-means', Reading.Said.textOf(says)), says),
+                                       Reading.Said.sign(says)));
+                part.dataset.name = one.name;
+                part.dataset.value = one.value;
+                return part;
+              }));
+          row.querySelector('.q-raw')?.addEventListener('click', turn);
+          return;
+        }
+        const says = way ? Reading.Said.pick(Reading.Means.means(name, value, way === 'sent'), told(this.#request, way, name)) : '';
+        const text = make('span', 'q-text', value);
+        put(row, key, make('div', 'q-value', text, says && ' ', says && Reading.Said.hold(make('span', 'q-means', Reading.Said.textOf(says)), says), Reading.Said.sign(says), note && make('span', 'q-note', note)));
+        if (from && Reading.Reads.sign(text, {text: value, name, header: way !== ''})) {
+          text.toggleAttribute('data-long', value.length > 120);
+          text.toggleAttribute('data-whole', this.#unpacked.has(id));
+          text.addEventListener('click', () => {
+            if (!this.#marked()) {
+              turn();
+            }
+          });
+        }
+      };
       row.dataset.name = name;
       row.dataset.value = value;
-      if (readable) {
-        const names = readable.layers.map(one => one.name).join(', ') || 'JSON';
-        const chip = make('button', 'r-chip', names);
-        chip.title = 'Show it readable';
-        chip.addEventListener('click', () => {
-          const have = cell.querySelector('.r-rows');
-          if (have) {
-            have.remove();
-            return;
-          }
-          const tree = new Reading.Tree.Tree();
-          tree.fit(320);
-          cell.append(tree.element);
-          tree.set(Reading.Json.Json.parse(readable.tree ? readable.text : JSON.stringify(readable.text)));
-        });
-        cell.prepend(chip);
+      if (from) {
+        row.dataset.also = from.text;
       }
-      row.addEventListener('contextmenu', event => menu(event, list => {
-                                            const marked = (this.contentElement.getRootNode() as ShadowRoot & {getSelection?: () => Selection | null}).getSelection?.()?.toString();
-                                            const clip = list.clipboardSection();
-                                            marked && clip.appendItem('Copy selection', () => copy(marked), {jslogContext: 'copy'});
-                                            clip.appendItem('Copy value', () => copy(value), {jslogContext: 'copy'});
-                                            clip.appendItem('Copy name', () => copy(name), {jslogContext: 'copy'});
-                                            clip.appendItem('Copy name and value', () => copy(`${name}: ${value}`), {jslogContext: 'copy'});
-                                            clip.appendItem('Copy all of these', () => copy(pairs.map(one => `${one[0]}: ${one[1]}`).join('\n')), {jslogContext: 'copy'});
-                                          }));
+      draw();
+      row.addEventListener('contextmenu', event => {
+        const marked = this.#marked();
+        const part = event.composedPath().find((one): one is HTMLElement => one instanceof HTMLElement && one.matches('.q-part'));
+        const [key, text] = part ? [part.dataset.name ?? '', part.dataset.value ?? ''] : [name, value];
+        Reading.Reads.hide();
+        menu(event, list => {
+          const clip = list.clipboardSection();
+          const item = (title: string, what: () => string): void => {
+            clip.appendItem(title, () => copy(what()), {jslogContext: 'copy'});
+          };
+          marked && item('Copy selection', () => marked);
+          item('Copy value', () => text);
+          item('Copy name', () => key);
+          item('Copy name and value', () => `${key}: ${text}`);
+          item('Copy all of these', () => pairs.map(one => `${one[0]}: ${one[1]}`).join('\n'));
+          Reading.Said.items(list, event);
+          if (from) {
+            const more = list.debugSection();
+            more.appendItem(isOpen() ? 'Show raw' : 'Show decoded', turn, {jslogContext: 'decode'});
+            more.appendItem('Copy decoded', () => copy(from.text), {jslogContext: 'copy'});
+          }
+        });
+      });
       box.append(row);
     }
     return box;
+  }
+
+  #marked(): string {
+    const root = this.contentElement.getRootNode() as ShadowRoot & {getSelection?: () => Selection | null};
+    return root.getSelection?.()?.toString() ?? '';
   }
 
   #general(): HTMLElement {
@@ -499,8 +578,9 @@ export class RequestReader extends UI.Widget.VBox {
     return this.#section('General', true, '', [], () => [this.#pairs(pairs.filter(one => one[1]))]);
   }
 
-  #tree(text: string, tallest = 420): HTMLElement {
+  #tree(text: string, tallest = 420, sent = false): HTMLElement {
     const tree = new Reading.Tree.Tree();
+    tree.tell = sent ? owned(this.#request)?.fields ?? null : null;
     tree.fit(tallest);
     this.#trees.push(tree);
     window.queueMicrotask(() => tree.set(Reading.Json.Json.parse(text)));
@@ -514,7 +594,7 @@ export class RequestReader extends UI.Widget.VBox {
     }
     const text = Reading.Layers.formToJson(query);
     const many = Reading.Json.Json.parse(text).count(0);
-    return this.#section('Query parameters', true, count(many), [], () => [this.#tree(text)]);
+    return this.#section('Query parameters', true, count(many), [], () => [this.#tree(text, 420, true)]);
   }
 
   async #sent(box: HTMLElement): Promise<void> {
@@ -532,7 +612,7 @@ export class RequestReader extends UI.Widget.VBox {
             return [this.#pairs(parts)];
           }
           if (/x-www-form-urlencoded/i.test(type)) {
-            return [this.#tree(Reading.Layers.formToJson(text))];
+            return [this.#tree(Reading.Layers.formToJson(text), 420, true)];
           }
           const data = /[\x00-\x08\x0e-\x1f]/.test(text) ? Uint8Array.from(text, one => one.charCodeAt(0)) : null;
           const read = data && (/grpc/i.test(type) ? Reading.Proto.fromGrpc(data) : /protobuf/i.test(type) ? Reading.Proto.fromProto(data) : null);
@@ -547,7 +627,7 @@ export class RequestReader extends UI.Widget.VBox {
           }
           const open = Reading.Layers.open(text);
           if (open.tree) {
-            return [this.#tree(open.text, 640)];
+            return [this.#tree(open.text, 640, true)];
           }
           const reader = new Reading.Reader.Reader();
           reader.finds = false;
@@ -566,7 +646,8 @@ export class RequestReader extends UI.Widget.VBox {
     const pairs = list.map(one => [one.name, one.value] as Pair);
     const own = press('Copy all of them', 'copy', () => copy(pairs.map(one => `${one[0]}: ${one[1]}`).join('\n')));
     const mime = name.startsWith('Response') ? this.#request.responseHeaderValue('content-type') ?? '' : '';
-    return this.#section(name, name.startsWith('Request'), count(list.length), [own], () => [this.#pairs(pairs)], mime);
+    return this.#section(name, name.startsWith('Request'), count(list.length), [own],
+                         () => [this.#pairs(pairs, name.startsWith('Request') ? 'sent' : 'got')], mime);
   }
 
   #early(): HTMLElement|null {
@@ -623,39 +704,75 @@ export class RequestReader extends UI.Widget.VBox {
 
   #started(): HTMLElement|null {
     const request = this.#request;
-    const info = Logs.NetworkLog.NetworkLog.instance().initiatorInfoForRequest(request);
+    const log = Logs.NetworkLog.NetworkLog.instance();
+    const info = log.initiatorInfoForRequest(request);
     const target = SDK.NetworkManager.NetworkManager.forRequest(request)?.target() ?? null;
+    return this.#section('Initiator', true, '', [], () => {
+      const rows: HTMLElement[] = [];
+      if (info.stack) {
+        const box = make('div');
+        void Reading.Cause.cause(info.stack, target).then(stack => put(box, stack));
+        rows.push(make('div', 'q-group', 'Request call stack'), box);
+      } else {
+        const names: Record<string, string> = {
+          parser: 'Parser',
+          redirect: 'Redirect',
+          preflight: 'Preflight',
+          preload: 'Preload',
+          signedExchange: 'SignedExchange',
+          other: 'Other',
+          script: 'Script',
+        };
+        const kind = info.type as string;
+        const link = info.lineNumber !== undefined && info.url ?
+            linkifier.linkifyScriptLocation(target, info.scriptId, info.url, info.lineNumber, {columnNumber: info.columnNumber}) :
+            info.url ? Components.Linkifier.Linkifier.linkifyURL(info.url, {text: lastly(info.url)}) :
+                       null;
+        rows.push(make('div', 'q-frame', make('span', 'q-name', names[kind] ?? kind), link));
+      }
+      const graph = log.initiatorGraphForRequest(request);
+      if (graph.initiators.size > 1 || graph.initiated.size > 0) {
+        rows.push(make('div', 'q-group', 'Request initiator chain'), ...this.#chain(graph));
+      }
+      return rows;
+    });
+  }
+
+  #chain(graph: Logs.NetworkLog.InitiatorGraph): HTMLElement[] {
+    const request = this.#request;
     const rows: HTMLElement[] = [];
-    const row = (name: string, link: Node|null): void => {
-      rows.push(make('div', 'q-frame', make('span', 'q-name', name), link));
+    const below = new Map<Request, Request[]>();
+    for (const [one, by] of graph.initiated) {
+      if (one !== request) {
+        below.set(by, [...(below.get(by) ?? []), one]);
+      }
+    }
+    const row = (one: Request, deep: number): void => {
+      const line = make('button', 'q-link', one.url());
+      line.style.setProperty('--q-deep', String(Math.min(deep, 12)));
+      one === request ? line.setAttribute('aria-current', 'true') : line.addEventListener('click', () => void this.#go(one));
+      line.addEventListener('contextmenu', event => menu(event, list => {
+                                             list.clipboardSection().appendItem('Copy URL', () => copy(one.url()), {jslogContext: 'copy'});
+                                           }));
+      rows.push(line);
     };
-    for (let stack: Protocol.Runtime.StackTrace|undefined|null = info.stack; stack; stack = stack.parent) {
-      if (stack !== info.stack && stack.callFrames.length) {
-        rows.push(make('div', 'q-async', stack.description ? `after ${stack.description}` : 'after waiting'));
+    const initiators = [...graph.initiators].reverse();
+    initiators.forEach(row);
+    const seen = new Set(initiators);
+    const down = (one: Request, deep: number): void => {
+      for (const next of below.get(one) ?? []) {
+        if (!seen.has(next)) {
+          seen.add(next);
+          row(next, deep);
+          down(next, deep + 1);
+        }
       }
-      for (const frame of stack.callFrames) {
-        row(frame.functionName || '(anonymous)',
-            linkifier.linkifyScriptLocation(target, frame.scriptId, frame.url as never, frame.lineNumber, {columnNumber: frame.columnNumber}));
-      }
-    }
-    const kind = info.type as string;
-    if (!rows.length) {
-      const words: Record<string, string> = {
-        parser: 'Named in the HTML',
-        redirect: 'Redirected from',
-        preflight: 'Asked first for',
-        preload: 'Preloaded by',
-        signedExchange: 'From the package',
-        other: 'By the browser',
-        script: 'By a script',
-      };
-      const link = info.lineNumber !== undefined && info.url ?
-          linkifier.linkifyScriptLocation(target, info.scriptId, info.url, info.lineNumber, {columnNumber: info.columnNumber}) :
-          info.initiatorRequest ? act(lastly(info.initiatorRequest.url()), () => void this.#go(info.initiatorRequest as Request), 'quiet') :
-                                  null;
-      row(words[kind] ?? kind, link);
-    }
-    return this.#section('Initiator', true, '', [], () => rows);
+    };
+    down(request, initiators.length);
+    const first = 50;
+    return rows.length > first + 10 ?
+        [...rows.slice(0, first), ...Reading.Cause.fold(`Show ${count(rows.length - first)} more`, '', async () => rows.slice(first))] :
+        rows;
   }
 
   #timing(): HTMLElement|null {

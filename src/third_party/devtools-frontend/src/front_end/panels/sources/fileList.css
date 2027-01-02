@@ -1,0 +1,272 @@
+:host {
+  color: var(--own-ink);
+  background: var(--own-ground);
+  overflow: hidden;
+}
+
+.f-top {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 6px 4px;
+
+  .r-press {
+    display: none;
+  }
+}
+
+@media (width < 640px) {
+  .f-top .r-press {
+    display: grid;
+  }
+}
+
+.f-seek {
+  flex: 1 1 0;
+  display: flex;
+  min-width: 0;
+
+  .r-seek {
+    height: 28px;
+    font-size: 12px;
+  }
+
+  &::before {
+    left: 9px;
+  }
+}
+
+.f-kinds {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px;
+  padding: 0 6px 6px;
+}
+
+.f-kind {
+  height: 24px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 7px;
+  font: 400 12px/20px var(--default-font-family);
+  color: var(--own-second);
+  background: transparent;
+  cursor: default;
+  white-space: nowrap;
+
+  span {
+    margin-left: 4px;
+    color: var(--own-third);
+    font-variant-numeric: tabular-nums;
+  }
+
+  &:hover {
+    background: var(--own-soft);
+  }
+
+  &[aria-pressed='true'] {
+    color: var(--own-ink);
+    background: var(--own-over);
+  }
+}
+
+.f-list {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden auto;
+  padding: 0 6px 12px;
+  outline: 0;
+}
+
+.f-row,
+.f-head {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  font: 400 12px/20px var(--default-font-family);
+  color: var(--own-ink);
+  background: transparent;
+  cursor: default;
+  text-align: left;
+}
+
+.f-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 24px;
+
+  .r-glyph {
+    color: var(--own-second);
+  }
+
+  &:hover {
+    background: color-mix(in srgb, var(--own-ink) 5%, transparent);
+  }
+
+  &[aria-selected] {
+    background: var(--own-over);
+  }
+}
+
+.f-head {
+  margin-top: 6px;
+  color: var(--own-second);
+  font-weight: 500;
+
+  .f-fold {
+    width: 14px;
+    height: 14px;
+    margin: 0 1px;
+    transition: rotate 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  &.shut .f-fold {
+    rotate: -90deg;
+  }
+
+  &:hover {
+    color: var(--own-ink);
+  }
+}
+
+.f-name {
+  flex: 0 1 auto;
+  display: flex;
+  min-width: 0;
+  white-space: pre;
+  overflow: hidden;
+
+  span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+.f-place {
+  flex: 1 100 0;
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  height: 20px;
+  overflow: hidden;
+  color: var(--own-third);
+
+  &::before {
+    content: '';
+    width: 1px;
+    height: 20px;
+  }
+
+  span {
+    flex: 1 1 44px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.f-size {
+  flex: none;
+  margin-left: auto;
+  color: var(--own-third);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.f-none {
+  padding: 8px;
+  color: var(--own-second);
+  font: 400 12px/20px var(--default-font-family);
+}
+
+.d-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 32px;
+  padding: 0 6px 0 14px;
+  font: 400 12px/20px var(--default-font-family);
+  color: var(--own-second);
+}
+
+.d-body {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 6px 12px;
+  user-select: text;
+}
+
+.d-line {
+  min-height: 18px;
+  padding: 0 8px 0 24px;
+  text-indent: -16px;
+  font: var(--monospace-font-size) / 18px var(--monospace-font-family);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--own-second);
+
+  &::before {
+    content: '';
+    display: inline-block;
+    width: 16px;
+    text-indent: 0;
+    user-select: none;
+  }
+
+  &.new,
+  &.gone {
+    color: var(--own-ink);
+  }
+
+  &.new {
+    background: color-mix(in srgb, #2fa35c 20%, transparent);
+
+    &::before {
+      content: '+';
+    }
+  }
+
+  &.gone {
+    background: color-mix(in srgb, #e5484d 20%, transparent);
+
+    &::before {
+      content: '−';
+    }
+  }
+}
+
+.d-fold {
+  display: block;
+  width: 100%;
+  height: 24px;
+  margin: 2px 0;
+  padding: 0 8px 0 24px;
+  border: 0;
+  border-radius: 6px;
+  text-align: left;
+  font: 400 12px/20px var(--default-font-family);
+  color: var(--own-third);
+  background: transparent;
+  cursor: default;
+
+  &:hover {
+    color: var(--own-ink);
+    background: var(--own-soft);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .f-fold {
+    transition: none;
+  }
+}

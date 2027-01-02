@@ -1,0 +1,139 @@
+.card {
+  box-sizing: border-box;
+  min-width: 220px;
+  max-width: min(560px, calc(100vw - 16px));
+  max-height: min(420px, calc(100vh - 16px));
+  padding: 9px 13px 11px;
+  overflow: auto;
+  border: 1px solid var(--own-line);
+  border-radius: 9px;
+  color: var(--own-ink);
+  background: color-mix(in srgb, var(--own-ink) 5%, var(--own-ground));
+  background-clip: padding-box;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 22%);
+  user-select: text;
+  cursor: text;
+}
+
+:host([popover]) {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  background: transparent;
+  opacity: 0%;
+  translate: 0 -3px;
+  transition:
+    opacity 130ms cubic-bezier(0.22, 1, 0.36, 1),
+    translate 130ms cubic-bezier(0.22, 1, 0.36, 1),
+    display 130ms allow-discrete,
+    overlay 130ms allow-discrete;
+}
+
+:host([data-up]) {
+  translate: 0 3px;
+}
+
+:host(:popover-open) {
+  opacity: 100%;
+  translate: 0 0;
+}
+
+@starting-style {
+  :host(:popover-open) {
+    opacity: 0%;
+    translate: 0 -3px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :host([popover]) {
+    translate: 0 0;
+  }
+}
+
+.top {
+  display: flex;
+  gap: 24px;
+  justify-content: space-between;
+  padding-bottom: 4px;
+  font: 13px/20px var(--default-font-family);
+  color: var(--own-third);
+
+  b {
+    font-weight: 500;
+    color: var(--own-ink);
+  }
+}
+
+.line {
+  display: grid;
+  grid-template-columns: minmax(64px, 28%) minmax(0, 1fr);
+  gap: 0 12px;
+  font: 12px/18px var(--monospace-font-family);
+
+  &.whole {
+    display: block;
+  }
+}
+
+.card .line {
+  grid-template-columns: 84px minmax(0, 1fr);
+}
+
+.name {
+  padding-left: calc(var(--r-deep, 0) * 10px);
+  overflow-wrap: anywhere;
+  color: var(--own-second);
+}
+
+.value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  color: var(--own-ink);
+}
+
+.note {
+  padding-left: 2px;
+  font: 12px/18px var(--default-font-family);
+  color: var(--own-third);
+
+  &.alone {
+    padding-left: 0;
+  }
+
+  &.bad {
+    color: var(--own-bad);
+  }
+}
+
+.block {
+  display: block;
+  padding: 2px 0 4px;
+  user-select: text;
+  cursor: text;
+}
+
+.head {
+  font: 12px/18px var(--monospace-font-family);
+  color: var(--own-third);
+}
+
+.raw {
+  margin-left: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: var(--own-third);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: default;
+
+  &:hover {
+    color: var(--own-ink);
+  }
+}

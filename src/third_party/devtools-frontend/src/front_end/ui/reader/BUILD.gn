@@ -5,31 +5,51 @@ import("../../../scripts/build/typescript/typescript.gni")
 
 generate_css("css_files") {
   sources = [
+    "cause.css",
+    "options.css",
     "reader.css",
+    "reads.css",
     "table.css",
   ]
 }
 
 devtools_ui_module("reader") {
   sources = [
+    "Cause.ts",
     "Cookies.ts",
+    "Decode.ts",
     "Json.ts",
     "Kit.ts",
     "Layers.ts",
+    "Logos.ts",
+    "Means.ts",
+    "Options.ts",
+    "Owners.ts",
     "Proto.ts",
     "ReaderView.ts",
+    "Reads.ts",
+    "Said.ts",
     "Rows.ts",
     "Tree.ts",
+    "Whose.ts",
   ]
 
   ts_deps = [
     "../../core/common:bundle",
     "../../core/host:bundle",
+    "../../core/sdk:bundle",
+    "../../core/text_utils:bundle",
+    "../../generated",
+    "../../models/bindings:bundle",
     "../../models/formatter:bundle",
+    "../../models/workspace:bundle",
+    "../../third_party/acorn:bundle",
     "../../third_party/codemirror.next:bundle",
     "../components/code_highlighter:bundle",
     "../components/text_editor:bundle",
     "../legacy:bundle",
+    "../legacy/components/utils:bundle",
+    "../settings:bundle",
   ]
 
   deps = [ ":css_files" ]
@@ -43,6 +63,7 @@ devtools_entrypoint("bundle") {
 
   visibility = [
     ":*",
+    "../../entrypoints/main/*",
     "../../panels/*",
   ]
 }

@@ -1,6 +1,10 @@
-import * as SDK from '../../core/sdk/sdk.js';
+import * as Common from '../../core/common/common.js';
+import * as Host from '../../core/host/host.js';
+import * as i18n from '../../core/i18n/i18n.js';
 import * as UI from '../../ui/legacy/legacy.js';
 
+import {freeze, tend} from './Bar.js';
+import {begin as prepare, devices} from './Devices.js';
 import ownStyles from './own.css.js';
 import {hang} from './OwnIcons.js';
 
@@ -10,93 +14,115 @@ const AWAY = [
   'elements.event-listeners',
   'backend-linking',
   'comments-status-bar-pill',
-  'devices',
   'experiments',
   'navigator-content-scripts',
   'navigator-files',
   'navigator-overrides',
   'navigator-snippets',
-  'network.blocked-urls',
-  'network.config',
-  'rendering',
   'sources.csp-violation-breakpoints',
   'sources.dom-breakpoints',
   'sources.global-listeners',
   'sources.quick',
+  'sources.search-sources-tab',
   'state-changes-status-bar-pills',
-  'throttling-conditions',
   'workspace',
 ];
 
-const SIZES: ReadonlyArray<[string, number, number, number, boolean]> = [
-  ['Small phone', 360, 740, 3, true],
-  ['Phone', 393, 852, 3, true],
-  ['Large phone', 440, 956, 3, true],
-  ['Tablet', 820, 1180, 2, true],
-  ['Laptop', 1280, 800, 2, false],
-];
-
-let size: string|null = null;
-let still: UI.Toolbar.ToolbarToggle|null = null;
-
-function hold(on: boolean): void {
-  (window as unknown as {DevToolsAPI: {sendMessageToEmbedder: (method: string, args: unknown[], done: null) => void}})
-      .DevToolsAPI.sendMessageToEmbedder('still', [on], null);
-  still?.setToggled(on);
-  still?.setTitle(on ? 'Let the page go on' : 'Freeze the page');
+class Devices implements UI.Toolbar.Provider {
+  item(): UI.Toolbar.ToolbarItem|null {
+    return devices();
+  }
 }
 
 class Still implements UI.Toolbar.Provider {
   item(): UI.Toolbar.ToolbarItem|null {
-    if (!still) {
-      still = new UI.Toolbar.ToolbarToggle('Freeze the page', 'snowflake', 'snowflake', 'still', false);
-      still.addEventListener(UI.Toolbar.ToolbarButton.Events.CLICK, () => hold(!still?.isToggled()));
-      SDK.TargetManager.TargetManager.instance().addModelListener(
-          SDK.ResourceTreeModel.ResourceTreeModel, SDK.ResourceTreeModel.Events.PrimaryPageChanged,
-          () => hold(false));
-    }
-    return still;
+    watch();
+    tend();
+    return freeze();
   }
 }
 
-export function begin(): void {
+const CODE = 'code-tab';
+
+function one(prefs: Record<string, string>): void {
+  const key = Object.keys(prefs).find(key => key.endsWith(CODE));
+  if (!key || prefs[key] !== 'true') {
+    return;
+  }
+  document.documentElement.dataset.code = 'one';
+  for (const view of UI.ViewManager.getRegisteredViewExtensions()) {
+    if (view.id === 'elements') {
+      view.location = UI.ViewManager.ViewLocationValues.LIVE_PAGE;
+    } else if (view.id === 'sources') {
+      view.title = () => i18n.i18n.lockedString('Code');
+      view.order = 10;
+      view.persistence = UI.ViewManager.ViewPersistence.PERMANENT;
+    }
+  }
+}
+
+let watched = false;
+
+function watch(): void {
+  if (watched) {
+    return;
+  }
+  watched = true;
+  const setting =
+      Common.Settings.Settings.instance().createSetting(CODE, false, Common.Settings.SettingStorageType.SYNCED);
+  let wait = 0;
+  setting.addChangeListener(() => {
+    window.clearTimeout(wait);
+    wait = window.setTimeout(() => {
+      if (setting.get() !== (document.documentElement.dataset.code === 'one')) {
+        Host.InspectorFrontendHost.InspectorFrontendHostInstance.reattach(() => window.location.reload());
+      }
+    }, 120);
+  });
+}
+
+export function begin(prefs: Record<string, string>): void {
+  one(prefs);
   for (const id of AWAY) {
     UI.ViewManager.maybeRemoveViewExtension(id);
   }
+  prepare();
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(ownStyles);
   document.adoptedStyleSheets.push(sheet);
   hang(document.documentElement.style);
   UI.Toolbar.registerToolbarItem({
+    loadItem: async () => new Devices(),
+    order: 0.5,
+    location: UI.Toolbar.ToolbarItemLocation.MAIN_TOOLBAR_LEFT,
+  });
+  UI.Toolbar.registerToolbarItem({
     loadItem: async () => new Still(),
     order: 1,
     location: UI.Toolbar.ToolbarItemLocation.MAIN_TOOLBAR_LEFT,
   });
+  UI.Toolbar.registerToolbarItem({
+    actionId: 'settings.show',
+    order: 101,
+    location: UI.Toolbar.ToolbarItemLocation.MAIN_TOOLBAR_RIGHT,
+  });
   const attach = Element.prototype.attachShadow;
   Element.prototype.attachShadow = function(init: ShadowRootInit): ShadowRoot {
     const root = attach.call(this, init);
-    root.adoptedStyleSheets.push(sheet);
+    if (this.ownerDocument === document) {
+      root.adoptedStyleSheets.push(sheet);
+    }
     return root;
   };
 }
 
-async function resize(name: string|null): Promise<void> {
-  size = name;
-  const one = SIZES.find(([other]) => other === name);
-  for (const model of SDK.TargetManager.TargetManager.instance().models(SDK.EmulationModel.EmulationModel)) {
-    if (model.target() !== model.target().outermostTarget()) {
-      continue;
-    }
-    await model.emulateDevice(one ? {
-      width: one[1],
-      height: one[2],
-      deviceScaleFactor: one[3],
-      mobile: one[4],
-    } :
-                                    null);
-    await model.emulateTouch(Boolean(one?.[4]), Boolean(one?.[4]));
-  }
-}
+const MORE: ReadonlyArray<[string, string]> = [
+  ['rendering', 'Rendering'],
+  ['sensors', 'Sensors'],
+  ['network.config', 'Network conditions'],
+  ['network.blocked-urls', 'Request blocking'],
+  ['coverage', 'Coverage'],
+];
 
 function show(id: string): void {
   void UI.ViewManager.ViewManager.instance().showView(id, true);
@@ -106,17 +132,7 @@ export function fill(menu: UI.ContextMenu.ContextMenu): void {
   const first = menu.headerSection();
   first.appendItem('Memory', () => show('heap-profiler'), {jslogContext: 'heap-profiler'});
   first.appendItem('Accessibility', () => show('accessibility.view'), {jslogContext: 'accessibility.view'});
-  first.appendAction('sources.search', 'Search in all files', true);
-  first.appendAction('main.toggle-drawer',
-                     UI.InspectorView.InspectorView.instance().drawerVisible() ? 'Hide the console below' :
-                                                                                 'Console below');
-  first.appendItem('Freeze in 3 seconds', () => window.setTimeout(() => hold(true), 3000), {jslogContext: 'still'});
-  const sizes = menu.defaultSection().appendSubMenuItem('Page size', false, 'size');
-  sizes.defaultSection().appendCheckboxItem('As it is', () => void resize(null),
-                                            {checked: !size, jslogContext: 'size'});
-  for (const [name, width, height] of SIZES) {
-    sizes.defaultSection().appendCheckboxItem(`${name}  ${width} × ${height}`, () => void resize(name),
-                                              {checked: size === name, jslogContext: 'size'});
+  for (const [id, name] of MORE) {
+    menu.defaultSection().appendItem(name, () => show(id), {jslogContext: id});
   }
-  menu.footerSection().appendAction('settings.show', 'Settings', true);
 }

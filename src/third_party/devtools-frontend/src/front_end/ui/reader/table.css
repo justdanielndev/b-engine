@@ -235,6 +235,24 @@
   padding-left: 14px;
 }
 
+.k-row[data-member] .key {
+  padding-left: 14px;
+}
+
+.k-row[data-member][data-inner] .key {
+  padding-left: 28px;
+}
+
+.k-row[data-known] {
+  .key {
+    color: var(--own-second);
+  }
+
+  .value {
+    color: var(--own-third);
+  }
+}
+
 .k-row[data-refused] {
   .key .r-glyph {
     color: var(--own-warn);
@@ -375,6 +393,7 @@
   display: grid;
   flex: none;
   grid-template-columns: max-content minmax(0, 1fr);
+  grid-auto-rows: max-content;
   gap: 1px 16px;
   align-items: center;
   padding: 2px 14px 8px 12px;
@@ -403,6 +422,59 @@
   padding: 0 0 3px;
   font-family: var(--default-font-family);
   color: var(--own-third);
+}
+
+.k-probe {
+  position: absolute;
+  visibility: hidden;
+  white-space: nowrap;
+  font: 12px/18px var(--default-font-family);
+}
+
+.k-fact.words,
+.k-title.words,
+.k-owner {
+  font-family: var(--default-font-family);
+}
+
+.k-owner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.r-logo {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.k-bar > .r-logo {
+  margin-right: 4px;
+}
+
+.k-row .r-logo {
+  margin-right: 2px;
+}
+
+.k-link {
+  justify-self: start;
+  height: 24px;
+  margin-left: -6px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  font: 12px/18px var(--default-font-family);
+  color: var(--own-ink);
+  background: transparent;
+  text-decoration: underline;
+  text-decoration-color: var(--own-third);
+  text-underline-offset: 3px;
+  cursor: default;
+
+  &:hover {
+    background: var(--own-soft);
+  }
 }
 
 .k-choice {

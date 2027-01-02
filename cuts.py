@@ -7370,9 +7370,699 @@ MORE = {
          '\n'
          '  base::AutoReset<const WebInputEvent*> current_event_change(\n'),
     ],
+    'third_party/blink/public/mojom/devtools/devtools_agent.mojom': [
+        ('  DispatchProtocolNotification(DevToolsMessage message,\n'
+         '                               RendererOriginatingSessionState'
+         '? updates);\n'
+         '};\n',
+         '  DispatchProtocolNotification(DevToolsMessage message,\n'
+         '                               RendererOriginatingSessionState'
+         '? updates);\n'
+         '\n'
+         '  Steady(pending_receiver<DevToolsSteady> receiver);\n'
+         '};\n'
+         '\n'
+         'interface DevToolsSteady {\n'
+         '  [Sync, NoInterrupt]\n'
+         '  Settle(uint64 count) => ();\n'
+         '};\n'),
+    ],
+    'third_party/blink/renderer/core/inspector/devtools_session.h': [
+        ('  HeapMojoAssociatedRemote<mojom::blink::DevToolsSessionHost> '
+         'host_remote_{\n',
+         '  uint64_t sent_ = 0;\n'
+         '  size_t unsettled_ = 0;\n'
+         '  HeapMojoRemote<mojom::blink::DevToolsSteady> steady_{nullptr'
+         '};\n'
+         '  HeapMojoAssociatedRemote<mojom::blink::DevToolsSessionHost> '
+         'host_remote_{\n'),
+        ('#include "third_party/blink/renderer/platform/mojo/heap_mojo_a'
+         'ssociated_remote.h"\n',
+         '#include "third_party/blink/renderer/platform/mojo/heap_mojo_a'
+         'ssociated_remote.h"\n'
+         '#include "third_party/blink/renderer/platform/mojo/heap_mojo_r'
+         'emote.h"\n'),
+    ],
+    'third_party/blink/renderer/core/inspector/devtools_session.cc': [
+        ('      BindOnce(&DevToolsSession::Detach, WrapWeakPersistent(th'
+         'is)));\n',
+         '      BindOnce(&DevToolsSession::Detach, WrapWeakPersistent(th'
+         'is)));\n'
+         '  host_remote_->Steady(steady_.BindNewPipeAndPassReceiver(mojo'
+         '_task_runner));\n'),
+        ('  host_remote_.reset();\n'
+         '  CHECK(io_session_);\n',
+         '  host_remote_.reset();\n'
+         '  steady_.reset();\n'
+         '  CHECK(io_session_);\n'),
+        ('    host_remote_->DispatchProtocolNotification(\n'
+         '        FinalizeMessage(std::move(notification_queue_[i]).Run('
+         '), std::nullopt),\n'
+         '        session_state_.TakeUpdates());\n'
+         '  }\n',
+         '    mojom::blink::DevToolsMessagePtr message =\n'
+         '        FinalizeMessage(std::move(notification_queue_[i]).Run('
+         '), std::nullopt);\n'
+         '    unsettled_ += message->data.size() + 1000;\n'
+         '    ++sent_;\n'
+         '    host_remote_->DispatchProtocolNotification(std::move(messa'
+         'ge),\n'
+         '                                               session_state_.'
+         'TakeUpdates());\n'
+         '    if (unsettled_ > (1 << 20)) {\n'
+         '      unsettled_ = 0;\n'
+         '      if (steady_.is_bound() && steady_.is_connected()) {\n'
+         '        steady_->Settle(sent_);\n'
+         '      }\n'
+         '    }\n'
+         '  }\n'),
+        ('  visitor->Trace(host_remote_);\n',
+         '  visitor->Trace(host_remote_);\n'
+         '  visitor->Trace(steady_);\n'),
+    ],
+    'content/browser/devtools/devtools_session.h': [
+        ('                        public blink::mojom::DevToolsSessionHo'
+         'st,\n',
+         '                        public blink::mojom::DevToolsSessionHo'
+         'st,\n'
+         '                        public blink::mojom::DevToolsSteady,\n'),
+        ('  void DispatchProtocolNotification(\n'
+         '      blink::mojom::DevToolsMessagePtr message,\n'
+         '      blink::mojom::RendererOriginatingSessionStatePtr updates'
+         ') override;\n',
+         '  void DispatchProtocolNotification(\n'
+         '      blink::mojom::DevToolsMessagePtr message,\n'
+         '      blink::mojom::RendererOriginatingSessionStatePtr updates'
+         ') override;\n'
+         '  void Steady(mojo::PendingReceiver<blink::mojom::DevToolsStea'
+         'dy> receiver)\n'
+         '      override;\n'
+         '  void Settle(uint64_t count, SettleCallback done) override;\n'
+         '  void Loosen();\n'),
+        ('  mojo::AssociatedReceiver<blink::mojom::DevToolsSessionHost> '
+         'receiver_{this};\n',
+         '  mojo::AssociatedReceiver<blink::mojom::DevToolsSessionHost> '
+         'receiver_{this};\n'
+         '  uint64_t taken_ = 0;\n'
+         '  uint64_t until_ = 0;\n'
+         '  SettleCallback settle_;\n'
+         '  mojo::Receiver<blink::mojom::DevToolsSteady> steady_{this};\n'),
+        ('#include "mojo/public/cpp/bindings/remote.h"\n',
+         '#include "mojo/public/cpp/bindings/pending_receiver.h"\n'
+         '#include "mojo/public/cpp/bindings/receiver.h"\n'
+         '#include "mojo/public/cpp/bindings/remote.h"\n'),
+    ],
+    'content/browser/devtools/devtools_session.cc': [
+        ('  if (!agent) {\n'
+         '    receiver_.reset();\n',
+         '  Loosen();\n'
+         '  if (!agent) {\n'
+         '    receiver_.reset();\n'),
+        ('void DevToolsSession::MojoConnectionDestroyed() {\n',
+         'void DevToolsSession::MojoConnectionDestroyed() {\n'
+         '  Loosen();\n'),
+        ('void DevToolsSession::DispatchProtocolNotification(\n'
+         '    blink::mojom::DevToolsMessagePtr message,\n'
+         '    blink::mojom::RendererOriginatingSessionStatePtr updates) '
+         '{\n'
+         '  ApplySessionStateUpdates(std::move(updates));\n',
+         'void DevToolsSession::Loosen() {\n'
+         '  steady_.reset();\n'
+         '  settle_.Reset();\n'
+         '  taken_ = 0;\n'
+         '}\n'
+         '\n'
+         'void DevToolsSession::Steady(\n'
+         '    mojo::PendingReceiver<blink::mojom::DevToolsSteady> receiv'
+         'er) {\n'
+         '  Loosen();\n'
+         '  steady_.Bind(std::move(receiver));\n'
+         '}\n'
+         '\n'
+         'void DevToolsSession::Settle(uint64_t count, SettleCallback do'
+         'ne) {\n'
+         '  if (taken_ >= count) {\n'
+         '    client_->WhenReady(std::move(done));\n'
+         '    return;\n'
+         '  }\n'
+         '  until_ = count;\n'
+         '  settle_ = std::move(done);\n'
+         '}\n'
+         '\n'
+         'void DevToolsSession::DispatchProtocolNotification(\n'
+         '    blink::mojom::DevToolsMessagePtr message,\n'
+         '    blink::mojom::RendererOriginatingSessionStatePtr updates) '
+         '{\n'
+         '  ++taken_;\n'
+         '  if (settle_ && taken_ >= until_) {\n'
+         '    client_->WhenReady(std::move(settle_));\n'
+         '  }\n'
+         '  ApplySessionStateUpdates(std::move(updates));\n'),
+    ],
+    'content/public/browser/devtools_agent_host_client.h': [
+        ('  virtual void AgentHostClosed(DevToolsAgentHost* agent_host) '
+         '= 0;\n',
+         '  virtual void AgentHostClosed(DevToolsAgentHost* agent_host) '
+         '= 0;\n'
+         '\n'
+         '  virtual void WhenReady(base::OnceClosure done);\n'),
+        ('#include "base/containers/span.h"\n',
+         '#include "base/containers/span.h"\n'
+         '#include "base/functional/callback.h"\n'),
+    ],
+    'content/public/browser/devtools_agent_host_client.cc': [
+        ('bool DevToolsAgentHostClient::IsTrusted() {\n',
+         'void DevToolsAgentHostClient::WhenReady(base::OnceClosure done'
+         ') {\n'
+         '  std::move(done).Run();\n'
+         '}\n'
+         '\n'
+         'bool DevToolsAgentHostClient::IsTrusted() {\n'),
+    ],
 }
 
 TOOLS = {
+    'third_party/devtools-frontend/src/front_end/panels/elements/metricsSidebarPane.css': [
+        ('  color: var(--override-box-model-text-color);\n'
+         '}\n',
+         '  color: var(--override-box-model-text-color);\n'
+         '}\n'
+         '\n'
+         '.metrics :is(.border, .padding, .content) {\n'
+         '  background-image: linear-gradient(var(--own-mark), var(--own'
+         '-mark));\n'
+         '}\n'
+         '\n'
+         '.metrics .margin {\n'
+         '  background-image: repeating-linear-gradient(135deg, var(--ow'
+         'n-mark) 0 1px, transparent 1px 5px);\n'
+         '}\n'
+         '\n'
+         '.metrics .margin > :is(.label, .top, .right, .bottom, .left) {'
+         '\n'
+         '  border-radius: 3px;\n'
+         '  background-color: var(--sys-color-cdt-base-container);\n'
+         '}\n'),
+        ('  --override-box-model-separator-color: var(--ref-palette-neut'
+         'ral0);\n'
+         '  --override-box-model-text-color: var(--ref-palette-neutral10'
+         ');\n',
+         '  --override-box-model-separator-color: var(--sys-color-divide'
+         'r);\n'
+         '  --override-box-model-text-color: var(--sys-color-on-surface)'
+         ';\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/elements/MetricsSidebarPane.ts': [
+        ('          style="background-color: ${shouldHighlight ? backgro'
+         'undColor : \'\'}"\n',
+         '          style="--own-mark: ${shouldHighlight ? backgroundCol'
+         'or : \'transparent\'}"\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/core/sdk/OverlayModel.ts': [
+        ('        baseSizeBox: {\n'
+         '          hatchColor: Common.Color.PageHighlight.GapHatch.toPr'
+         'otocolRGBA(),\n'
+         '        },\n'
+         '        baseSizeBorder: {\n'
+         '          color: Common.Color.PageHighlight.LayoutLine.toProto'
+         'colRGBA(),\n'
+         '          pattern: Protocol.Overlay.LineStylePattern.Dotted,\n'
+         '        },\n'
+         '        flexibilityArrow: {\n'
+         '          color: Common.Color.PageHighlight.LayoutLine.toProto'
+         'colRGBA(),\n'
+         '        },\n'
+         '      };\n'
+         '\n'
+         '      highlightConfig.imcbHighlightConfig = {\n'
+         '        imcbBorderColor: Common.Color.PageHighlight.AnchorIMCB'
+         '.toProtocolRGBA(),\n'
+         '        imcbBackgroundColor: Common.Color.PageHighlight.Anchor'
+         'IMCBBackground.toProtocolRGBA(),\n'
+         '        insetsBackgroundColor: Common.Color.PageHighlight.Anch'
+         'orInsetsBackground.toProtocolRGBA(),\n'
+         '        insetsHatchColor: Common.Color.PageHighlight.AnchorIns'
+         'etsHatch.toProtocolRGBA(),\n'
+         '        anchorBorderColor: Common.Color.PageHighlight.AnchorTa'
+         'rget.toProtocolRGBA(),\n'
+         '        anchorBackgroundColor: Common.Color.PageHighlight.Anch'
+         'orTargetBackground.toProtocolRGBA(),\n'
+         '        showPositionAreaGrid: true,\n'
+         '        positionAreaGridLineColor: Common.Color.PageHighlight.'
+         'AnchorTarget.toProtocolRGBA(),\n'
+         '        positionAreaActiveRegionColor: Common.Color.PageHighli'
+         'ght.AnchorTargetBackground.toProtocolRGBA(),\n',
+         '        baseSizeBorder: {color, pattern: Protocol.Overlay.Line'
+         'StylePattern.Dotted},\n'
+         '        flexibilityArrow: {color},\n'),
+        ('        containerBorder: {\n'
+         '          color: Common.Color.PageHighlight.LayoutLine.toProto'
+         'colRGBA(),\n'
+         '          pattern: Protocol.Overlay.LineStylePattern.Dashed,\n'
+         '        },\n'
+         '        itemSeparator: {\n',
+         '        columnGapSpace: {\n'
+         '          hatchColor: Common.Color.PageHighlight.GapHatch.toPr'
+         'otocolRGBA(),\n'
+         '          fillColor: Common.Color.PageHighlight.GapBackground.'
+         'toProtocolRGBA(),\n'
+         '        },\n',
+         '        mainDistributedSpace: {hatchColor},\n'
+         '        crossDistributedSpace: {hatchColor},\n'
+         '        rowGapSpace: {fillColor},\n'
+         '        columnGapSpace: {fillColor},\n'),
+        ('        rowGapColor: Common.Color.PageHighlight.GapBackground.'
+         'toProtocolRGBA(),\n'
+         '        rowHatchColor: Common.Color.PageHighlight.GapHatch.toP'
+         'rotocolRGBA(),\n'
+         '        columnGapColor: Common.Color.PageHighlight.GapBackgrou'
+         'nd.toProtocolRGBA(),\n'
+         '        columnHatchColor: Common.Color.PageHighlight.GapHatch.'
+         'toProtocolRGBA(),\n'
+         '        rowLineColor: Common.Color.PageHighlight.LayoutLine.to'
+         'ProtocolRGBA(),\n'
+         '        columnLineColor: Common.Color.PageHighlight.LayoutLine'
+         '.toProtocolRGBA(),\n',
+         '        rowGapColor: fillColor,\n'
+         '        columnGapColor: fillColor,\n'
+         '        rowLineColor: hatchColor,\n'
+         '        columnLineColor: hatchColor,\n'),
+        ('      highlightConfig.shapeMarginColor = Common.Color.PageHigh'
+         'light.ShapeMargin.toProtocolRGBA();\n'
+         '\n',
+         '      highlightConfig.shapeMarginColor = Common.Color.PageHigh'
+         'light.ShapeMargin.toProtocolRGBA();\n'
+         '\n'
+         '      const fillColor = Common.Color.PageHighlight.GapBackgrou'
+         'nd.toProtocolRGBA();\n'
+         '      const hatchColor = Common.Color.PageHighlight.GapHatch.t'
+         'oProtocolRGBA();\n'
+         '      const color = Common.Color.PageHighlight.LayoutLine.toPr'
+         'otocolRGBA();\n'),
+        ('    const highlightConfig = this.#buildHighlightConfig(mode);\n',
+         '    const detailed = this.target().targetManager().settings.re'
+         'solve(detailedSettingDescriptor).get();\n'
+         '    const highlightConfig = this.#buildHighlightConfig(mode, d'
+         'etailed);\n'),
+        ("import type {TargetManager} from './TargetManager.js';\n",
+         "import type {TargetManager} from './TargetManager.js';\n"
+         '\n'
+         'const detailedSettingDescriptor: Common.Settings.SettingDescri'
+         'ptor<boolean> = {\n'
+         "  name: 'show-detailed-inspect-tooltip',\n"
+         '  type: Common.Settings.SettingType.BOOLEAN,\n'
+         '  defaultValue: true,\n'
+         '  storageType: Common.Settings.SettingStorageType.SYNCED,\n'
+         '};\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/core/common/Color.ts': [
+        ('  AnchorInsetsBackground: Legacy.fromRGBA([246, 178, 107, 0.25'
+         ']),\n'
+         '  AnchorInsetsHatch: Legacy.fromRGBA([246, 178, 107, 0.8]),\n',
+         '  AnchorInsetsBackground: Legacy.fromRGBA([226, 142, 52, 0.1])'
+         ',\n'
+         '  AnchorInsetsHatch: Legacy.fromRGBA([226, 142, 52, 0.45]),\n'),
+        ('  LayoutLine: Legacy.fromRGBA([...LAYOUT_LINES_HIGHLIGHT_COLOR'
+         ', 1]),\n'
+         '  GridBorder: Legacy.fromRGBA([...LAYOUT_LINES_HIGHLIGHT_COLOR'
+         ', 1]),\n'
+         '  GapBackground: Legacy.fromRGBA([...LAYOUT_LINES_HIGHLIGHT_CO'
+         'LOR, .3]),\n'
+         '  GapHatch: Legacy.fromRGBA([...LAYOUT_LINES_HIGHLIGHT_COLOR, '
+         '.8]),\n',
+         '  LayoutLine: Legacy.fromRGBA([150, 104, 238, 1]),\n'
+         '  GridBorder: Legacy.fromRGBA([150, 104, 238, 1]),\n'
+         '  GapBackground: Legacy.fromRGBA([150, 104, 238, .34]),\n'
+         '  GapHatch: Legacy.fromRGBA([150, 104, 238, .6]),\n'),
+        ('  Margin: Legacy.fromRGBA([246, 178, 107, .66]),\n',
+         '  Margin: Legacy.fromRGBA([226, 142, 52, .7]),\n'),
+        ('  Border: Legacy.fromRGBA([255, 229, 153, .66]),\n',
+         '  Border: Legacy.fromRGBA([77, 150, 255, .7]),\n'),
+        ('  Padding: Legacy.fromRGBA([147, 196, 125, .55]),\n',
+         '  Padding: Legacy.fromRGBA([60, 180, 120, .3]),\n'),
+        ('  Content: Legacy.fromRGBA([111, 168, 220, .66]),\n',
+         '  Content: Legacy.fromRGBA([77, 150, 255, .3]),\n'),
+        ('const LAYOUT_LINES_HIGHLIGHT_COLOR = [127, 32, 210];\n'
+         '\n',
+         ''),
+    ],
+    'third_party/devtools-frontend/src/inspector_overlay/highlight_flex_common.ts': [
+        ('}\n'
+         '\n'
+         'function drawFlexAlignment(\n',
+         '}\n'
+         '\n'
+         'export function flexGaps(highlight: FlexContainerHighlight): {'
+         'across: PathCommands, down: PathCommands} {\n'
+         '  const {containerBorder, lines, isHorizontalFlow, isReverse, '
+         'flexContainerHighlightConfig: config} = highlight;\n'
+         '  const all = lines?.length ?\n'
+         '      getGapQuads(highlight, getLinesAndItemsQuads(containerBo'
+         'rder, lines, isHorizontalFlow, isReverse)) :\n'
+         '      {mainGaps: [], crossGaps: []};\n'
+         '  const main = all.mainGaps.flat().flatMap(quadToPath);\n'
+         '  const cross = all.crossGaps.flatMap(quadToPath);\n'
+         '  return {\n'
+         '    across: config.columnGapSpace ? (isHorizontalFlow ? main :'
+         ' cross) : [],\n'
+         '    down: config.rowGapSpace ? (isHorizontalFlow ? cross : mai'
+         'n) : [],\n'
+         '  };\n'
+         '}\n'
+         '\n'
+         'function drawFlexAlignment(\n'),
+    ],
+    'third_party/devtools-frontend/src/inspector_overlay/tool_highlight.css': [
+        ('.px {\n',
+         '    color: canvastext;\n'
+         '  }\n',
+         '.mark-canvas {\n'
+         '  pointer-events: none;\n'
+         '  z-index: 1;\n'
+         '}\n'
+         '\n'
+         '#mark-holder {\n'
+         '  position: absolute;\n'
+         '  top: 0;\n'
+         '  left: 0;\n'
+         '  z-index: 2;\n'
+         '  box-sizing: border-box;\n'
+         '  width: max-content;\n'
+         '  padding: 7px 10px 8px;\n'
+         '  border-radius: 9px;\n'
+         '  background: var(--mark-ground);\n'
+         '  box-shadow:\n'
+         '    0 0 0 1px var(--mark-line),\n'
+         '    0 6px 18px rgb(0 0 0 / 26%);\n'
+         '  color: var(--mark-ink);\n'
+         '  font: 400 12px/17px system-ui, sans-serif;\n'
+         '  pointer-events: none;\n'
+         '  user-select: none;\n'
+         '}\n'
+         '\n'
+         '.mark-head {\n'
+         '  display: flex;\n'
+         '  gap: 12px;\n'
+         '  align-items: baseline;\n'
+         '  justify-content: space-between;\n'
+         '}\n'
+         '\n'
+         '.mark-name {\n'
+         '  min-width: 0;\n'
+         '  font-family: ui-monospace, Menlo, monospace;\n'
+         '  overflow: hidden;\n'
+         '  font-size: 11.5px;\n'
+         '  text-overflow: ellipsis;\n'
+         '  white-space: nowrap;\n'
+         '}\n'
+         '\n'
+         '.mark-name b {\n'
+         '  font-weight: 600;\n'
+         '}\n'
+         '\n'
+         '.mark-name span,\n'
+         '.mark-size,\n'
+         '.mark-spaces {\n'
+         '  color: var(--mark-second);\n'
+         '}\n'
+         '\n'
+         '.mark-size {\n'
+         '  flex: none;\n'
+         '  font-variant-numeric: tabular-nums;\n'
+         '}\n'
+         '\n'
+         '.mark-row {\n'
+         '  overflow: hidden;\n'
+         '  text-overflow: ellipsis;\n'
+         '  white-space: nowrap;\n'
+         '}\n'
+         '\n'
+         '.mark-wide {\n'
+         '  display: flex;\n'
+         '  gap: 12px;\n'
+         '}\n'
+         '\n'
+         '.mark-wide span {\n'
+         '  overflow: hidden;\n'
+         '  text-overflow: ellipsis;\n'
+         '  white-space: pre;\n'
+         '}\n'
+         '\n'
+         '.mark-wide span:empty {\n'
+         '  display: none;\n'
+         '}\n'
+         '\n'
+         '.mark-wide .mark-spaces {\n'
+         '  flex: none;\n'
+         '}\n'
+         '\n'
+         '.mark-head + .mark-row {\n'
+         '  margin-top: 3px;\n'
+         '}\n'
+         '\n'
+         '.mark-colors {\n'
+         '  display: flex;\n'
+         '  gap: 12px;\n'
+         '}\n'
+         '\n'
+         '.mark-color {\n'
+         '  display: flex;\n'
+         '  gap: 5px;\n'
+         '  align-items: center;\n'
+         '}\n'
+         '\n'
+         '.mark-color i {\n'
+         '  width: 11px;\n'
+         '  height: 11px;\n'
+         '  border-radius: 3px;\n'
+         '  box-shadow: inset 0 0 0 1px var(--mark-line);\n'
+         '}\n'
+         '\n'
+         '.mark-fails {\n'
+         '  color: var(--mark-bad);\n'
+         '}\n'
+         '\n'
+         '@media (forced-colors: active) {\n'
+         '  :root,\n'
+         '  body {\n'
+         '    background-color: transparent;\n'
+         '    forced-color-adjust: none;\n'
+         '  }\n'
+         '\n'
+         '  #mark-holder {\n'
+         '    forced-color-adjust: none;\n'
+         '  }\n'),
+    ],
+    'third_party/devtools-frontend/src/inspector_overlay/tool_highlight.ts': [
+        ('/**\n'
+         ' * @param elementInfo The highlight config object passed to dr'
+         'awHighlight\n',
+         "  tooltipContent.style.setProperty('--arrow-left', (arrowX - b"
+         "oxX) + 'px');\n"
+         '}\n'
+         '\n',
+         ''),
+        ('        drawLayoutFlexContainerHighlight(flex, this.context, t'
+         'his.emulationScaleFactor);\n',
+         '        drawLayoutFlexContainerHighlight(flex, this.context, t'
+         'his.emulationScaleFactor);\n'
+         '        if (marks) {\n'
+         '          const {across, down} = flexGaps(flex);\n'
+         '          this.marks.gaps(marks, border, across, false, this.e'
+         'mulationScaleFactor);\n'
+         '          this.marks.gaps(marks, border, down, true, this.emul'
+         'ationScaleFactor);\n'
+         '        }\n'),
+        ('    if (highlight.flexInfo) {\n',
+         '    if (highlight.flexInfo && rests) {\n'),
+        ('            this.gridLabelState);\n',
+         '            this.gridLabelState);\n'
+         '        const {rowGapColor, columnGapColor} = grid.gridHighlig'
+         'htConfig;\n'
+         '        if (marks && isHorizontalWritingMode(grid.writingMode)'
+         ') {\n'
+         '          const filled = [rowGapColor ? grid.rowGaps : [], col'
+         'umnGapColor ? grid.columnGaps : []];\n'
+         '          this.marks.gapGround(filled, rowGapColor ?? columnGa'
+         "pColor ?? '', this.emulationScaleFactor);\n"
+         '          if (rowGapColor) {\n'
+         '            this.marks.gaps(marks, border, grid.rowGaps, true,'
+         ' this.emulationScaleFactor);\n'
+         '          }\n'
+         '          if (columnGapColor) {\n'
+         '            this.marks.gaps(marks, border, grid.columnGaps, fa'
+         'lse, this.emulationScaleFactor, grid.rowGaps);\n'
+         '          }\n'
+         '        }\n'),
+        ('            grid, this.context, this.deviceScaleFactor, this.c'
+         'anvasWidth, this.canvasHeight, this.emulationScaleFactor,\n',
+         '            marks ? bare(grid) : grid, this.context, this.devi'
+         'ceScaleFactor, this.canvasWidth, this.canvasHeight, this.emula'
+         'tionScaleFactor,\n'),
+        ('    if (highlight.gridInfo) {\n',
+         "    const border = highlight.paths.find(one => one.name === 'b"
+         "order')?.path;\n"
+         '    if (highlight.gridInfo && rests) {\n'),
+        ('      if (highlight.elementInfo) {\n'
+         '        drawElementTitle(highlight.elementInfo, highlight.colo'
+         'rFormat, bounds, this.canvasWidth, this.canvasHeight);\n',
+         '      if (marks) {\n'
+         '        const border = highlight.paths.find(one => one.name =='
+         "= 'border')?.path;\n"
+         '        const scale = this.emulationScaleFactor;\n'
+         '        for (const grid of highlight.gridInfo ?? []) {\n'
+         '          if (isHorizontalWritingMode(grid.writingMode)) {\n'
+         '            const {rowGapColor, columnGapColor} = grid.gridHig'
+         'hlightConfig;\n'
+         '            this.marks.expect(marks, border, rowGapColor ? gri'
+         'd.rowGaps : [], true, scale);\n'
+         '            this.marks.expect(marks, border, columnGapColor ? '
+         'grid.columnGaps : [], false, scale, grid.rowGaps);\n'
+         '          }\n'
+         '        }\n'
+         '        for (const flex of highlight.flexInfo ?? []) {\n'
+         '          const {across, down} = flexGaps(flex);\n'
+         '          this.marks.expect(marks, border, across, false, scal'
+         'e);\n'
+         '          this.marks.expect(marks, border, down, true, scale);'
+         '\n'
+         '        }\n'
+         '        rests = this.marks.draw({...highlight, marks}, this.em'
+         'ulationScaleFactor);\n'),
+        ('    if (highlight.paths.length) {\n',
+         '    let rests = true;\n'
+         '    if (highlight.paths.length) {\n'),
+        ('          this.context, path.path, path.fillColor, path.outlin'
+         'eColor, undefined, bounds, this.emulationScaleFactor);\n',
+         '          this.context, path.path, own ? undefined : path.fill'
+         'Color, own ? undefined : path.outlineColor, undefined, bounds,'
+         ' this.emulationScaleFactor);\n'),
+        ('      this.context.save();\n',
+         '      this.context.save();\n'
+         '      const own = marks && (Boolean(path.name) || !highlight.p'
+         "aths.some(one => one.name === 'border'));\n"),
+        ('  drawHighlight(highlight: Highlight): {bounds: PathBounds} {\n',
+         '  drawHighlight(highlight: Highlight): {bounds: PathBounds} {\n'
+         '    const {marks} = highlight;\n'
+         '    if (marks) {\n'
+         '      this.marks.look(marks);\n'
+         '    }\n'),
+        ('  drawHighlight(highlight: Highlight): {bounds: PathBounds} {\n',
+         '  forget(): void {\n'
+         '    this.marks.forget();\n'
+         '  }\n'
+         '\n'
+         '  drawHighlight(highlight: Highlight): {bounds: PathBounds} {\n'),
+        ('    this.setCanvas(canvas);\n',
+         '    this.setCanvas(canvas);\n'
+         '    this.marks.install(this.document);\n'),
+        ("    const tooltip = this.document.createElement('div');\n"
+         "    tooltip.id = 'tooltip-container';\n"
+         '    this.document.body.append(tooltip);\n'
+         '    this.tooltip = tooltip;\n'
+         '\n',
+         ''),
+        ("    this.tooltip.innerHTML = '';\n",
+         '    this.marks.reset(this.canvasWidth, this.canvasHeight, this'
+         '.deviceScaleFactor);\n'),
+        ('  private tooltip!: HTMLElement;\n',
+         '  private readonly marks = new MarksView();\n'),
+        ('  imcbInfo?: AnchorHighlight[];\n',
+         '  imcbInfo?: AnchorHighlight[];\n'
+         '  marks?: Marks;\n'
+         '}\n'
+         '\n'
+         'function bare(grid: GridHighlight): GridHighlight {\n'
+         '  const config = {...grid.gridHighlightConfig};\n'
+         '  if (grid.rowGaps.length) {\n'
+         "    config.rowLineColor = '';\n"
+         '  }\n'
+         '  if (grid.columnGaps.length) {\n'
+         "    config.columnLineColor = '';\n"
+         '  }\n'
+         '  if (isHorizontalWritingMode(grid.writingMode)) {\n'
+         '    config.rowGapColor = undefined;\n'
+         '    config.columnGapColor = undefined;\n'
+         '  }\n'
+         '  return {...grid, gridHighlightConfig: config};\n'),
+        ("import {PersistentOverlay} from './tool_persistent.js';\n",
+         "import {type Marks, MarksView} from './marks.js';\n"
+         "import {PersistentOverlay} from './tool_persistent.js';\n"),
+        ('  type FlexItemHighlight,\n',
+         '  flexGaps,\n'
+         '  type FlexItemHighlight,\n'),
+        ("import {type AnchorHighlight, drawAnchorHighlight} from './hig"
+         "hlight_anchor.js';\n",
+         "import {isHorizontalWritingMode} from './css_grid_label_helper"
+         "s.js';\n"
+         "import {type AnchorHighlight, drawAnchorHighlight} from './hig"
+         "hlight_anchor.js';\n"),
+        ('  type Bounds,\n'
+         '  constrainNumber,\n',
+         ''),
+    ],
+    'third_party/devtools-frontend/src/inspector_overlay/main.ts': [
+        ("  } else if (functionName === 'drawingFinished') {\n",
+         "  } else if (functionName === 'forget') {\n"
+         '    highlightOverlay.forget();\n'
+         "  } else if (functionName === 'drawingFinished') {\n"),
+        ('    if (currentOverlay) {\n',
+         "    if (overlayName !== 'highlight') {\n"
+         '      highlightOverlay.forget();\n'
+         '    }\n'
+         '    if (currentOverlay) {\n'),
+        ("  drawingFinished: '';\n",
+         "  drawingFinished: '';\n"
+         "  forget: '';\n"),
+    ],
+    'third_party/devtools-frontend/src/inspector_overlay/BUILD.gn': [
+        ('    "tool_highlight.ts",\n',
+         '    "marks.ts",\n'
+         '    "tool_highlight.ts",\n'),
+    ],
+    'third_party/blink/renderer/core/inspector/inspector_overlay_agent.cc': [
+        ('  if (!inspect_tool) {\n',
+         '  if (!inspect_tool) {\n'
+         '    if (overlay_page_) {\n'
+         '      EvaluateInOverlay("forget", "");\n'
+         '    }\n'),
+        ('  EvaluateInOverlay("drawingFinished", "");\n',
+         '  EvaluateInOverlay("drawingFinished", "");\n'
+         '  if (inspect_tool_ && MarksMove()) {\n'
+         '    ScheduleUpdate();\n'
+         '  }\n'),
+        ('#include "third_party/blink/renderer/core/layout/layout_view.h'
+         '"\n',
+         '#include "third_party/blink/renderer/core/inspector/marks.h"\n'
+         '#include "third_party/blink/renderer/core/layout/layout_view.h'
+         '"\n'),
+    ],
+    'third_party/blink/renderer/core/inspector/inspector_highlight.cc': [
+        ('  if (grid_info_ && grid_info_->size() > 0)\n',
+         '  if (marks_) {\n'
+         '    object->setValue("marks", marks_->clone());\n'
+         '  }\n'
+         '  if (grid_info_ && grid_info_->size() > 0)\n'),
+        ('  auto* text_node = DynamicTo<Text>(node);\n',
+         '  marks_ = BuildMarks(node, scale_, append_element_info);\n'
+         '  auto* text_node = DynamicTo<Text>(node);\n'),
+        ('#include "third_party/blink/renderer/core/inspector/node_conte'
+         'nt_visibility_state.h"\n',
+         '#include "third_party/blink/renderer/core/inspector/marks.h"\n'
+         '#include "third_party/blink/renderer/core/inspector/node_conte'
+         'nt_visibility_state.h"\n'),
+    ],
+    'third_party/blink/renderer/core/inspector/inspector_highlight.h': [
+        ('  std::unique_ptr<protocol::ListValue> grid_info_;\n',
+         '  std::unique_ptr<protocol::DictionaryValue> marks_;\n'
+         '  std::unique_ptr<protocol::ListValue> grid_info_;\n'),
+    ],
+    'third_party/blink/renderer/core/inspector/build.gni': [
+        ('  "network_resources_data.cc",\n',
+         '  "marks.cc",\n'
+         '  "marks.h",\n'
+         '  "network_resources_data.cc",\n'),
+    ],
     'third_party/devtools-frontend/src/front_end/entrypoints/shell/shell.ts': [
         ("import '../../panels/coverage/coverage-meta.js';\n",
          ''),
@@ -7391,6 +8081,9 @@ TOOLS = {
          ''),
         ("import '../../panels/ai_assistance/ai_assistance-meta.js';\n",
          ''),
+        ("import '../../panels/settings/settings-meta.js';\n",
+         "import '../../panels/coverage/coverage-meta.js';\n"
+         "import '../../panels/settings/settings-meta.js';\n"),
     ],
     'third_party/devtools-frontend/src/front_end/entrypoints/shell/BUILD.gn': [
         ('    "../../panels/coverage:meta",\n',
@@ -7407,6 +8100,9 @@ TOOLS = {
          ''),
         ('    "../../panels/ai_assistance:meta",\n',
          ''),
+        ('    "../../panels/profiler:meta",\n',
+         '    "../../panels/coverage:meta",\n'
+         '    "../../panels/profiler:meta",\n'),
     ],
     'third_party/devtools-frontend/src/front_end/entrypoints/devtools_app/devtools_app.ts': [
         ("import '../../panels/comments/comments-meta.js';\n",
@@ -7452,6 +8148,9 @@ TOOLS = {
         ("import '../../panels/elements/elements-meta.js';\n",
          "import '../../panels/accessibility/accessibility-meta.js';\n"
          "import '../../panels/elements/elements-meta.js';\n"),
+        ("import '../../panels/timeline/timeline-meta.js';\n",
+         "import '../../panels/sensors/sensors-meta.js';\n"
+         "import '../../panels/timeline/timeline-meta.js';\n"),
     ],
     'third_party/devtools-frontend/src/front_end/entrypoints/devtools_app/BUILD.gn': [
         ('    "../../panels/comments:meta",\n',
@@ -7495,6 +8194,9 @@ TOOLS = {
         ('    "../../panels/elements:meta",\n',
          '    "../../panels/accessibility:meta",\n'
          '    "../../panels/elements:meta",\n'),
+        ('    "../../panels/timeline:meta",\n',
+         '    "../../panels/sensors:meta",\n'
+         '    "../../panels/timeline:meta",\n'),
     ],
     'third_party/devtools-frontend/src/front_end/BUILD.gn': [
         ('    "entrypoints/inspector:entrypoint",\n',
@@ -7523,6 +8225,14 @@ TOOLS = {
          '    "worker_app",\n'
          '    "device_mode_emulation_frame",\n',
          ''),
+        ('    "entrypoints/devtools_app:entrypoint",\n',
+         '    "entrypoints/device_mode_emulation_frame",\n'
+         '    "entrypoints/devtools_app:entrypoint",\n'),
+        ('  _devtools_templates = [\n'
+         '    "devtools_app",\n',
+         '  _devtools_templates = [\n'
+         '    "devtools_app",\n'
+         '    "device_mode_emulation_frame",\n'),
     ],
     'third_party/devtools-frontend/src/BUILD.gn': [
         ('    ":assert_third_party_readmes",\n',
@@ -7689,6 +8399,21 @@ TOOLS = {
          '                                        "front_end/worker_app.'
          'html",\n'
          '                                      ])\n'),
+        ('                                        "front_end/device_mode'
+         '_emulation_frame.html",\n',
+         ''),
+        ('                                        "front_end/entrypoints'
+         '/device_mode_emulation_frame/device_mode_emulation_frame.js",\n',
+         ''),
+        ('                                        "front_end/panels/sens'
+         'ors/sensors-meta.js",\n',
+         ''),
+        ('                                        "front_end/panels/sens'
+         'ors/sensors.js",\n',
+         ''),
+        ('                                        "front_end/panels/cove'
+         'rage/coverage-meta.js",\n',
+         ''),
     ],
     'third_party/devtools-frontend/src/front_end/entrypoints/main/BUILD.gn': [
         ('    "MainImpl.ts",\n',
@@ -7700,6 +8425,43 @@ TOOLS = {
          '    "./globalAiButton.css",\n'
          '    "./own.css",\n'
          '  ]\n'),
+        ('    "Own.ts",\n',
+         '    "Ground.ts",\n'
+         '    "Own.ts",\n'),
+        ('    "Ground.ts",\n',
+         '    "Bar.ts",\n'
+         '    "Ground.ts",\n'),
+        ('    "Bar.ts",\n',
+         '    "Bar.ts",\n'
+         '    "Find.ts",\n'),
+        ('    "./globalAiButton.css",\n',
+         '    "./find.css",\n'
+         '    "./globalAiButton.css",\n'),
+        ('    "SimpleApp.ts",\n'
+         '  ]\n'
+         '\n'
+         '  ts_deps = [\n',
+         '    "SimpleApp.ts",\n'
+         '  ]\n'
+         '\n'
+         '  ts_deps = [\n'
+         '    "../../core/text_utils:bundle",\n'
+         '    "../../models/logs:bundle",\n'
+         '    "../../panels/network/forward:bundle",\n'
+         '    "../../ui/legacy/components/quick_open:bundle",\n'
+         '    "../../ui/reader:bundle",\n'),
+        ('    "Bar.ts",\n',
+         '    "Bar.ts",\n'
+         '    "Devices.ts",\n'),
+        ('    "SimpleApp.ts",\n'
+         '  ]\n'
+         '\n'
+         '  ts_deps = [\n',
+         '    "SimpleApp.ts",\n'
+         '  ]\n'
+         '\n'
+         '  ts_deps = [\n'
+         '    "../../panels/emulation:bundle",\n'),
     ],
     'third_party/devtools-frontend/src/front_end/entrypoints/main/MainImpl.ts': [
         ("import {ExecutionContextSelector} from './ExecutionContextSele"
@@ -7721,6 +8483,14 @@ TOOLS = {
          ''),
         ("import * as UIHelpers from '../../ui/helpers/helpers.js';\n",
          ''),
+        ('    Own.begin();\n',
+         '    Ground.begin(config);\n'
+         '    Own.begin();\n'),
+        ("import * as Own from './Own.js';\n",
+         "import * as Ground from './Ground.js';\n"
+         "import * as Own from './Own.js';\n"),
+        ('    Own.begin();\n',
+         '    Own.begin(prefs);\n'),
     ],
     'third_party/devtools-frontend/src/front_end/panels/profiler/profiler-meta.ts': [
         ("  id: 'heap-profiler',\n",
@@ -7753,6 +8523,9 @@ TOOLS = {
          '});\n'
          '\n',
          ''),
+        ('  category: Common.Settings.SettingCategory.APPEARANCE,\n'
+         '  title: i18nLazyString(UIStrings.theme),\n',
+         '  title: i18nLazyString(UIStrings.theme),\n'),
     ],
     'third_party/devtools-frontend/src/front_end/entrypoints/inspector_main/inspector_main-meta.ts': [
         ('UI.Toolbar.registerToolbarItem({\n'
@@ -7770,6 +8543,474 @@ TOOLS = {
          '});\n'
          '\n',
          ''),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/network/NetworkDataGridNode.ts': [
+        ("      if (!this.#requestInternal.url().startsWith('data')) {\n",
+         '      const one = owned(this.#requestInternal);\n'
+         '      input.owner = one && badge(one) || undefined;\n'
+         "      if (!this.#requestInternal.url().startsWith('data')) {\n"),
+        ('    super.createCells(trElement);\n',
+         '    super.createCells(trElement);\n'
+         '    fit(this.dataGrid as DataGrid.DataGrid.DataGridImpl<unknow'
+         'n>| null, trElement);\n'),
+        ('    super.createCells(trElement);\n',
+         "    trElement.classList.toggle('network-owned-row', Boolean(ow"
+         'ned(this.#requestInternal, () => this.refresh())?.name));\n'
+         '    super.createCells(trElement);\n'),
+        ('              @click=${input.onLinkClick}>${input.text}</butto'
+         'n>` : input.text}\n',
+         '              @click=${input.onLinkClick}>${input.text}</butto'
+         'n>` : input.owner ? html`\n'
+         '      <span class="network-named"><span class=${input.text.len'
+         "gth < 8 ? 'short' : ''}>${input.text}</span>${input.owner}</sp"
+         'an>` : input.text}\n'),
+        ('  subtitle?: string;\n',
+         '  owner?: HTMLElement;\n'
+         '  subtitle?: string;\n'),
+        ('const {classMap, ifDefined} = Directives;\n',
+         "import {badge, owned} from './Owned.js';\n"
+         "import {fit} from './Widths.js';\n"
+         'const {classMap, ifDefined} = Directives;\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/network/NetworkLogView.ts': [
+        ('        filter = NetworkLogView.#requestHostAndPathFilter.bind'
+         '(\n'
+         '            null, new RegExp(Platform.StringUtilities.escapeFo'
+         "rRegExp(text), 'i'));\n",
+         '        const word = new RegExp(Platform.StringUtilities.escap'
+         "eForRegExp(text), 'i');\n"
+         '        filter = (request: SDK.NetworkRequest.NetworkRequest):'
+         ' boolean =>\n'
+         '            NetworkLogView.#requestHostAndPathFilter(word, req'
+         'uest) || named(request, word);\n'),
+        ('    this.#networkLogLargeRowsSetting.addChangeListener(updateR'
+         'owHeight.bind(this), this);\n',
+         '    heard(request => this.nodeForRequest(request)?.refresh());'
+         '\n'
+         '    this.#networkLogLargeRowsSetting.addChangeListener(updateR'
+         'owHeight.bind(this), this);\n'),
+        ("import type {NetworkWaterfallColumn} from './NetworkWaterfallC"
+         "olumn.js';\n",
+         "import {heard, named} from './Owned.js';\n"
+         "import type {NetworkWaterfallColumn} from './NetworkWaterfallC"
+         "olumn.js';\n"),
+        ("import type {NetworkWaterfallColumn} from './NetworkWaterfallColum"
+         "n.js';\n",
+         "import type {NetworkWaterfallColumn} from './NetworkWaterfallColum"
+         "n.js';\n"
+         "import {offer} from './Told.js';\n"),
+        ('    contextMenu.appendApplicableItems(request);\n'
+         '    const filtered = this.#filterBar.hasActiveFilter();\n',
+         '    contextMenu.appendApplicableItems(request);\n'
+         '    if (request) {\n'
+         '      offer(contextMenu, request);\n'
+         '    }\n'
+         '    const filtered = this.#filterBar.hasActiveFilter();\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/network/network.ts': [
+        ('  RequestConditionsDrawer,\n',
+         '  Owned,\n'
+         '  RequestConditionsDrawer,\n'),
+        ("import * as RequestConditionsDrawer from './RequestConditionsD"
+         "rawer.js';\n",
+         "import * as Owned from './Owned.js';\n"
+         "import * as RequestConditionsDrawer from './RequestConditionsD"
+         "rawer.js';\n"),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/network/NetworkLogViewColumns.ts': [
+        ('      allowInSortByEvenWhenHidden: columnConfig.allowInSortByE'
+         'venWhenHidden,\n',
+         "      minWidth: columnConfig.id === 'name' ? 90 : undefined,\n"
+         "      tightWidth: columnConfig.id === 'name' ? 52 : undefined,"
+         '\n'
+         '      allowInSortByEvenWhenHidden: columnConfig.allowInSortByE'
+         'venWhenHidden,\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/console/BUILD.gn': [
+        ('    "../../ui/lit:bundle",\n'
+         '    "../../ui/settings:bundle",\n'
+         '    "../../ui/visual_logging:bundle",\n',
+         '    "../../ui/reader:bundle",\n'
+         '    "../../ui/lit:bundle",\n'
+         '    "../../ui/settings:bundle",\n'
+         '    "../../ui/visual_logging:bundle",\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/console/ConsoleViewMessage.ts': [
+        ('  private linkifyStringAsFragment(string: string): LitTemplate'
+         ' {\n',
+         '  private readable(text: string, written = text): LitTemplate '
+         '{\n'
+         '    const inside = this.linkifyStringAsFragment(written);\n'
+         '    if (!Reading.Decode.sure(text)) {\n'
+         '      return inside;\n'
+         '    }\n'
+         '    const sign = (element?: Element): void => {\n'
+         '      if (element) {\n'
+         '        Reading.Reads.sign(element, {text, changed: () => this'
+         '.messageResized({data: element as HTMLElement} as never)});\n'
+         '      }\n'
+         '    };\n'
+         '    return html`<span ${ref(sign)}>${inside}</span>`;\n'
+         '  }\n'
+         '\n'
+         '  private linkifyStringAsFragment(string: string): LitTemplate'
+         ' {\n'),
+        ('            parts.push(this.linkifyStringAsFragment(token.valu'
+         'e));\n',
+         '            parts.push(this.readable(token.value));\n'),
+        ('      this.linkifyStringAsFragment(text)}</span>`;\n',
+         '      this.readable(description, text)}</span>`;\n'),
+        ('    void contextMenu.show();\n',
+         '    Reading.Reads.items(contextMenu, event);\n'
+         '    void contextMenu.show();\n'),
+        ('        parts.push(this.linkifyStringAsFragment(parameters[i].'
+         "description || ''));\n",
+         '        parts.push(this.readable(parameters[i].description || '
+         "''));\n"),
+        ('const {ifDefined, styleMap, until} = Directives;\n',
+         'const {ifDefined, ref, styleMap, until} = Directives;\n'),
+        ("import * as Settings from '../../ui/settings/settings.js';\n",
+         "import * as Reading from '../../ui/reader/reader.js';\n"
+         "import * as Settings from '../../ui/settings/settings.js';\n"),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/console/consoleView.css': [
+        ('    --override-error-text-color: HighlightText;\n'
+         '  }\n'
+         '}\n',
+         '    --override-error-text-color: HighlightText;\n'
+         '  }\n'
+         '}\n'
+         '\n'
+         '.r-reads {\n'
+         '  text-decoration: underline dotted;\n'
+         '  text-decoration-color: var(--own-third);\n'
+         '  text-decoration-thickness: 1px;\n'
+         '  text-underline-offset: 3px;\n'
+         '}\n'
+         '\n'
+         '.r-opened {\n'
+         '  display: inline-block;\n'
+         '  width: 100%;\n'
+         '  white-space: normal;\n'
+         '}\n'
+         '\n'
+         '.r-said {\n'
+         '  display: inline-flex;\n'
+         '  align-items: center;\n'
+         '  margin-left: 5px;\n'
+         '  color: var(--own-third);\n'
+         '  vertical-align: -2px;\n'
+         '\n'
+         '  .r-glyph {\n'
+         '    width: 12px;\n'
+         '    height: 12px;\n'
+         '  }\n'
+         '}\n'
+         '\n'
+         '.r-value:has(> .r-note) {\n'
+         '  display: flex;\n'
+         '  flex: 1 1 auto;\n'
+         '  align-items: center;\n'
+         '  min-width: 0;\n'
+         '\n'
+         '  > .r-string {\n'
+         '    flex: 0 4 auto;\n'
+         '    min-width: 32px;\n'
+         '    overflow: hidden;\n'
+         '    text-overflow: ellipsis;\n'
+         '  }\n'
+         '}\n'
+         '\n'
+         '\n'
+         '.r-free .r-row {\n'
+         '  position: relative;\n'
+         '  align-items: flex-start;\n'
+         '  min-height: 20px;\n'
+         '}\n'
+         '\n'
+         '.r-free .r-value:has(> .r-hint) {\n'
+         '  flex: 1 1 0;\n'
+         '  flex-wrap: wrap;\n'
+         '  gap: 0 12px;\n'
+         '\n'
+         '  > .r-string {\n'
+         '    flex: 0 1 auto;\n'
+         '    max-width: 100%;\n'
+         '  }\n'
+         '\n'
+         '  > .r-hint {\n'
+         '    display: block;\n'
+         '    padding-left: 0;\n'
+         '    line-height: 18px;\n'
+         '    white-space: normal;\n'
+         '    overflow-wrap: anywhere;\n'
+         '  }\n'
+         '}\n'
+         '\n'
+         '.r-note {\n'
+         '  display: inline-flex;\n'
+         '  flex: 0 1 auto;\n'
+         '  align-items: center;\n'
+         '  min-width: 0;\n'
+         '  max-width: 100%;\n'
+         '  box-sizing: border-box;\n'
+         '\n'
+         '  > span:first-child {\n'
+         '    min-width: 0;\n'
+         '    overflow: hidden;\n'
+         '    text-overflow: ellipsis;\n'
+         '  }\n'
+         '\n'
+         '  > span:has(> .r-write) {\n'
+         '    flex: 1 0 auto;\n'
+         '    overflow: visible;\n'
+         '  }\n'
+         '\n'
+         '  > .r-said {\n'
+         '    flex: none;\n'
+         '  }\n'
+         '}\n'
+         '\n'
+         '.r-free .r-note > span:first-child:has(+ .r-said) {\n'
+         '  padding-right: 17px;\n'
+         '\n'
+         '  + .r-said {\n'
+         '    margin-left: -12px;\n'
+         '  }\n'
+         '}\n'
+         '\n'
+         '.r-write {\n'
+         '  box-sizing: border-box;\n'
+         '  max-width: 100%;\n'
+         '  height: 18px;\n'
+         '  margin: -1px -4px;\n'
+         '  padding: 0 4px;\n'
+         '  border: 0;\n'
+         '  border-radius: 5px;\n'
+         '  outline: 0;\n'
+         '  font: inherit;\n'
+         '  color: var(--own-ink);\n'
+         '  background: var(--own-over);\n'
+         '}\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/ui/legacy/components/data_grid/DataGrid.ts': [
+        ('  allowInSortByEvenWhenHidden?: boolean;\n',
+         '  minWidth?: number;\n'
+         '  tightWidth?: number;\n'
+         '  wishWidth?: number;\n'
+         '  allowInSortByEvenWhenHidden?: boolean;\n'),
+        ('    if (leftColumn.weight && rightColumn.weight) {\n',
+         '    if (given) {\n'
+         '      const free = this.visibleColumnsArray.map((column, index'
+         ') => ({column, index})).filter(one => !one.column.fixedWidth);'
+         '\n'
+         '      const weights = free.reduce((sum, one) => sum + (one.col'
+         'umn.weight ?? 0), 0);\n'
+         '      const widths = free.reduce((sum, one) => sum + this.getP'
+         'referredWidth(one.index), 0);\n'
+         '      for (const {column, index} of free) {\n'
+         '        column.weight = this.getPreferredWidth(index) * weight'
+         's / widths;\n'
+         '      }\n'
+         '    } else if (leftColumn.weight && rightColumn.weight) {\n'),
+        ('    const leftMinimum = leftEdgeOfPreviousColumn + ColumnResiz'
+         'ePadding;\n'
+         '    const rightMaximum = rightEdgeOfNextColumn - ColumnResizeP'
+         'adding;\n',
+         '    const least = (index: number): number =>\n'
+         '        Math.max(ColumnResizePadding, Math.min(this.visibleCol'
+         'umnsArray[index].minWidth ?? 0, this.getPreferredWidth(index))'
+         ');\n'
+         '    const leftMinimum = leftEdgeOfPreviousColumn + least(leftC'
+         'ellIndex);\n'
+         '    let rightMaximum = rightEdgeOfNextColumn - least(rightCell'
+         'Index);\n'
+         '    let given = 0;\n'
+         '    if (this.resizeMethod === ResizeMethod.LAST) {\n'
+         '      for (let i = rightCellIndex - 1; i > leftCellIndex; --i)'
+         ' {\n'
+         '        const width = this.getPreferredWidth(i);\n'
+         '        const give = this.visibleColumnsArray[i].fixedWidth ? '
+         '0 : Math.max(0, Math.min(width - least(i), dragPoint - rightMa'
+         'ximum - given));\n'
+         '        if (give) {\n'
+         '          this.setPreferredWidth(i, width - give);\n'
+         '          given += give;\n'
+         '        }\n'
+         '      }\n'
+         '      rightEdgeOfNextColumn += given;\n'
+         '      rightMaximum += given;\n'
+         '    }\n'),
+        ('    const rightEdgeOfNextColumn =\n',
+         '    let rightEdgeOfNextColumn =\n'),
+        ('    this.positionResizers();\n'
+         '  }\n',
+         '    this.positionResizers();\n'
+         '  }\n'
+         '\n'
+         '  #share(widths: number[], isTight = false): void {\n'
+         '    const columns = this.visibleColumnsArray;\n'
+         '    const least = (i: number): number => columns[i].fixedWidth'
+         ' ? widths[i] : Math.max(ColumnResizePadding, (isTight ? column'
+         's[i].tightWidth : undefined) ?? columns[i].minWidth ?? 0);\n'
+         '    let need = widths.reduce((sum, width, i) => sum + Math.max'
+         '(0, least(i) - width), 0);\n'
+         '    const spare = widths.map((width, i) => Math.max(0, width -'
+         ' least(i)));\n'
+         '    const all = spare.reduce((sum, one) => sum + one, 0);\n'
+         '    if (need && all < need && !isTight) {\n'
+         '      this.#share(widths, true);\n'
+         '      return;\n'
+         '    }\n'
+         '    if (!need) {\n'
+         '      return;\n'
+         '    }\n'
+         '    if (all < need) {\n'
+         '      const fixed = widths.reduce((sum, width, i) => sum + (co'
+         'lumns[i].fixedWidth ? width : 0), 0);\n'
+         '      const total = widths.reduce((sum, width) => sum + width,'
+         ' 0) - fixed;\n'
+         '      const wanted = widths.reduce((sum, _, i) => sum + (colum'
+         'ns[i].fixedWidth ? 0 : least(i)), 0);\n'
+         '      let left = total;\n'
+         '      let last = -1;\n'
+         '      for (let i = 0; i < widths.length; ++i) {\n'
+         '        if (!columns[i].fixedWidth) {\n'
+         '          widths[i] = Math.floor(least(i) * total / wanted);\n'
+         '          left -= widths[i];\n'
+         '          last = i;\n'
+         '        }\n'
+         '      }\n'
+         '      if (last >= 0) {\n'
+         '        widths[last] += left;\n'
+         '      }\n'
+         '      return;\n'
+         '    }\n'
+         '    const part = need / all;\n'
+         '    for (let i = 0; i < widths.length; ++i) {\n'
+         '      const give = Math.min(need, Math.ceil(spare[i] * part));'
+         '\n'
+         '      widths[i] = Math.max(widths[i], least(i)) - give;\n'
+         '      need -= give;\n'
+         '    }\n'
+         '  }\n'
+         '\n'
+         '  #wish(widths: number[]): void {\n'
+         '    const columns = this.visibleColumnsArray;\n'
+         '    const at = columns.findIndex((column, i) => (column.wishWi'
+         'dth ?? 0) > widths[i]);\n'
+         '    if (at < 0 || this.columnWeightsSetting?.get()[columns[at]'
+         '.id]) {\n'
+         '      return;\n'
+         '    }\n'
+         '    for (let i = columns.length - 1; i >= 0; --i) {\n'
+         '      const spare = i === at || columns[i].fixedWidth ? 0 : wi'
+         'dths[i] - Math.max(ColumnResizePadding * 2, columns[i].minWidt'
+         'h ?? 0);\n'
+         '      const give = Math.max(0, Math.min(spare, (columns[at].wi'
+         'shWidth ?? 0) - widths[at]));\n'
+         '      widths[i] -= give;\n'
+         '      widths[at] += give;\n'
+         '    }\n'
+         '  }\n'
+         '\n'
+         '  widen(id: string, width: number, wish = false): void {\n'
+         '    const column = this.columns[id];\n'
+         "    const which = wish ? 'wishWidth' : 'minWidth';\n"
+         '    if (!column || (column[which] ?? 0) >= width) {\n'
+         '      return;\n'
+         '    }\n'
+         '    column[which] = width;\n'
+         '    if (!this.#widening) {\n'
+         '      this.#widening = true;\n'
+         '      window.requestAnimationFrame(() => {\n'
+         '        this.#widening = false;\n'
+         '        this.applyColumnWeights();\n'
+         '      });\n'
+         '    }\n'
+         '  }\n'),
+        ('      this.setPreferredWidth(i, width);\n',
+         '      widths.push(width);\n'
+         '    }\n'
+         '    this.#share(widths);\n'
+         '    this.#wish(widths);\n'
+         '    for (let i = 0; i < widths.length; ++i) {\n'
+         '      this.setPreferredWidth(i, widths[i]);\n'),
+        ('    let lastOffset = 0;\n',
+         '    let lastOffset = 0;\n'
+         '    const widths: number[] = [];\n'),
+        ('  private readonly dataTable: HTMLTableElement;\n',
+         '  #widening = false;\n'
+         '  private readonly dataTable: HTMLTableElement;\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/settings/BUILD.gn': [
+        ('    "../../ui/lit:bundle",\n',
+         '    "../../ui/lit:bundle",\n'
+         '    "../../ui/reader:bundle",\n'),
+        ('    "SettingsScreen.ts",\n',
+         '    "SettingsPage.ts",\n'
+         '    "SettingsScreen.ts",\n'),
+        ('    "settingsScreen.css",\n',
+         '    "settingsCards.css",\n'
+         '    "settingsPage.css",\n'
+         '    "settingsScreen.css",\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/settings/FrameworkIgnoreListSettingsTab.ts': [
+        ('  constructor(view: View = DEFAULT_VIEW) {\n',
+         '  constructor(view: View = IGNORE_VIEW) {\n'),
+        ("import settingsScreenStyles from './settingsScreen.css.js';\n",
+         "import {IGNORE_VIEW} from './SettingsPage.js';\n"
+         "import settingsScreenStyles from './settingsScreen.css.js';\n"),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/settings/KeybindsSettingsTab.ts': [
+        ('  constructor(view: View = DEFAULT_VIEW) {\n',
+         '  constructor(view: View = KEYS_VIEW) {\n'),
+        ("import settingsScreenStyles from './settingsScreen.css.js';\n",
+         "import {KEYS_VIEW} from './SettingsPage.js';\n"
+         "import settingsScreenStyles from './settingsScreen.css.js';\n"),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/elements/elementsPanel.css': [
+        ('  flex-shrink: 0;\n'
+         '}\n',
+         '  flex-shrink: 0;\n'
+         '}\n'
+         '\n'
+         '#elements-crumbs {\n'
+         '  display: flex;\n'
+         '  flex: none;\n'
+         '  align-items: center;\n'
+         '\n'
+         '  > :first-child {\n'
+         '    flex: 1;\n'
+         '    min-width: 0;\n'
+         '  }\n'
+         '}\n'
+         '\n'
+         '.elements-options {\n'
+         '  display: grid;\n'
+         '  flex: none;\n'
+         '  place-items: center;\n'
+         '  width: 28px;\n'
+         '  height: 24px;\n'
+         '  margin-right: 4px;\n'
+         '  padding: 0;\n'
+         '  border: 0;\n'
+         '  border-radius: 7px;\n'
+         '  color: var(--own-second);\n'
+         '  background: transparent;\n'
+         '\n'
+         '  &:hover {\n'
+         '    color: var(--own-ink);\n'
+         '    background: var(--own-soft);\n'
+         '  }\n'
+         '\n'
+         '  .r-glyph {\n'
+         '    width: 16px;\n'
+         '    height: 16px;\n'
+         '    background: currentcolor;\n'
+         '    mask: var(--r-glyph) center / contain no-repeat;\n'
+         '  }\n'
+         '}\n'),
     ],
     'third_party/devtools-frontend/src/front_end/panels/network/NetworkPanel.ts': [
         ('    this.filterBar.show(panel.contentElement);\n',
@@ -7937,8 +9178,37 @@ TOOLS = {
          '        }\n'
          '      }\n'
          '    }).observe(this.element);\n'),
+        ("    }, true, true, 'network-more', 'gear');\n",
+         "    }, true, true, 'network-more', 'r-sliders');\n"),
     ],
     'third_party/devtools-frontend/src/front_end/panels/console/ConsoleView.ts': [
+        ('      showSettingsPane: this.showSettingsPaneSetting.get(),\n',
+         '      showSettingsPane: false,\n'),
+        ('          .accessibleExpanded=${input.showSettingsPaneSetting.'
+         'get()}\n'
+         "          jslog=${VisualLogging.toggleSubpane('console-setting"
+         "s').track({click: true})}\n"
+         '          ${bindToSetting(input.showSettingsPaneSetting, {jslo'
+         'g: false})}>\n',
+         "          @click=${(event: Event) => Reading.Options.open('con"
+         "sole', event.currentTarget as HTMLElement)}>\n"),
+        ("          .iconName=${'gear'}\n"
+         "          .toggledIconName=${'gear-filled'}\n"
+         '          .toggleType=${Buttons.Button.ToggleType.PRIMARY}\n'
+         '          .variant=${Buttons.Button.Variant.ICON_TOGGLE}\n',
+         "          .iconName=${'r-sliders'}\n"
+         '          .variant=${Buttons.Button.Variant.ICON}\n'),
+        ('    void contextMenu.show();\n'
+         '  }\n',
+         '    Reading.Reads.items(contextMenu, event);\n'
+         '    void contextMenu.show();\n'
+         '  }\n'),
+        ("    this.element.classList.add('console-view');\n",
+         "    this.element.classList.add('console-view');\n"
+         '    Reading.Reads.watch(this.element);\n'),
+        ("import * as Settings from '../../ui/settings/settings.js';\n",
+         "import * as Reading from '../../ui/reader/reader.js';\n"
+         "import * as Settings from '../../ui/settings/settings.js';\n"),
         ('      <devtools-button\n'
          '          class="toolbar-button"\n'
          "          .iconName=${input.isSidebarOpen ? 'left-panel-close'"
@@ -8012,6 +9282,42 @@ TOOLS = {
          '() && (!marked || marked.isCollapsed));\n'
          '      }\n'
          '      if (this.maybeDirtyWhileMuted) {\n'),
+        ('  private updateStickToBottomOnPointerDown(isRightClick?: bool'
+         'ean): void {\n',
+         '  async reach(message: SDK.ConsoleModel.ConsoleMessage): Promi'
+         'se<void> {\n'
+         '    const at = (): number => {\n'
+         '      const own = this.visibleViewMessages.findIndex(one => on'
+         'e.consoleMessage() === message);\n'
+         '      return own < 0 ? this.visibleViewMessages.findIndex(\n'
+         '                           one => one.consoleMessage().message'
+         'Text === message.messageText) :\n'
+         '                       own;\n'
+         '    };\n'
+         '    if (at() < 0) {\n'
+         '      this.filter.reset();\n'
+         '      this.filter.messageLevelFiltersSetting.set(ConsoleFilter'
+         '.allLevelsFilterValue());\n'
+         '      this.updateMessageList();\n'
+         '    }\n'
+         '    for (let left = 40; left && at() < 0; --left) {\n'
+         '      await new Promise(go => window.setTimeout(go, 50));\n'
+         '    }\n'
+         '    const index = at();\n'
+         '    if (index < 0) {\n'
+         '      return;\n'
+         '    }\n'
+         '    this.viewport.setStickToBottom(false);\n'
+         '    this.viewport.scrollItemIntoView(index);\n'
+         '    const element = this.visibleViewMessages[index].element();'
+         '\n'
+         "    element.scrollIntoView({block: 'center'});\n"
+         "    element.animate([{background: 'var(--own-over)'}, {backgro"
+         "und: 'transparent'}], {duration: 900, easing: 'ease-out'});\n"
+         '  }\n'
+         '\n'
+         '  private updateStickToBottomOnPointerDown(isRightClick?: bool'
+         'ean): void {\n'),
     ],
     'third_party/devtools-frontend/src/front_end/panels/application/ApplicationPanelSidebar.ts': [
         ('      {title: i18nString(UIStrings.application), jslogContext:'
@@ -8212,12 +9518,75 @@ TOOLS = {
          "import {type EditorClosedEvent, Events, SourcesView} from './S"
          "ourcesView.js';\n"
          "import {Halts, Stopped} from './Stopped.js';\n"),
+        ("import {SourcesNavigatorView} from './SourcesNavigator.js';\n",
+         "import {FileList} from './FileList.js';\n"
+         "import {Page} from './Page.js';\n"
+         "import {SourcesNavigatorView} from './SourcesNavigator.js';\n"),
+        ("          show=${input.isNavigatorSidebarOpen ? 'both' : 'main"
+         "'}\n"
+         '          @change=${input.onNavigatorSplitChange}>\n',
+         "          show=${!input.isNavigatorSidebarOpen ? 'main' : Page"
+         ".on && window.innerWidth < 640 ? 'sidebar' : 'both'}\n"
+         '          @change=${input.onNavigatorSplitChange}>\n'),
+        ('            this.#setNavigatorSidebarOpen(event.detail === UI.'
+         'SplitWidget.ShowMode.BOTH);\n',
+         '            this.#setNavigatorSidebarOpen(event.detail !== UI.'
+         'SplitWidget.ShowMode.ONLY_MAIN);\n'),
+        ('  navigatorTabbedPane: UI.TabbedPane.TabbedPane;\n',
+         '  navigatorTabbedPane: UI.Widget.Widget;\n'),
+        ('          navigatorTabbedPane: this.navigatorTabbedLocation.ta'
+         'bbedPane(),\n',
+         '          navigatorTabbedPane: Page.on ? FileList.instance() :'
+         ' this.navigatorTabbedLocation.tabbedPane(),\n'),
+        ('    this.#isNavigatorSidebarOpen = isSidebarOpenInSplitSetting'
+         "('sources-panel-navigator-split-view-state', true);\n",
+         '    this.#isNavigatorSidebarOpen = isSidebarOpenInSplitSetting'
+         "('sources-panel-navigator-split-view-state', true) &&\n"
+         '        (!Page.on || window.innerWidth >= 900);\n'
+         '    if (Page.on) {\n'
+         '      Page.instance().chosen = () => {\n'
+         '        if (window.innerWidth < 640) {\n'
+         '          this.#setNavigatorSidebarOpen(false);\n'
+         '        }\n'
+         '      };\n'
+         '    }\n'),
+        ('  resolveLocation(locationName: string): UI.View.ViewLocation|'
+         'null {\n',
+         '  resolveLocation(locationName: string): UI.View.ViewLocation|'
+         'null {\n'
+         "    if (locationName === 'live-page') {\n"
+         '      return Page.instance().location;\n'
+         '    }\n'),
+        ('  override searchableView(): UI.SearchableView.SearchableView|'
+         'null {\n'
+         '    return this.#sourcesView',
+         '  override searchableView(): UI.SearchableView.SearchableView|'
+         'null {\n'
+         '    return (Page.on && Page.instance().searchable()) || this.#'
+         'sourcesView'),
+        ('  async revealInNavigator(uiSourceCode: Workspace.UISourceCode'
+         '.UISourceCode, skipReveal?: boolean): Promise<void> {\n',
+         '  async revealInNavigator(uiSourceCode: Workspace.UISourceCode'
+         '.UISourceCode, skipReveal?: boolean): Promise<void> {\n'
+         '    if (Page.on) {\n'
+         '      if (!skipReveal) {\n'
+         '        this.#setNavigatorSidebarOpen(true);\n'
+         '      }\n'
+         '      FileList.instance().reveal(uiSourceCode);\n'
+         '      return;\n'
+         '    }\n'),
     ],
     'third_party/devtools-frontend/src/front_end/panels/sources/UISourceCodeFrame.ts': [
         ('      CoveragePlugin,\n',
          ''),
         ("import {CoveragePlugin} from './CoveragePlugin.js';\n",
          ''),
+        ("import {CSSPlugin} from './CSSPlugin.js';\n",
+         "import {CoveragePlugin} from './CoveragePlugin.js';\n"
+         "import {CSSPlugin} from './CSSPlugin.js';\n"),
+        ('      CSSPlugin,\n',
+         '      CSSPlugin,\n'
+         '      CoveragePlugin,\n'),
     ],
     'third_party/devtools-frontend/src/front_end/entrypoint_template.html': [
         (' https://chrome-devtools-frontend.appspot.com',
@@ -8225,6 +9594,15 @@ TOOLS = {
         (" https://chromeuxreport.googleapis.com 'self' devtools: ws://1"
          '27.0.0.1:*',
          " 'self' devtools:"),
+        ('<html lang="en">\n',
+         '<html lang="en" style="color-scheme: light">\n'),
+        ('<style>\n',
+         '</style>\n',
+         '<style>\n'
+         '  body {\n'
+         '    background: transparent;\n'
+         '  }\n'
+         '</style>\n'),
     ],
     'third_party/devtools-frontend/src/front_end/panels/elements/ElementsPanel.ts': [
         ('    this.stylesWidget.addEventListener(StylesSidebarPaneEvents'
@@ -8233,6 +9611,34 @@ TOOLS = {
          '    });\n'
          '\n',
          ''),
+        ('    if (this.splitMode !== SplitMode.VERTICAL) {\n'
+         '      this.splitWidget.installResizer(tabbedPane.headerElement'
+         '());\n'
+         '    }\n'
+         '\n'
+         '    const headerElement',
+         '    const headerElement'),
+        ('    const tabbedPane = this.sidebarPaneView.tabbedPane();\n'
+         '    this.splitWidget.uninstallResizer(tabbedPane.headerElement'
+         '());\n'
+         '\n',
+         ''),
+        ('\n'
+         '    if (this.splitMode !== SplitMode.VERTICAL) {\n'
+         '      this.splitWidget.installResizer(tabbedPane.headerElement'
+         '());\n'
+         '    }\n'
+         '  }\n',
+         '  }\n'),
+        ('    this.breadcrumbs.show(crumbsContainer);\n',
+         '    this.breadcrumbs.show(crumbsContainer);\n'
+         "    const options = Reading.Kit.press('Elements options', 'r-s"
+         "liders', () => Reading.Options.open('elements', options));\n"
+         "    options.classList.add('elements-options');\n"
+         '    crumbsContainer.append(options);\n'),
+        ("import * as SettingsUI from '../../ui/settings/settings.js';\n",
+         "import * as Reading from '../../ui/reader/reader.js';\n"
+         "import * as SettingsUI from '../../ui/settings/settings.js';\n"),
     ],
     'third_party/devtools-frontend/src/front_end/panels/settings/SettingsScreen.ts': [
         ('    const preRegisteredSettings = Array.from(SettingUIRegistra'
@@ -8273,6 +9679,30 @@ TOOLS = {
          '  }\n'
          '\n'
          '  override willHide'),
+        ("      'ui-theme',\n"
+         "      'js-source-maps-enabled',\n",
+         "      'ui-theme',\n"
+         "      'code-tab',\n"
+         "      'js-source-maps-enabled',\n"),
+        ("      'ui-theme',\n",
+         ''),
+        ('  constructor(element?: HTMLElement, view: GenericSettingsTabV'
+         'iew = GENERIC_SETTINGS_TAB_DEFAULT_VIEW) {\n',
+         '  constructor(element?: HTMLElement, view: GenericSettingsTabV'
+         'iew = CARDS_VIEW) {\n'),
+        ("    if (this.#selectedTabId === 'keybinds' && this.keybindsTab"
+         ') {\n',
+         '    if (back(event)) {\n'
+         '      return;\n'
+         '    }\n'
+         '    if (this.keybindsTab) {\n'),
+        ('  constructor(view: SettingsScreenView = SETTINGS_SCREEN_DEFAU'
+         'LT_VIEW) {\n',
+         '  constructor(view: SettingsScreenView = SCREEN_VIEW) {\n'),
+        ("import settingsScreenStyles from './settingsScreen.css.js';\n",
+         "import {back, CARDS_VIEW, SCREEN_VIEW} from './SettingsPage.js"
+         "';\n"
+         "import settingsScreenStyles from './settingsScreen.css.js';\n"),
     ],
     'third_party/devtools-frontend/src/front_end/ui/legacy/Panel.ts': [
         ("this.panelName + '-panel-split-view-state', defaultWidth || 20"
@@ -8306,6 +9736,18 @@ TOOLS = {
         ('      this.panelToolbar.appendToolbarItem(dimThirdPartiesCheck'
          'box);\n',
          ''),
+        ('    if (this.#isolateSelector) {\n'
+         '      this.panelToolbar.appendSeparator();\n',
+         "    const coverage = new UI.Toolbar.ToolbarButton('Coverage', "
+         "'coverage', undefined, 'coverage');\n"
+         '    coverage.addEventListener(\n'
+         '        UI.Toolbar.ToolbarButton.Events.CLICK,\n'
+         '        () => void UI.ViewManager.ViewManager.instance().showV'
+         "iew('coverage', true));\n"
+         '    this.panelToolbar.appendToolbarItem(coverage);\n'
+         '\n'
+         '    if (this.#isolateSelector) {\n'
+         '      this.panelToolbar.appendSeparator();\n'),
     ],
     'third_party/devtools-frontend/src/front_end/panels/sources/DebuggerPlugin.ts': [
         ("lineNumberArrow('#4285f4', '#1a73e8')",
@@ -9025,6 +10467,25 @@ TOOLS = {
          '}\n'
          '\n'
          '.ad-provenance-tooltip {\n'),
+        ('  font-style: italic;\n'
+         '  content: " == $0";\n'
+         '  opacity: 0%;\n'
+         '  position: absolute;\n'
+         '  white-space: pre;\n',
+         '  content: "$0";\n'
+         '  opacity: 0%;\n'
+         '  position: absolute;\n'
+         '  margin-left: 6px;\n'
+         '  padding: 0 5px;\n'
+         '  border-radius: 5px;\n'
+         '  font: 500 11px/16px var(--default-font-family);\n'
+         '  color: var(--own-second);\n'
+         '  background: var(--own-soft);\n'),
+        ('  position: static;\n'
+         '  opacity: 60%;\n',
+         '  display: inline-block;\n'
+         '  position: static;\n'
+         '  opacity: 100%;\n'),
     ],
     'third_party/devtools-frontend/src/front_end/devtools_compatibility.js': [
         ('    dispatchMessage(message) {\n',
@@ -9068,6 +10529,26 @@ TOOLS = {
          '    }\n'
          '\n'
          '    dispatchMessage(message) {\n'),
+        ('        while (at < this._waiting.length && !picked && perform'
+         'ance.now() < until) {\n'
+         '          const message = this._waiting[at++];\n'
+         '          picked = message.startsWith(\'{"method":"Overlay.insp'
+         'ectNodeRequested"\');\n',
+         '        let answered = false;\n'
+         '        while (at < this._waiting.length && !picked && !answer'
+         'ed && performance.now() < until) {\n'
+         '          const message = this._waiting[at++];\n'
+         '          picked = message.startsWith(\'{"method":"Overlay.insp'
+         'ectNodeRequested"\');\n'
+         '          answered = message.startsWith(\'{"id":\');\n'),
+        ('            setTimeout(take);\n',
+         '            if (!this._turn) {\n'
+         '              this._turn = new MessageChannel();\n'
+         '              this._turn.port1.onmessage = () => this._take();'
+         '\n'
+         '            }\n'
+         '            this._take = take;\n'
+         '            this._turn.port2.postMessage(0);\n'),
     ],
     'third_party/devtools-frontend/src/front_end/ui/legacy/Widget.ts': [
         ('    if (this.#updateState !== UpdateState.SHIELDED) {\n',
@@ -9099,6 +10580,37 @@ TOOLS = {
          '  private onDOMModelChanged('),
     ],
     'third_party/devtools-frontend/src/front_end/panels/console/ConsoleViewport.ts': [
+        ('    this.partialViewportUpdate(prepare.bind(this));\n'
+         '    this.#expandContent = false;\n'
+         '    this.#render();\n',
+         '    const top = (item: ConsoleViewportElement): number => item'
+         '.element().getBoundingClientRect().top;\n'
+         '    const edge = this.element.getBoundingClientRect().top;\n'
+         '    const held = this.#stickToBottom ?\n'
+         '        undefined :\n'
+         '        this.renderedItems.find(item => item.element().getBoun'
+         'dingClientRect().bottom > edge);\n'
+         '    const before = held && top(held);\n'
+         '    this.partialViewportUpdate(prepare.bind(this));\n'
+         '    this.#expandContent = false;\n'
+         '    this.#render();\n'
+         '    if (held && before !== undefined) {\n'
+         '      const hold = (): void => {\n'
+         '        const moved = held.element().isConnected ? top(held) -'
+         ' before : 0;\n'
+         '        if (Math.abs(moved) >= 1) {\n'
+         '          this.element.scrollTop += moved;\n'
+         '        }\n'
+         '      };\n'
+         '      hold();\n'
+         '      const at = this.element.scrollTop;\n'
+         '      requestAnimationFrame(() => {\n'
+         '        if (!this.#stickToBottom && this.element.scrollTop ==='
+         ' at) {\n'
+         '          hold();\n'
+         '        }\n'
+         '      });\n'
+         '    }\n'),
         ('    const activeHeight = visibleHeight * 2;\n',
          '    const activeHeight = this.#stickToBottom ? visibleHeight :'
          ' visibleHeight * 2;\n'),
@@ -9329,11 +10841,48 @@ TOOLS = {
          '}\n'
          '\n'
          'class TreeViewTreeElement extends TreeElement {\n'),
+        ("import {Keys} from './KeyboardShortcut.js';\n",
+         "import {Keys} from './KeyboardShortcut.js';\n"
+         "import * as Motion from './Motion.js';\n"),
+        ("    this.listItemNode.classList.remove('expanded');\n"
+         "    this.childrenListNode.classList.remove('expanded');\n"
+         '    ARIAUtils.setExpanded(this.listItemNode, false);\n'
+         '    this.expanded = false;\n',
+         '    const fold = this.treeOutline && Motion.fold(this.children'
+         'ListNode, this.treeOutline.contentElement);\n'
+         "    this.listItemNode.classList.remove('expanded');\n"
+         "    this.childrenListNode.classList.remove('expanded');\n"
+         '    ARIAUtils.setExpanded(this.listItemNode, false);\n'
+         '    this.expanded = false;\n'
+         '    fold?.();\n'),
+        ("    this.childrenListNode.classList.add('expanded');\n"
+         '    ARIAUtils.setExpanded(this.listItemNode, true);\n'
+         '\n'
+         '    if (this.treeOutline) {\n',
+         "    this.childrenListNode.classList.add('expanded');\n"
+         '    ARIAUtils.setExpanded(this.listItemNode, true);\n'
+         '\n'
+         '    if (this.treeOutline) {\n'
+         '      Motion.unfold(this.childrenListNode, this.treeOutline.co'
+         'ntentElement);\n'),
     ],
     'third_party/devtools-frontend/src/front_end/panels/elements/BUILD.gn': [
         ('    "ImagePreviewPopover.ts",\n',
          '    "HtmlEditor.ts",\n'
          '    "ImagePreviewPopover.ts",\n'),
+        ('    "ComputedStyleWidget.ts",\n',
+         '    "Mutations.ts",\n'
+         '    "ComputedStyleWidget.ts",\n'),
+        ('  ts_deps = [\n'
+         '    "../../core/common:bundle",\n',
+         '  ts_deps = [\n'
+         '    "../../ui/reader:bundle",\n'
+         '    "../../core/common:bundle",\n'),
+        ('    "../../ui/settings:bundle",\n'
+         '    "../../ui/visual_logging:bundle",\n',
+         '    "../../ui/reader:bundle",\n'
+         '    "../../ui/settings:bundle",\n'
+         '    "../../ui/visual_logging:bundle",\n'),
     ],
     'third_party/devtools-frontend/src/front_end/panels/elements/DOMTreeContextMenu.ts': [
         ("  editAsHtml: 'Edit as HTML',\n",
@@ -9377,6 +10926,12 @@ TOOLS = {
          "right';\n",
          "          const iconName = open ? 'chevron-down' : 'chevron-ri"
          "ght';\n"),
+        ('  const setting = Common.Settings.Settings.instance().resolve('
+         'SettingsUI.MainSettings.uiThemeSettingDescriptor).get();\n'
+         "  return setting === 'systemPreferred' ? window.matchMedia('(p"
+         "refers-color-scheme: dark)').matches : setting === 'dark';\n",
+         "  return document.documentElement.classList.contains('theme-wi"
+         "th-dark-background');\n"),
     ],
     'third_party/devtools-frontend/src/front_end/ui/legacy/components/object_ui/ObjectPropertiesSection.ts': [
         ('    content = tooLong ? widget(ExpandableTextPropertyValue, {t'
@@ -9495,6 +11050,15 @@ TOOLS = {
          '    "../../ui/legacy/theme_support:bundle",\n'
          '    "../../ui/lit:bundle",\n'
          '    "../../ui/reader:bundle",\n'),
+        ('    "ResourceChunkView.ts",\n',
+         '    "Widths.ts",\n'
+         '    "ResourceChunkView.ts",\n'),
+        ('    "RequestConditionsDrawer.ts",\n',
+         '    "Owned.ts",\n'
+         '    "RequestConditionsDrawer.ts",\n'),
+        ('    "RequestWords.ts",\n',
+         '    "RequestWords.ts",\n'
+         '    "Told.ts",\n'),
     ],
     'third_party/devtools-frontend/src/front_end/panels/network/networkLogView.css': [
         ('  .network-log-grid.data-grid tr.selected,\n',
@@ -9540,6 +11104,83 @@ TOOLS = {
          '    flex-wrap: wrap;\n'
          '    max-height: 28px;\n'
          '    box-sizing: border-box;\n'),
+        ('    background-color: transparent;\n'
+         '  }\n'
+         '}\n',
+         '    background-color: transparent;\n'
+         '  }\n'
+         '}\n'
+         '\n'
+         '@scope to (devtools-widget > *) {\n'
+         '  .network-named {\n'
+         '    display: inline-flex;\n'
+         '    width: calc(100% - 24px);\n'
+         '    vertical-align: top;\n'
+         '    container-type: inline-size;\n'
+         '\n'
+         '    & > span {\n'
+         '      overflow: hidden;\n'
+         '      text-overflow: ellipsis;\n'
+         '      white-space: nowrap;\n'
+         '    }\n'
+         '\n'
+         '    & > :first-child {\n'
+         '      flex: 0 1 auto;\n'
+         '      min-width: 44px;\n'
+         '\n'
+         '      &.short {\n'
+         '        flex: none;\n'
+         '        min-width: 0;\n'
+         '      }\n'
+         '\n'
+         '      &.short + .network-owner {\n'
+         '        flex: 0 1 auto;\n'
+         '        max-width: none;\n'
+         '      }\n'
+         '    }\n'
+         '  }\n'
+         '\n'
+         '  td:has(.network-console-icon) .network-named {\n'
+         '    width: calc(100% - 44px);\n'
+         '  }\n'
+         '\n'
+         '  @container (width < 84px) {\n'
+         '    .network-named > .network-owner {\n'
+         '      display: none;\n'
+         '    }\n'
+         '\n'
+         '    .network-named > :first-child.short {\n'
+         '      flex: 0 1 auto;\n'
+         '    }\n'
+         '  }\n'
+         '\n'
+         '  .network-owner {\n'
+         '    flex: none;\n'
+         '    max-width: calc(100% - 60px);\n'
+         '    margin-left: 8px;\n'
+         '    color: var(--own-third);\n'
+         '  }\n'
+         '\n'
+         '  .network-owner .network-unsure {\n'
+         '    width: 11px;\n'
+         '    margin: 0 0 0 3px;\n'
+         '  }\n'
+         '\n'
+         '  .network-owner .r-glyph:not(.network-unsure) {\n'
+         '    display: inline-block;\n'
+         '    width: 13px;\n'
+         '    height: 13px;\n'
+         '    margin-right: 5px;\n'
+         '    vertical-align: -2px;\n'
+         '    background: currentcolor;\n'
+         '    mask: var(--r-glyph) center / contain no-repeat;\n'
+         '  }\n'
+         '\n'
+         '  .network-log-grid.data-grid .network-owned-row:not(.selected'
+         ', .network-error-row, .network-warning-row) .name-column {\n'
+         '    color: var(--own-second);\n'
+         '  }\n'
+         '}\n'),
     ],
     'third_party/devtools-frontend/src/front_end/core/sdk/NetworkManager.ts': [
         ('      maxPostDataSize: MAX_EAGER_POST_REQUEST_BODY_LENGTH,\n',
@@ -9562,6 +11203,32 @@ TOOLS = {
          '    "../../ui/settings:bundle",\n'
          '    "../../ui/visual_logging:bundle",\n'
          '    "../common:bundle",\n'),
+        ('    "DebuggerPlugin.ts",\n'
+         '    "Edit',
+         '    "DebuggerPlugin.ts",\n'
+         '    "Difference.ts",\n'
+         '    "Edit'),
+        ('    "FilePathScoreFunction.ts",\n'
+         '    "Filtered',
+         '    "FileList.ts",\n'
+         '    "FilePathScoreFunction.ts",\n'
+         '    "Filtered'),
+        ('    "NavigatorView.ts",\n'
+         '    "Open',
+         '    "Lines.ts",\n'
+         '    "NavigatorView.ts",\n'
+         '    "Open'),
+        ('    "PersistenceActions.ts",\n',
+         '    "Page.ts",\n'
+         '    "PersistenceActions.ts",\n'),
+        ('    "dialog.css",\n',
+         '    "dialog.css",\n'
+         '    "fileList.css",\n'),
+        ('    "../../third_party/codemirror.next:bundle",\n'
+         '    "../../ui/components/buttons',
+         '    "../../third_party/codemirror.next:bundle",\n'
+         '    "../../third_party/third-party-web:bundle",\n'
+         '    "../../ui/components/buttons'),
     ],
     'third_party/devtools-frontend/src/front_end/panels/sources/SourcesView.ts': [
         ('import {Events as UISourceCodeFrameEvents, UISourceCodeFrame} '
@@ -9598,6 +11265,24 @@ TOOLS = {
          'r && !input.isTraceApp && !input.isVertical) ?\n',
          '      nothing;\n',
          '  const bottomToolbarContent: LitTemplate = nothing;\n'),
+        ('import sourcesViewStyles from',
+         "import {Page} from './Page.js';\n"
+         'import sourcesViewStyles from'),
+        ('    <div class="sources-toolbar" jslog',
+         '    <div class="sources-toolbar" ?hidden=${Page.on && !input.s'
+         'earchTarget} jslog'),
+        ('  const bottomToolbarContent: LitTemplate = nothing;\n',
+         '  const bottomToolbarContent: LitTemplate = html`<devtools-but'
+         'ton class="toolbar-button" .iconName=${\'r-sliders\'}\n'
+         '      .variant=${Buttons.Button.Variant.TOOLBAR} title="Source'
+         's options"\n'
+         "      @click=${(event: Event) => Reading.Options.open('sources"
+         "', event.currentTarget as HTMLElement)}></devtools-button>`;\n"),
+        ("import * as VisualLogging from '../../ui/visual_logging/visual"
+         "_logging.js';\n",
+         "import * as Reading from '../../ui/reader/reader.js';\n"
+         "import * as VisualLogging from '../../ui/visual_logging/visual"
+         "_logging.js';\n"),
     ],
     'third_party/devtools-frontend/src/front_end/panels/accessibility/accessibility.ts': [
         ("import * as AccessibilityAnnouncementRecordingListView from '."
@@ -9628,6 +11313,846 @@ TOOLS = {
         ('    "../../ui/lit:bundle",\n',
          '    "../../ui/lit:bundle",\n'
          '    "../../ui/reader:bundle",\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/ui/legacy/theme_support/ThemeSupport.ts': [
+        ("    const systemPreferredTheme = window.matchMedia('(prefers-c"
+         "olor-scheme: dark)').matches ? 'dark' : 'default';\n"
+         '\n'
+         "    const useSystemPreferred = this.setting.get() === 'systemP"
+         "referred' || isForcedColorsMode;\n"
+         '    this.#themeName = useSystemPreferred ? systemPreferredThem'
+         'e : this.setting.get();\n',
+         "    const dark = isForcedColorsMode ? window.matchMedia('(pref"
+         "ers-color-scheme: dark)').matches :\n"
+         '                                      document.documentElement'
+         ".classList.contains('theme-with-dark-background');\n"
+         "    this.#themeName = dark ? 'dark' : 'default';\n"),
+        ('  #applyTheme(): void {\n',
+         '  refresh(): void {\n'
+         '    this.#applyTheme();\n'
+         '  }\n'
+         '\n'
+         '  #applyTheme(): void {\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/ui/legacy/BUILD.gn': [
+        ('    "ListWidget.ts",\n',
+         '    "ListWidget.ts",\n'
+         '    "Motion.ts",\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/ui/legacy/legacy.ts': [
+        ("import * as ListWidget from './ListWidget.js';\n",
+         "import * as ListWidget from './ListWidget.js';\n"
+         "import * as Motion from './Motion.js';\n"),
+        ('  ListWidget,\n',
+         '  ListWidget,\n'
+         '  Motion,\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/ui/legacy/TabbedPane.ts': [
+        ("import {ContextMenu} from './ContextMenu.js';\n",
+         "import {ContextMenu} from './ContextMenu.js';\n"
+         "import * as Motion from './Motion.js';\n"),
+        ('    this.suspendInvalidations();\n'
+         '    this.hideCurrentTab();\n'
+         '    this.showTab(tab);\n'
+         '    this.resumeInvalidations();\n',
+         '    const left = this.currentTab?.view.element;\n'
+         '    Motion.release(tab.view.element);\n'
+         '    const glide = Motion.glide(this.tabsElement as HTMLElement'
+         ', this.currentTab?.tabElement, tab.tabElement);\n'
+         '    this.suspendInvalidations();\n'
+         '    this.hideCurrentTab();\n'
+         '    this.showTab(tab);\n'
+         '    this.resumeInvalidations();\n'
+         '    glide?.(tab.view.element, left);\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/ui/legacy/GlassPane.ts': [
+        ("import glassPaneStyles from './glassPane.css.js';\n",
+         "import glassPaneStyles from './glassPane.css.js';\n"
+         "import * as Motion from './Motion.js';\n"),
+        ('    this.#widget.show(document.body);\n'
+         '    panes.add(this);\n'
+         '    this.positionContent();\n',
+         '    Motion.still(this.contentElement);\n'
+         '    this.#widget.show(document.body);\n'
+         '    panes.add(this);\n'
+         '    this.positionContent();\n'
+         '    Motion.open(this.contentElement, this.anchorBox);\n'),
+        ('  }\n'
+         '\n'
+         '  #onDetach(): void {\n',
+         '    if (!this.isShowing()) {\n'
+         '      Motion.leave(this.element, this.contentElement);\n'
+         '    }\n'
+         '  }\n'
+         '\n'
+         '  #onDetach(): void {\n'),
+        ('    const gutterSize = this.marginBehavior === MarginBehavior.'
+         'NO_MARGIN ? 0 : 3;\n',
+         '    const opening = Motion.still(this.contentElement);\n'
+         '    const gutterSize = this.marginBehavior === MarginBehavior.'
+         'NO_MARGIN ? 0 : 3;\n'),
+        ('    this.contentElement.positionAt(positionX, positionY, conta'
+         'iner);\n'
+         '    this.#widget.doResize();\n',
+         '    this.contentElement.positionAt(positionX, positionY, conta'
+         'iner);\n'
+         '    this.#widget.doResize();\n'
+         '    if (opening) {\n'
+         '      Motion.open(this.contentElement, this.anchorBox);\n'
+         '    }\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/ui/legacy/SplitWidget.ts': [
+        ("import * as ARIAUtils from './ARIAUtils.js';\n",
+         "import * as ARIAUtils from './ARIAUtils.js';\n"
+         "import * as Motion from './Motion.js';\n"),
+        ('    if (this.#showMode === ShowMode.BOTH) {\n'
+         '      animate = false;\n'
+         '    }\n'
+         '\n'
+         '    this.#cancelAnimation();\n',
+         '    const both = this.#showMode === ShowMode.BOTH;\n'
+         '    animate = !both && this.isShowing() && Motion.ready();\n'
+         '    if (!both) {\n'
+         '      this.#cancelAnimation();\n'
+         '      this.#arriving = this.#showMode === ShowMode.ONLY_SIDEBA'
+         'R ? this.#mainElement : this.#sidebarElement;\n'
+         '    }\n'),
+        ('    const animationTime = 50;\n',
+         '    this.#animationFrameHandle = this.contentElement.window().'
+         'requestAnimationFrame(boundAnimationFrame);\n'
+         '  }\n',
+         '    this.#animationCallback = callback || null;\n'
+         '    const one = !reverse && this.#arriving || this.#sidebarEle'
+         'ment;\n'
+         '    Motion.side(one as HTMLElement, this.#isVertical, this.#se'
+         'condIsSidebar === (one === this.#sidebarElement), reverse,\n'
+         '                () => this.#cancelAnimation());\n'
+         '  }\n'),
+        ('    this.#updateShowMode(ShowMode.BOTH);\n'
+         '    this.#updateLayout(animate);\n',
+         '    this.#updateShowMode(ShowMode.BOTH);\n'
+         '    this.#updateLayout();\n'
+         '    if (animate) {\n'
+         '      this.#animate(false);\n'
+         '    }\n'),
+        ('    if (animate) {\n'
+         '      this.#animate(false);\n'
+         '    } else {\n',
+         'SIDEBAR_SIZE_CHANGED, this.sidebarSize());\n'
+         '    }\n',
+         '    this.doResize();\n'
+         '    this.dispatchEventToListeners(Events.SIDEBAR_SIZE_CHANGED,'
+         ' this.sidebarSize());\n'),
+        ('    this.#setSidebarSizeDIP(this.#preferredSidebarSizeDIP(), B'
+         'oolean(animate));\n',
+         '    this.#setSidebarSizeDIP(this.#preferredSidebarSizeDIP());\n'),
+        ('  #updateLayout(animate?: boolean): void {\n',
+         '  #updateLayout(): void {\n'),
+        ('    this.#setSidebarSizeDIP(sizeDIP, false, true);\n',
+         '    this.#setSidebarSizeDIP(sizeDIP, true);\n'),
+        ('    this.#setSidebarSizeDIP(constrainedSizeDIP, false, true);\n',
+         '    this.#setSidebarSizeDIP(constrainedSizeDIP, true);\n'),
+        ('  #setSidebarSizeDIP(sizeDIP: number, animate: boolean, userAc'
+         'tion?: boolean): void {\n',
+         '  #setSidebarSizeDIP(sizeDIP: number, userAction?: boolean): v'
+         'oid {\n'),
+        ('  #cancelAnimation(): void {\n',
+         '  #arriving: Element|null = null;\n'
+         '\n'
+         '  #cancelAnimation(): void {\n'
+         '    Motion.still(this.#sidebarElement);\n'
+         '    Motion.still(this.#mainElement);\n'),
+        ('    } else {\n'
+         '      callback.call(this);\n'
+         '    }\n'
+         '\n'
+         '    this.#sidebarSizeDIP = -1;\n'
+         '    this.setResizable(false);\n',
+         '    } else {\n'
+         '      const only = this.#showMode === ShowMode.ONLY_MAIN ? thi'
+         's.#mainElement :\n'
+         '          this.#showMode === ShowMode.ONLY_SIDEBAR       ? thi'
+         's.#sidebarElement :\n'
+         '                                                           sha'
+         'dowToShow;\n'
+         '      callback.call(this);\n'
+         '      if (only !== shadowToShow && this.isShowing() && Motion.'
+         'ready()) {\n'
+         '        Motion.enter(shadowToShow, shadowToShow === this.#main'
+         'Element ? 1 : -1);\n'
+         '      }\n'
+         '    }\n'
+         '\n'
+         '    this.#sidebarSizeDIP = -1;\n'
+         '    this.setResizable(false);\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/console/ConsolePanel.ts': [
+        ('    this.#drawerWasMinimized = inspectorView.isDrawerMinimized'
+         '();\n'
+         '    const wrapper = wrapperViewInstance;\n',
+         '    const wrapper = wrapperViewInstance;\n'
+         '    const from = wrapper?.isShowing() ? ConsoleView.instance()'
+         '.element.getBoundingClientRect() : null;\n'),
+        ('      inspectorView.setDrawerMinimized(true);\n'
+         '    }\n'
+         '    this.#ownsConsoleView = true;\n'
+         '    this.performUpdate();\n',
+         '      inspectorView.closeDrawer();\n'
+         '    }\n'
+         '    this.#ownsConsoleView = true;\n'
+         '    this.performUpdate();\n'
+         '    if (from) {\n'
+         '      UI.Motion.carry(ConsoleView.instance().element, from);\n'
+         '    }\n'),
+        ('  #drawerWasMinimized = false;\n',
+         ''),
+        ('    this.#ownsConsoleView = false;\n'
+         '    this.performUpdate();\n'
+         '    const inspectorView',
+         '      inspectorView.setDrawerMinimized(true);\n'
+         '    }\n',
+         '    this.#ownsConsoleView = false;\n'
+         '    this.performUpdate();\n'
+         '    wrapperViewInstance?.showViewInWrapper();\n'),
+        ('      this.performUpdate();\n'
+         '      UI.InspectorView.InspectorView.instance().setDrawerMinim'
+         'ized(true);\n',
+         '      this.performUpdate();\n'
+         '      queueMicrotask(() => UI.InspectorView.InspectorView.inst'
+         'ance().closeDrawer());\n'),
+        ('  static updateContextFlavor(): void {\n',
+         "  async reach(message: Parameters<ConsoleView['reach']>[0]): P"
+         'romise<void> {\n'
+         '    await ConsoleView.instance().reach(message);\n'
+         '  }\n'
+         '\n'
+         '  static updateContextFlavor(): void {\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/ui/legacy/InspectorDrawerView.ts': [
+        ('  setMinimized(minimized: boolean): void {\n'
+         '    this.#setMinimizedInternal(minimized, this.isVisibleForEve'
+         'nts());\n',
+         '  setMinimized(_minimized: boolean): void {\n'
+         '    this.#setMinimizedInternal(false, this.isVisibleForEvents('
+         '));\n'),
+        ('    splitWidget.installResizer(this.tabbedPane.headerElement()'
+         ');\n',
+         ''),
+        ("  closeDrawer: 'Close drawer',\n",
+         "  closeDrawer: 'Close',\n"),
+    ],
+    'third_party/devtools-frontend/src/front_end/ui/legacy/InspectorView.ts': [
+        ('          InspectorView.instance().closeDrawer();\n'
+         '        } else {\n',
+         '          InspectorView.instance().closeDrawer();\n'
+         '        } else if (InspectorView.instance().tabbedPane.selecte'
+         "dTabId !== 'console') {\n"),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/timeline/TimelineFlameChartView.ts': [
+        ('            detailsSplit?.installResizer(details.headerElement'
+         '());\n',
+         ''),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/network/forward/BUILD.gn': [
+        ('  visibility = [\n'
+         '    "../../../models/*",\n',
+         '  visibility = [\n'
+         '    "../../../entrypoints/main/*",\n'
+         '    "../../../models/*",\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/ui/legacy/components/quick_open/BUILD.gn': [
+        ('    "../../../../panels/snippets/*",\n',
+         '    "../../../../entrypoints/main/*",\n'
+         '    "../../../../panels/snippets/*",\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/entrypoints/main/SimpleApp.ts': [
+        ("import * as UI from '../../ui/legacy/legacy.js';\n",
+         "import * as UI from '../../ui/legacy/legacy.js';\n"
+         '\n'
+         "import * as Find from './Find.js';\n"),
+        ('    UI.InspectorView.InspectorView.instance().show(rootView.el'
+         'ement);\n',
+         '    rootView.element.append(Find.begin());\n'
+         '    UI.InspectorView.InspectorView.instance().show(rootView.el'
+         'ement);\n'),
+        ("import * as Find from './Find.js';\n",
+         "import * as Devices from './Devices.js';\n"
+         "import * as Find from './Find.js';\n"),
+        ('    const rootView = new UI.RootView.RootView(this.#universe);'
+         '\n',
+         '    const rootView = new UI.RootView.RootView(this.#universe);'
+         '\n'
+         '    Devices.know(this.#universe);\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/sources/SearchSourcesView.ts': [
+        ("    await viewManager.showView('sources.search-sources-tab', t"
+         'rue, omitFocus);\n',
+         '      searchSourcesView.toggle(query);\n'
+         '    }\n',
+         '    void omitFocus;\n'
+         '    void viewManager;\n'
+         '    await UI.ActionRegistry.ActionRegistry.instance().getActio'
+         "n('sources.search').execute({query});\n"),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/emulation/BUILD.gn': [
+        ('    "mediaQueryInspector.css",\n',
+         '    "mediaQueryInspector.css",\n'
+         '    "stage.css",\n'),
+        ('    "AdvancedApp.ts",\n'
+         '    "DeviceModeToolbar.ts",\n',
+         '    "AdvancedApp.ts",\n'
+         '    "DeviceBar.ts",\n'
+         '    "DeviceModeToolbar.ts",\n'),
+        ('    "MediaQueryInspector.ts",\n'
+         '  ]\n',
+         '    "MediaQueryInspector.ts",\n'
+         '    "Stage.ts",\n'
+         '  ]\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/emulation/emulation.ts': [
+        ("import './DeviceModeView.js';\n",
+         "import './DeviceModeView.js';\n"
+         "import './DeviceBar.js';\n"
+         "import './Stage.js';\n"),
+        ("import * as MediaQueryInspector from './MediaQueryInspector.js"
+         "';\n",
+         "import * as MediaQueryInspector from './MediaQueryInspector.js"
+         "';\n"
+         "import * as Stage from './Stage.js';\n"),
+        ('  MediaQueryInspector,\n',
+         '  MediaQueryInspector,\n'
+         '  Stage,\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/emulation/DeviceModeView.ts': [
+        ("import deviceModeViewStyles from './deviceModeView.css.js';\n",
+         "import deviceModeViewStyles from './deviceModeView.css.js';\n"
+         "import stageStyles from './stage.css.js';\n"),
+        ('    <style>${deviceModeViewStyles}</style>\n',
+         '    <style>${deviceModeViewStyles}</style>\n'
+         '    <style>${stageStyles}</style>\n'),
+        ('    this.model.addEventListener(EmulationModel.DeviceModeModel'
+         '.Events.SCREENSHOT_COPY_FAILED, this.screenshotCopyFailed,\n'
+         '                                this);\n',
+         ''),
+        ('  private screenshotCopyFailed(): void {\n'
+         '    Snackbars.Snackbar.Snackbar.show({message: i18nString(UISt'
+         'rings.screenshotCopyFailed)});\n'
+         '  }\n'
+         '\n',
+         ''),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/emulation/DeviceModeToolbar.ts': [
+        ("import * as MobileThrottling from '../mobile_throttling/mobile"
+         "_throttling.js';\n",
+         "import * as MobileThrottling from '../mobile_throttling/mobile"
+         "_throttling.js';\n"
+         '\n'
+         "import {draw} from './DeviceBar.js';\n"),
+        ('  constructor(element?: HTMLElement, view: View = DEFAULT_VIEW'
+         ') {\n',
+         '  constructor(element?: HTMLElement, view: View = draw) {\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/models/emulation/BUILD.gn': [
+        ('    "EmulatedDevices.ts",\n',
+         '    "EmulatedDevices.ts",\n'
+         '    "NewDevices.ts",\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/models/emulation/EmulatedDevices.ts': [
+        ("import {Insets, MaxDeviceSize, MinDeviceSize} from './DeviceMo"
+         "deModel.js';\n",
+         "import {Insets, MaxDeviceSize, MinDeviceSize} from './DeviceMo"
+         "deModel.js';\n"
+         "import {current} from './NewDevices.js';\n"),
+        ('    for (const emulatedDevice of emulatedDevices) {\n',
+         '    for (const emulatedDevice of current(emulatedDevices)) {\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/emulation/mediaQueryInspector.css': [
+        ('.media-inspector-marker-label-container {\n'
+         '  position: absolute;\n',
+         '.media-inspector-marker-container {\n'
+         '  height: 14px;\n'
+         '}\n'
+         '\n'
+         '.media-inspector-marker-min-width,\n'
+         '.media-inspector-marker-min-max-width,\n'
+         '.media-inspector-marker-max-width {\n'
+         '  --own-mark: var(--own-ochre);\n'
+         '\n'
+         '  border: 0;\n'
+         '  border-radius: 4px;\n'
+         '  background: color-mix(in srgb, var(--own-mark) 42%, var(--ow'
+         'n-ground));\n'
+         '}\n'
+         '\n'
+         '.media-inspector-marker-min-max-width {\n'
+         '  --own-mark: var(--own-violet);\n'
+         '}\n'
+         '\n'
+         '.media-inspector-marker-max-width {\n'
+         '  --own-mark: var(--own-blue);\n'
+         '}\n'
+         '\n'
+         '.media-inspector-marker-inactive :is(.media-inspector-marker-m'
+         'in-width, .media-inspector-marker-min-max-width, .media-inspec'
+         'tor-marker-max-width):not(:hover) {\n'
+         '  background: color-mix(in srgb, var(--own-mark) 18%, var(--ow'
+         'n-ground));\n'
+         '}\n'
+         '\n'
+         '.media-inspector-marker:hover > * {\n'
+         '  background: color-mix(in srgb, var(--own-mark) 60%, var(--ow'
+         'n-ground));\n'
+         '}\n'
+         '\n'
+         '.media-inspector-marker-label-container {\n'
+         '  position: absolute;\n'),
+        ('  font-size: var(--sys-typescale-body4-size);\n',
+         '  font: 500 11px/14px var(--default-font-family);\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/entrypoints/inspector_main/RenderingOptions.ts': [
+        ('      title=${label}\n',
+         '      title=${subtitle}\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/ui/legacy/components/settings_ui/SettingsUI.ts': [
+        ('          aria-label=${name}\n'
+         '          .disabled=',
+         '          aria-label=${name}\n'
+         '          title=${subtitle ?? nothing}\n'
+         '          .disabled='),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/coverage/CoverageListView.ts': [
+        ("'JS (per function)'",
+         "'JS'"),
+        ("'JS (per block)'",
+         "'JS'"),
+        ('<th id="unused-size" width="100px"',
+         '<th id="unused-size" width="124px"'),
+        ('<th id="size" width="60px"',
+         '<th id="size" width="84px"'),
+        ("usageVisualization: 'Usage visualization'",
+         "usageVisualization: 'Usage'"),
+        ('<th id="bars" width="250px"',
+         '<th id="bars" width="90px"'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/coverage/CoverageView.ts': [
+        ('          text: i18nString(UIStrings.clickTheReloadButtonSToRe'
+         'loadAnd, {PH1: i18nString(UIStrings.reloadPage)}),\n',
+         ''),
+        ('        text: i18nString(UIStrings.clickTheRecordButtonSToStar'
+         't, {PH1: i18nString(UIStrings.startRecording)}),\n',
+         ''),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/sources/CoveragePlugin.ts': [
+        ('  override rightToolbarItems(): LitTemplate[] {\n'
+         '    const title',
+         '  override rightToolbarItems(): LitTemplate[] {\n'
+         '    if (!this.coverage) {\n'
+         '      return [];\n'
+         '    }\n'
+         '    const title'),
+    ],
+    'third_party/devtools-frontend/src/front_end/ui/legacy/ViewRegistration.ts': [
+        ("  STATUS_BAR = 'status-bar',\n",
+         "  STATUS_BAR = 'status-bar',\n"
+         "  LIVE_PAGE = 'live-page',\n"),
+    ],
+    'third_party/devtools-frontend/src/front_end/ui/settings/SourcesSettings.ts': [
+        ('export const textEditorBracketClosingSettingDescriptor:',
+         'export const codeTabSettingDescriptor: Common.Settings.Setting'
+         'Descriptor<boolean> = {\n'
+         "  name: 'code-tab',\n"
+         '  type: Common.Settings.SettingType.BOOLEAN,\n'
+         '  defaultValue: false,\n'
+         '  storageType: Common.Settings.SettingStorageType.SYNCED,\n'
+         '};\n'
+         '\n'
+         'export const textEditorBracketClosingSettingDescriptor:'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/sources/sources-meta.ts': [
+        ('SettingsUI.SettingUIRegistration.register(SettingsUI.SourcesSe'
+         'ttings.textEditorBracketClosingSettingDescriptor, {\n',
+         'SettingsUI.SettingUIRegistration.register(SettingsUI.SourcesSe'
+         'ttings.codeTabSettingDescriptor, {\n'
+         '  category: Common.Settings.SettingCategory.SOURCES,\n'
+         "  title: () => i18n.i18n.lockedString('Elements and Sources in"
+         " one tab'),\n"
+         '});\n'
+         '\n'
+         'SettingsUI.SettingUIRegistration.register(SettingsUI.SourcesSe'
+         'ttings.textEditorBracketClosingSettingDescriptor, {\n'),
+        ('UI.ViewManager.registerLocationResolver({\n'
+         '  name: UI.ViewManager.ViewLocationValues.NAVIGATOR_VIEW,\n',
+         'UI.ViewManager.registerLocationResolver({\n'
+         '  name: UI.ViewManager.ViewLocationValues.LIVE_PAGE,\n'
+         '  category: UI.ViewManager.ViewLocationCategory.SOURCES,\n'
+         '  async loadResolver() {\n'
+         '    const Sources = await loadSourcesModule();\n'
+         '    return Sources.SourcesPanel.SourcesPanel.instance();\n'
+         '  },\n'
+         '});\n'
+         '\n'
+         'UI.ViewManager.registerLocationResolver({\n'
+         '  name: UI.ViewManager.ViewLocationValues.NAVIGATOR_VIEW,\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/third_party/third-party-web/BUILD.gn': [
+        ('    "../../models/trace/*",\n',
+         '    "../../models/trace/*",\n'
+         '    "../../panels/sources/*",\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/sources/TabbedEditorContainer.ts': [
+        ('export interface EditorSelectedEvent {\n'
+         '  currentFile: Workspace.UISourceCode.UISourceCode;\n',
+         'export interface EditorSelectedEvent {\n'
+         '  currentFile: Workspace.UISourceCode.UISourceCode|null;\n'),
+        ('import {UISourceCodeFrame',
+         "import {Page, TAB} from './Page.js';\n"
+         'import {UISourceCodeFrame'),
+        ('  shortcuts: Array<{\n'
+         '    description',
+         '  page: {title: string, tooltip: string, widget: UI.Widget.Wid'
+         'get, switcher: HTMLElement, front: boolean}|null;\n'
+         '  shortcuts: Array<{\n'
+         '    description'),
+        ('slot="right">\n'
+         '        ${input.rightToolbarItems}\n'
+         '      </devtools-toolbar>\n',
+         'slot="right">\n'
+         '        ${input.page?.front ? input.page.switcher : input.righ'
+         'tToolbarItems}\n'
+         '      </devtools-toolbar>\n'
+         '      ${input.page ? html`\n'
+         '        <div id=${TAB}\n'
+         '             class="vbox flex-auto"\n'
+         '             label=${input.page.title}\n'
+         '             tab-tooltip=${input.page.tooltip}\n'
+         '             uncloseable\n'
+         '             ?selected=${input.page.front}>\n'
+         '             ${html`${widget(UI.Widget.WrapperWidget, {widget:'
+         ' input.page.widget})}`}\n'
+         '        </div>` : nothing}\n'),
+        ('      openTabs: [...this.#files.entries()].map(([tabId, uiSour'
+         'ceCode]) => {\n',
+         '      page: this.#page && {\n'
+         '        title: this.#page.name,\n'
+         '        tooltip: this.#page.url,\n'
+         '        widget: this.#pageWidget(this.#page),\n'
+         '        switcher: this.#page.switcher,\n'
+         '        front: this.pageInFront(),\n'
+         '      },\n'
+         '      openTabs: [...this.#files.entries()].filter(([, file]) ='
+         '> !this.#page?.owns(file)).map(([tabId, uiSourceCode]) => {\n'),
+        ('      activeTabId: this.#currentFile ? this.#tabIdForUISourceC'
+         'ode(this.#currentFile) : undefined,\n',
+         '      activeTabId: this.pageInFront() ? TAB :\n'
+         '          this.#currentFile           ? this.#tabIdForUISource'
+         'Code(this.#currentFile) :\n'
+         '                                        undefined,\n'),
+        ('  readonly #view: View;\n'
+         '  readonly #tabDelegate: EditorContainerTabDelegate;\n',
+         '  readonly #page: Page|null = Page.on ? Page.instance() : null'
+         ';\n'
+         "  #awaited = '';\n"
+         '  readonly #view: View;\n'
+         '  readonly #tabDelegate: EditorContainerTabDelegate;\n'),
+        ('    this.#reentrantShow = false;\n'
+         '\n'
+         '    this.performUpdate();\n',
+         '    this.#reentrantShow = false;\n'
+         '    this.#page?.hold(this);\n'
+         "    this.#page?.addEventListener('changed', () => this.#schedu"
+         'leUpdate());\n'
+         '\n'
+         '    this.performUpdate();\n'),
+        ('  showFile(uiSourceCode: Workspace.UISourceCode.UISourceCode):'
+         ' void {\n',
+         '  pageInFront(): boolean {\n'
+         '    return this.#page !== null && (!this.#currentFile || this.'
+         '#page.owns(this.#currentFile));\n'
+         '  }\n'
+         '\n'
+         '  #pageWidget(page: Page): UI.Widget.Widget {\n'
+         "    return (page.mode === 'sent' && this.#currentFile && this."
+         'visibleView) || page.widget;\n'
+         '  }\n'
+         '\n'
+         '  showPage(file: Workspace.UISourceCode.UISourceCode|null): vo'
+         'id {\n'
+         "    this.#awaited = '';\n"
+         '    if (file) {\n'
+         '      this.#showFile(file, false);\n'
+         '      return;\n'
+         '    }\n'
+         '    const previousView = this.#currentView;\n'
+         '    this.#removeViewListeners();\n'
+         '    this.#currentFile = null;\n'
+         '    this.#currentView = null;\n'
+         '    this.#scheduleUpdate();\n'
+         '    this.onEditorSelected?.({currentFile: null, currentView: n'
+         'ull, previousView, userGesture: true});\n'
+         '    this.#page?.moved();\n'
+         '  }\n'
+         '\n'
+         '  showFile(uiSourceCode: Workspace.UISourceCode.UISourceCode):'
+         ' void {\n'),
+        ('    this.#removeViewListeners();\n'
+         '    this.#currentFile = uiSourceCode;\n'
+         '\n'
+         '    let tabId: string;\n',
+         '    this.#removeViewListeners();\n'
+         '    this.#currentFile = uiSourceCode;\n'
+         "    this.#awaited = '';\n"
+         '    if (this.#page?.owns(uiSourceCode)) {\n'
+         '      this.#page.sent();\n'
+         '    }\n'
+         '\n'
+         '    let tabId: string;\n'),
+        ('    if (!index) {\n'
+         '      this.#showFile(uiSourceCode, false);\n'
+         '      return;\n'
+         '    }\n',
+         '    if (this.#page ? this.#awaited === uiSourceCode.canonicalS'
+         'criptId() : !index) {\n'
+         '      this.#showFile(uiSourceCode, false);\n'
+         '      return;\n'
+         '    }\n'),
+        ('    if (!this.#currentFile) {\n'
+         '      this.#showFile(uiSourceCode, false);\n'
+         '    }\n'
+         '    return tabId;\n',
+         '    if (!this.#currentFile && !this.#page) {\n'
+         '      this.#showFile(uiSourceCode, false);\n'
+         '    }\n'
+         '    return tabId;\n'),
+        ('  #removeUISourceCodes(uiSourceCodes: Workspace.UISourceCode.U'
+         'ISourceCode[]): void {\n',
+         '  #removeUISourceCodes(uiSourceCodes: Workspace.UISourceCode.U'
+         'ISourceCode[]): void {\n'
+         '    if (this.#currentFile && uiSourceCodes.includes(this.#curr'
+         'entFile) && !this.#page?.owns(this.#currentFile)) {\n'
+         '      this.#awaited = this.#currentFile.canonicalScriptId();\n'
+         '    }\n'),
+        ('      this.#currentView = null;\n'
+         '      this.#currentFile = null;\n'
+         '    }\n'
+         '    const viewSourceCode',
+         '      this.#currentView = null;\n'
+         '      this.#currentFile = null;\n'
+         '      if (this.#page && isUserGesture) {\n'
+         '        this.#page.moved();\n'
+         '        const before = this.#tabsHistory.filter(id => id !== t'
+         'abId).map(id => this.#files.get(id)).find(Boolean);\n'
+         '        if (before) {\n'
+         '          window.queueMicrotask(() => {\n'
+         '            if (!this.#currentFile && this.#tabIds.has(before)'
+         ') {\n'
+         '              this.#showFile(before, false);\n'
+         '            }\n'
+         '          });\n'
+         '        }\n'
+         '      }\n'
+         '    }\n'
+         '    const viewSourceCode'),
+        ('                          (e as CustomEvent<{isUserGesture?: b'
+         'oolean}>).detail.isUserGesture);\n'
+         '        this.#scheduleUpdate();\n'
+         '      },\n'
+         '    };\n',
+         '                          (e as CustomEvent<{isUserGesture?: b'
+         'oolean}>).detail.isUserGesture);\n'
+         '        if (!this.pageInFront()) {\n'
+         '          this.#scheduleUpdate();\n'
+         '        }\n'
+         '      },\n'
+         '    };\n'),
+        ('  #tabSelected(tabId: string, isUserGesture?: boolean): void {'
+         '\n',
+         '  #tabSelected(tabId: string, isUserGesture?: boolean): void {'
+         '\n'
+         '    if (tabId === TAB && this.#page) {\n'
+         '      if (!this.pageInFront()) {\n'
+         '        void this.#page.show(this.#page.mode);\n'
+         '      }\n'
+         '      return;\n'
+         '    }\n'),
+        ('    tabIds.forEach(id => this.#tabClosed(id, false));\n'
+         '    this.#scheduleUpdate();\n'
+         '  }\n'
+         '\n'
+         '  #editorClosedByUserAction',
+         '    tabIds.forEach(id => this.#tabClosed(id, false));\n'
+         "    if (!this.#currentFile && this.#page?.mode === 'sent') {\n"
+         '      const sent = this.#page.file();\n'
+         '      if (sent && !uiSourceCodes.includes(sent)) {\n'
+         '        this.#showFile(sent, false);\n'
+         '      }\n'
+         '    }\n'
+         '    this.#scheduleUpdate();\n'
+         '  }\n'
+         '\n'
+         '  #editorClosedByUserAction'),
+    ],
+    'third_party/devtools-frontend/src/front_end/ui/legacy/ViewManager.ts': [
+        ('export {\n'
+         '  getLocalizedViewLocationCategory,\n'
+         '  getRegisteredLocationResolvers,\n',
+         'export {\n'
+         '  getLocalizedViewLocationCategory,\n'
+         '  getRegisteredLocationResolvers,\n'
+         '  getRegisteredViewExtensions,\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/ui/legacy/components/source_frame/SourceFrame.ts': [
+        ('    } else if (this.prettyInternal) {\n'
+         '      formatNumber = (lineNumber: number, state: CodeMirror.Ed'
+         'itorState) => {\n',
+         "        return '-';\n"
+         '      };\n'
+         '    }\n',
+         '    }\n'),
+        ('      } else {\n'
+         '        this.#sourcePositionText = i18nString(UIStrings.lineSC'
+         'olumnS, {PH1: location[0] + 1, PH2: location[1] + 1});\n',
+         '      } else {\n'
+         '        this.#sourcePositionText = i18nString(UIStrings.lineSC'
+         'olumnS, {PH1: lineNumber + 1, PH2: columnNumber + 1}) +\n'
+         '            (this.prettyInternal ? `, in the original ${locati'
+         "on[0] + 1}:${location[1] + 1}` : '');\n"),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/sources/GoToLineQuickOpen.ts': [
+        ('    sourceFrame.revealPosition({lineNumber: position.line - 1,'
+         ' columnNumber: position.column - 1});\n',
+         '    sourceFrame.revealPosition(\n'
+         '        sourceFrame.pretty && position.column < 1 ?\n'
+         '            sourceFrame.editorLocationToUILocation(\n'
+         '                Math.min(position.line, sourceFrame.textEditor'
+         '.state.doc.lines) - 1, 0) :\n'
+         '            {lineNumber: position.line - 1, columnNumber: posi'
+         'tion.column - 1});\n'),
+        ('sourceFrame.editorLocationToUILocation(editorState.doc.lines -'
+         ' 1).lineNumber + 1;',
+         'editorState.doc.lines;'),
+    ],
+    'third_party/devtools-frontend/src/front_end/ui/components/adorners/adorner.css': [
+        ('  height: var(--sys-size-7);\n'
+         '  line-height: 13px;\n'
+         '  padding: 0 var(--sys-size-4);\n'
+         '  font-size: var(--override-adorner-font-size, 8.5px);\n'
+         '  color: var(--override-adorner-text-color, var(--sys-color-pr'
+         'imary));\n'
+         '  background-color: var(--override-adorner-background-color, v'
+         'ar(--sys-color-cdt-base-container));\n'
+         '  border: var(--sys-size-1) solid var(--override-adorner-borde'
+         'r-color, var(--sys-color-tonal-outline));\n'
+         '  border-radius: 10px;\n',
+         '  height: 16px;\n'
+         '  padding: 0 5px;\n'
+         '  font: 500 11px/16px var(--default-font-family);\n'
+         '  color: var(--override-adorner-text-color, var(--own-second))'
+         ';\n'
+         '  background-color: var(--override-adorner-background-color, v'
+         'ar(--own-soft));\n'
+         '  border-radius: 5px;\n'),
+        ('  border: var(--sys-size-1) solid var(--override-adorner-activ'
+         'e-background-color, var(--sys-color-primary));\n'
+         '\n',
+         ''),
+        ('::slotted(*) {\n'
+         '  height: 10px;\n'
+         '}',
+         '::slotted(*) {\n'
+         '  height: 16px;\n'
+         '}'),
+    ],
+    'third_party/devtools-frontend/src/v8/include/js_protocol.pdl': [
+        ('  command pause\n',
+         '  command pause\n'
+         '\n'
+         '  experimental command setCourseRecording\n'
+         '    parameters\n'
+         '      boolean enabled\n'),
+        ('      experimental optional StackTraceId parentId\n',
+         '      experimental optional StackTraceId parentId\n'
+         '      experimental optional string course\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/models/har/Log.ts': [
+        ('        exportedInitiator.stack = initiator.stack;\n',
+         '        exportedInitiator.stack =\n'
+         '            JSON.parse(JSON.stringify(initiator.stack, (name, '
+         "value) => name === 'course' ? undefined : value));\n"),
+    ],
+    'third_party/devtools-frontend/src/front_end/models/logs/NetworkLog.ts': [
+        ('        if (initiator.stack?.callFrames?.length) {\n',
+         '        if (type === SDK.NetworkRequest.InitiatorType.SCRIPT &'
+         '& initiator.stack) {\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/elements/elements-meta.ts': [
+        ('    return Elements.EventListenersWidget.EventListenersWidget.'
+         'instance();\n',
+         '    return Elements.EventListenersWidget.EventListenersWidget.'
+         'instance();\n'
+         '  },\n'
+         '});\n'
+         '\n'
+         'UI.ViewManager.registerViewExtension({\n'
+         '  location: UI.ViewManager.ViewLocationValues.ELEMENTS_SIDEBAR'
+         ',\n'
+         "  id: 'elements.mutations',\n"
+         "  commandPrompt: () => i18n.i18n.lockedString('Show Mutations'"
+         '),\n'
+         "  title: () => i18n.i18n.lockedString('Mutations'),\n"
+         '  order: 6,\n'
+         '  persistence: UI.ViewManager.ViewPersistence.PERMANENT,\n'
+         '  async loadView() {\n'
+         '    const Elements = await loadElementsModule();\n'
+         '    return new Elements.Mutations.Mutations();\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/panels/elements/elements.ts': [
+        ("import * as ComputedStyleWidget from './ComputedStyleWidget.js"
+         "';\n",
+         "import * as Mutations from './Mutations.js';\n"
+         "import * as ComputedStyleWidget from './ComputedStyleWidget.js"
+         "';\n"),
+        ('  AccessibilityTreeUtils,\n',
+         '  Mutations,\n'
+         '  AccessibilityTreeUtils,\n'),
+    ],
+    'third_party/devtools-frontend/src/front_end/core/sdk/DebuggerModel.ts': [
+        ('  static async modelForDebuggerId(debuggerId: string): Promise'
+         '<DebuggerModel|null> {\n',
+         '  static secret = false;\n'
+         '\n'
+         '  static async modelForDebuggerId(debuggerId: string): Promise'
+         '<DebuggerModel|null> {\n'),
+        ('    return this.agent.invoke_setAsyncCallStackDepth({maxDepth}'
+         ');\n',
+         '    void this.agent.invoke_setCourseRecording({enabled}).then('
+         'answer => {\n'
+         '      DebuggerModel.secret ||= /private/.test(String(answer.ge'
+         'tError()));\n'
+         '    });\n'
+         '    return this.agent.invoke_setAsyncCallStackDepth({maxDepth}'
+         ');\n'),
+    ],
+    'third_party/devtools-frontend/src/third_party/blink/public/devtools_protocol/domains/DOM.pdl': [
+        ('      optional Runtime.StackTrace creation\n'
+         '\n',
+         '      optional Runtime.StackTrace creation\n'
+         '\n'
+         '  experimental type NodeChange extends object\n'
+         '    properties\n'
+         '      string kind\n'
+         '      string name\n'
+         '      optional string before\n'
+         '      optional string after\n'
+         '      optional boolean partial\n'
+         '      number age\n'
+         '      optional string stack\n'
+         '\n'
+         '  experimental command getLastChanges\n'
+         '    parameters\n'
+         '      NodeId nodeId\n'
+         '    returns\n'
+         '      array of NodeChange changes\n'
+         '\n'),
     ],
 }
 
@@ -9854,7 +12379,1699 @@ CALLS = {
     ],
 }
 
-for files in (MORE, TOOLS, GLASS, CALLS):
+COURSE = {
+    'v8/BUILD.gn': [
+        ('    "src/debug/debug-coverage.h",\n',
+         '    "src/debug/course.h",\n'
+         '    "src/debug/debug-coverage.h",\n'),
+        ('    "src/debug/debug-coverage.cc",\n',
+         '    "src/debug/course.cc",\n'
+         '    "src/debug/debug-coverage.cc",\n'),
+    ],
+    'v8/include/js_protocol.pdl': [
+        ('  command pause\n',
+         '  command pause\n'
+         '\n'
+         '  experimental command setCourseRecording\n'
+         '    parameters\n'
+         '      boolean enabled\n'),
+        ('      experimental optional StackTraceId parentId\n',
+         '      experimental optional StackTraceId parentId\n'
+         '      experimental optional string course\n'),
+    ],
+    'v8/include/v8-inspector.h': [
+        ('  virtual void allAsyncTasksCanceled() = 0;\n',
+         '  virtual void allAsyncTasksCanceled() = 0;\n'
+         '  virtual bool courseRecorded() = 0;\n'
+         '  virtual void courseNote(const char* text, bool begin) = 0;\n'),
+    ],
+    'v8/src/execution/isolate.cc': [
+        ('  initialized_from_snapshot_ = !create_heap_objects;\n',
+         '  initialized_from_snapshot_ = !create_heap_objects;\n'
+         '  if (v8_flags.course) Course::Turn(this, true);\n'),
+    ],
+    'v8/src/execution/isolate.h': [
+        ('#include "src/common/ptr-compr.h"\n',
+         '#include "src/debug/course.h"\n'
+         '#include "src/common/ptr-compr.h"\n'),
+        ('  bool allow_atomics_wait() { return allow_atomics_wait_; }\n',
+         '  bool allow_atomics_wait() { return allow_atomics_wait_; }\n'
+         '  CourseState* course_state() { return &course_state_; }\n'),
+        ('  bool allow_atomics_wait_ = true;\n',
+         '  bool allow_atomics_wait_ = true;\n'
+         '  CourseState course_state_;\n'),
+    ],
+    'v8/src/flags/flag-definitions.h': [
+        ('DEFINE_BOOL(trace, false, "trace javascript function calls")\n',
+         'DEFINE_BOOL(trace, false, "trace javascript function calls")\n'
+         'DEFINE_BOOL(course, false, "write down what runs from the star'
+         't")\n'),
+    ],
+    'v8/src/roots/roots.h': [
+        ('  V(WeakArrayList, detached_contexts, DetachedContexts)       '
+         '               \\\n',
+         '  V(WeakArrayList, detached_contexts, DetachedContexts)       '
+         '               \\\n'
+         '  V(FixedArray, course_values, CourseValues)                  '
+         '               \\\n'
+         '  V(FixedArray, course_objects, CourseObjects)                '
+         '               \\\n'),
+    ],
+    'v8/src/codegen/compiler.cc': [
+        ('        !isolate->requires_bytecode_for_code_coverage();\n',
+         '        !isolate->requires_bytecode_for_code_coverage() &&\n'
+         '        !isolate->course_state()->on;\n'),
+        ('      !isolate->requires_bytecode_for_code_coverage();\n',
+         '      !isolate->requires_bytecode_for_code_coverage() &&\n'
+         '        !isolate->course_state()->on;\n'),
+    ],
+    'v8/src/codegen/external-reference.cc': [
+        ('#include "src/codegen/external-reference.h"\n',
+         '#include "src/codegen/external-reference.h"\n'
+         '\n'
+         '#include "src/debug/course.h"\n'),
+        ('ExternalReference ExternalReference::address_of_log_or_trace_o'
+         'sr() {\n',
+         'ExternalReference ExternalReference::address_of_course_state(\n'
+         '    Isolate* isolate) {\n'
+         '  return ExternalReference(\n'
+         '      reinterpret_cast<Address>(isolate->course_state()));\n'
+         '}\n'
+         '\n'
+         'FUNCTION_REFERENCE(course_slow_function, Course::Slow)\n'
+         '\n'
+         'ExternalReference ExternalReference::address_of_log_or_trace_o'
+         'sr() {\n'),
+    ],
+    'v8/src/codegen/external-reference.h': [
+        ('  V(address_of_jslimit, "StackGuard::address_of_jslimit()")   '
+         '                 \\\n',
+         '  V(address_of_course_state, "course state")                  '
+         '                 \\\n'
+         '  V(address_of_jslimit, "StackGuard::address_of_jslimit()")   '
+         '                 \\\n'),
+        ('  V(address_of_builtin_subclassing_flag, "v8_flags.builtin_sub'
+         'classing")       \\\n',
+         '  V(course_slow_function, "course slow")                      '
+         '                 \\\n'
+         '  V(address_of_builtin_subclassing_flag, "v8_flags.builtin_sub'
+         'classing")       \\\n'),
+    ],
+    'v8/src/maglev/maglev-graph-builder.cc': [
+        ('ReduceResult MaglevGraphBuilder::VisitIntrinsicAsyncFunctionEn'
+         'ter(\n',
+         'ReduceResult MaglevGraphBuilder::VisitIntrinsicCourseMark(\n'
+         '    interpreter::RegisterList args) {\n'
+         '  ValueNode* a0;\n'
+         '  GET_VALUE_OR_ABORT(a0, GetTaggedValue(args[0]));\n'
+         '  SetAccumulator(BuildCallBuiltin<Builtin::kCourseMark>({a0}))'
+         ';\n'
+         '  return ReduceResult::Done();\n'
+         '}\n'
+         '\n'
+         'ReduceResult MaglevGraphBuilder::VisitIntrinsicCourseEnter(\n'
+         '    interpreter::RegisterList args) {\n'
+         '  ValueNode* a0;\n'
+         '  GET_VALUE_OR_ABORT(a0, GetTaggedValue(args[0]));\n'
+         '  ValueNode* a1;\n'
+         '  GET_VALUE_OR_ABORT(a1, GetTaggedValue(args[1]));\n'
+         '  ValueNode* a2;\n'
+         '  GET_VALUE_OR_ABORT(a2, GetTaggedValue(args[2]));\n'
+         '  ValueNode* a3;\n'
+         '  GET_VALUE_OR_ABORT(a3, GetTaggedValue(args[3]));\n'
+         '  SetAccumulator(BuildCallBuiltin<Builtin::kCourseEnter>({a0, '
+         'a1, a2, a3}));\n'
+         '  return ReduceResult::Done();\n'
+         '}\n'
+         '\n'
+         'ReduceResult MaglevGraphBuilder::VisitIntrinsicAsyncFunctionEn'
+         'ter(\n'),
+    ],
+    'v8/src/debug/debug-evaluate.cc': [
+        ('  V(AsyncFunctionEnter)               \\\n',
+         '  V(CourseMark)                       \\\n'
+         '  V(CourseEnter)                      \\\n'
+         '  V(AsyncFunctionEnter)               \\\n'),
+    ],
+    'v8/src/debug/debug-interface.cc': [
+        ('#include "src/debug/debug-coverage.h"\n',
+         '#include "src/debug/course.h"\n'
+         '#include "src/debug/debug-coverage.h"\n'),
+        ('  return (IsSmi(value)) ? i::Smi::ToInt(value) : 0;\n',
+         '  return (IsSmi(value)) ? i::Smi::ToInt(value) : 0;\n'
+         '}\n'
+         '\n'
+         'void CourseTurn(Isolate* isolate, bool on) {\n'
+         '  i::Course::Turn(reinterpret_cast<i::Isolate*>(isolate), on);'
+         '\n'
+         '}\n'
+         '\n'
+         'bool CourseOn(Isolate* isolate) {\n'
+         '  return reinterpret_cast<i::Isolate*>(isolate)->course_state('
+         ')->on;\n'
+         '}\n'
+         '\n'
+         'uint32_t CourseAt(Isolate* isolate) {\n'
+         '  return reinterpret_cast<i::Isolate*>(isolate)->course_state('
+         ')->at;\n'
+         '}\n'
+         '\n'
+         'uint32_t CourseSize(Isolate* isolate) {\n'
+         '  return reinterpret_cast<i::Isolate*>(isolate)->course_state('
+         ')->mask + 1;\n'
+         '}\n'
+         '\n'
+         'void CourseFresh(Isolate* isolate) {\n'
+         '  i::Course::Fresh(reinterpret_cast<i::Isolate*>(isolate));\n'
+         '}\n'
+         '\n'
+         'void CourseNote(Isolate* isolate, const char* text, bool begin'
+         ') {\n'
+         '  i::Course::Note(reinterpret_cast<i::Isolate*>(isolate), text'
+         ', begin);\n'
+         '}\n'
+         '\n'
+         'int CourseStart(Local<StackFrame> frame) {\n'
+         '  auto info = Utils::OpenDirectHandle(*frame);\n'
+         '  i::Tagged<i::Object> shared = info->shared_or_script();\n'
+         '  if (!i::IsSharedFunctionInfo(shared)) return -1;\n'
+         '  return i::Cast<i::SharedFunctionInfo>(shared)->StartPosition'
+         '();\n'
+         '}\n'
+         '\n'
+         'std::string CourseOf(Isolate* isolate, uint32_t at,\n'
+         '                     const std::vector<std::pair<int, int>>& f'
+         'rames) {\n'
+         '  return i::Course::Of(reinterpret_cast<i::Isolate*>(isolate),'
+         ' at, frames);\n'),
+    ],
+    'v8/src/debug/debug-interface.h': [
+        ('#include <span>\n',
+         '#include <string>\n'
+         '#include <utility>\n'
+         '#include <vector>\n'
+         '#include <span>\n'),
+        ('namespace debug {\n',
+         'namespace debug {\n'
+         '\n'
+         'V8_EXPORT_PRIVATE void CourseTurn(Isolate* isolate, bool on);\n'
+         'V8_EXPORT_PRIVATE bool CourseOn(Isolate* isolate);\n'
+         'V8_EXPORT_PRIVATE uint32_t CourseAt(Isolate* isolate);\n'
+         'V8_EXPORT_PRIVATE uint32_t CourseSize(Isolate* isolate);\n'
+         'V8_EXPORT_PRIVATE void CourseFresh(Isolate* isolate);\n'
+         'V8_EXPORT_PRIVATE void CourseNote(Isolate* isolate, const char'
+         '* text,\n'
+         '                                  bool begin);\n'
+         'V8_EXPORT_PRIVATE int CourseStart(Local<StackFrame> frame);\n'
+         'V8_EXPORT_PRIVATE std::string CourseOf(\n'
+         '    Isolate* isolate, uint32_t at,\n'
+         '    const std::vector<std::pair<int, int>>& frames);\n'),
+    ],
+    'v8/src/builtins/builtins-definitions.h': [
+        ('  TFS(AsyncFunctionReject, NeedsContext{true}, kAsyncFunctionO'
+         'bject, kReason)  \\\n',
+         '  TFS(CourseMark, NeedsContext{true}, kEvent) \\\n'
+         '  TFS(CourseEnter, NeedsContext{true}, kEvent, kFirst, kSecond'
+         ', kThird) \\\n'
+         '  TFS(AsyncFunctionReject, NeedsContext{true}, kAsyncFunctionO'
+         'bject, kReason)  \\\n'),
+    ],
+    'v8/src/builtins/builtins-internal-gen.cc': [
+        ('#include "src/execution/frame-constants.h"\n',
+         '#include "src/debug/course.h"\n'
+         '#include "src/execution/frame-constants.h"\n'),
+        ('TF_BUILTIN(CopyDataProperties, SetOrCopyDataPropertiesAssemble'
+         'r) {\n',
+         'class CourseAssembler : public CodeStubAssembler {\n'
+         ' public:\n'
+         '  explicit CourseAssembler(compiler::CodeAssemblerState* state'
+         ')\n'
+         '      : CodeStubAssembler(state) {}\n'
+         '\n'
+         '  TNode<RawPtrT> State() {\n'
+         '    return ReinterpretCast<RawPtrT>(ExternalConstant(\n'
+         '        ExternalReference::address_of_course_state(isolate()))'
+         ');\n'
+         '  }\n'
+         '\n'
+         '  TNode<Uint32T> Get(TNode<RawPtrT> state, int offset) {\n'
+         '    return Load<Uint32T>(state, IntPtrConstant(offset));\n'
+         '  }\n'
+         '\n'
+         '  void Set(TNode<RawPtrT> state, int offset, TNode<Word32T> va'
+         'lue) {\n'
+         '    StoreNoWriteBarrier(MachineRepresentation::kWord32, state,'
+         '\n'
+         '                        IntPtrConstant(offset), value);\n'
+         '  }\n'
+         '\n'
+         '  void Slow() {\n'
+         '    CallCFunction(\n'
+         '        ExternalConstant(ExternalReference::course_slow_functi'
+         'on()), {},\n'
+         '        std::make_pair(MachineType::Pointer(),\n'
+         '                       ExternalConstant(\n'
+         '                           ExternalReference::isolate_address('
+         '))));\n'
+         '  }\n'
+         '\n'
+         '  TNode<IntPtrT> Next(TNode<RawPtrT> state, TNode<HeapNumber> '
+         'event,\n'
+         '                      Label* none) {\n'
+         '    Label counting(this, Label::kDeferred), writing(this);\n'
+         '    Branch(Word32Equal(Get(state, offsetof(CourseState, level)'
+         '),\n'
+         '                       Int32Constant(0)),\n'
+         '           &counting, &writing);\n'
+         '    BIND(&counting);\n'
+         '    {\n'
+         '      TNode<Word32T> next = Int32Add(\n'
+         '          Signed(Get(state, offsetof(CourseState, skipped))), '
+         'Int32Constant(1));\n'
+         '      Set(state, offsetof(CourseState, skipped), next);\n'
+         '      GotoIf(Word32NotEqual(\n'
+         '                 Word32And(next, Get(state, offsetof(CourseSta'
+         'te, mask))),\n'
+         '                 Int32Constant(0)),\n'
+         '             none);\n'
+         '      Slow();\n'
+         '      Goto(none);\n'
+         '    }\n'
+         '    BIND(&writing);\n'
+         '    TNode<Uint32T> at = Get(state, offsetof(CourseState, at));'
+         '\n'
+         '    TNode<IntPtrT> place = Signed(ChangeUint32ToWord(\n'
+         '        Word32And(at, Get(state, offsetof(CourseState, mask)))'
+         '));\n'
+         '    TNode<RawPtrT> ring =\n'
+         '        Load<RawPtrT>(state, IntPtrConstant(offsetof(CourseSta'
+         'te, ring)));\n'
+         '    TNode<IntPtrT> offset = WordShl(place, IntPtrConstant(4));'
+         '\n'
+         '    StoreNoWriteBarrier(MachineRepresentation::kFloat64, ring,'
+         ' offset,\n'
+         '                        LoadHeapNumberValue(event));\n'
+         '    return place;\n'
+         '  }\n'
+         '\n'
+         '  void Word(TNode<RawPtrT> state, TNode<IntPtrT> place, int wh'
+         'ich,\n'
+         '            TNode<Word32T> value) {\n'
+         '    TNode<RawPtrT> ring =\n'
+         '        Load<RawPtrT>(state, IntPtrConstant(offsetof(CourseSta'
+         'te, ring)));\n'
+         '    StoreNoWriteBarrier(\n'
+         '        MachineRepresentation::kWord32, ring,\n'
+         '        IntPtrAdd(WordShl(place, IntPtrConstant(4)), IntPtrCon'
+         'stant(4 * which)),\n'
+         '        value);\n'
+         '  }\n'
+         '\n'
+         '  void Done(TNode<RawPtrT> state) {\n'
+         '    Label turn(this, Label::kDeferred), end(this);\n'
+         '    TNode<Word32T> next =\n'
+         '        Int32Add(Signed(Get(state, offsetof(CourseState, at)))'
+         ', Int32Constant(1));\n'
+         '    Set(state, offsetof(CourseState, at), next);\n'
+         '    Branch(Word32Equal(\n'
+         '               Word32And(next, Get(state, offsetof(CourseState'
+         ', mask))),\n'
+         '               Int32Constant(0)),\n'
+         '           &turn, &end);\n'
+         '    BIND(&turn);\n'
+         '    Slow();\n'
+         '    Goto(&end);\n'
+         '    BIND(&end);\n'
+         '  }\n'
+         '\n'
+         '  void Weigh(TNode<RawPtrT> state, TNode<Uint32T> length, Labe'
+         'l* fits,\n'
+         '             Label* tall) {\n'
+         '    Label heavy(this, Label::kDeferred), full(this, Label::kDe'
+         'ferred),\n'
+         '        room(this);\n'
+         '    Branch(Uint32GreaterThan(length, Uint32Constant(Course::kS'
+         'omeText)), &heavy,\n'
+         '           fits);\n'
+         '    BIND(&heavy);\n'
+         '    GotoIf(Uint32GreaterThan(length, Uint32Constant(Course::kL'
+         'ongText)), tall);\n'
+         '    TNode<Word32T> sum = Int32Add(\n'
+         '        Signed(Get(state, offsetof(CourseState, text))), Signe'
+         'd(length));\n'
+         '    Set(state, offsetof(CourseState, text), sum);\n'
+         '    Branch(Uint32GreaterThan(UncheckedCast<Uint32T>(sum), Uint'
+         '32Constant(Course::kTextLimit)),\n'
+         '           &full, &room);\n'
+         '    BIND(&full);\n'
+         '    Slow();\n'
+         '    Goto(&room);\n'
+         '    BIND(&room);\n'
+         '    Goto(fits);\n'
+         '  }\n'
+         '\n'
+         '  TNode<Object> Inner(TNode<RawPtrT> state, TNode<Object> valu'
+         'e) {\n'
+         '    TVARIABLE(Object, one, value);\n'
+         '    Label put(this, &one), heap(this);\n'
+         '    Branch(TaggedIsSmi(value), &put, &heap);\n'
+         '    BIND(&heap);\n'
+         '    {\n'
+         '      TNode<Map> its = LoadMap(CAST(value));\n'
+         '      Label number(this), other(this), text(this), tall(this),'
+         ' shape(this);\n'
+         '      Branch(IsHeapNumberMap(its), &number, &other);\n'
+         '      BIND(&number);\n'
+         '      one = AllocateHeapNumberWithValue(LoadHeapNumberValue(CA'
+         'ST(value)));\n'
+         '      Goto(&put);\n'
+         '      BIND(&other);\n'
+         '      TNode<Uint16T> type = LoadMapInstanceType(its);\n'
+         '      GotoIf(IsStringInstanceType(type), &text);\n'
+         '      Branch(IsJSReceiverInstanceType(type), &shape, &put);\n'
+         '      BIND(&text);\n'
+         '      Weigh(state, LoadStringLengthAsWord32(CAST(value)), &put'
+         ', &tall);\n'
+         '      BIND(&tall);\n'
+         '      one = its;\n'
+         '      Goto(&put);\n'
+         '      BIND(&shape);\n'
+         '      one = its;\n'
+         '      GotoIfNot(IsJSFunctionInstanceType(type), &put);\n'
+         '      one = LoadJSFunctionSharedFunctionInfo(CAST(value));\n'
+         '      Goto(&put);\n'
+         '    }\n'
+         '    BIND(&put);\n'
+         '    return one.value();\n'
+         '  }\n'
+         '\n'
+         '  TNode<IntPtrT> Block(TNode<RawPtrT> state, TNode<FixedArray>'
+         ' copies,\n'
+         '                       TNode<Map> map, TVariable<Object>* resu'
+         'lt) {\n'
+         '    TNode<Uint32T> at = Get(state, offsetof(CourseState, copie'
+         's));\n'
+         '    Set(state, offsetof(CourseState, copies),\n'
+         '        Int32Add(Signed(at), Int32Constant(1)));\n'
+         '    TNode<IntPtrT> index = WordShl(\n'
+         '        Signed(ChangeUint32ToWord(Word32And(\n'
+         '            at, Uint32Constant((1 << Course::kCopyBits) - 1)))'
+         '),\n'
+         '        IntPtrConstant(3));\n'
+         '    StoreFixedArrayElement(copies, index, map, UPDATE_WRITE_BA'
+         'RRIER, 0,\n'
+         '                           CheckBounds::kDebugOnly);\n'
+         '    *result = SmiFromInt32(Signed(Word32And(at, Int32Constant('
+         '0x3fffffff))));\n'
+         '    return index;\n'
+         '  }\n'
+         '\n'
+         '  TNode<Uint32T> Keep(TNode<RawPtrT> state, TNode<IntPtrT> slo'
+         't, int which,\n'
+         '                      TNode<Object> value) {\n'
+         '    TVARIABLE(Object, result, value);\n'
+         '    TVARIABLE(Uint32T, tag, Uint32Constant(0));\n'
+         '    Label done(this, {&result, &tag}), list(this), heap(this),'
+         ' receiver(this),\n'
+         '        text(this), tall(this), function(this);\n'
+         '    GotoIf(TaggedIsSmi(value), &done);\n'
+         '    TNode<Map> map = LoadMap(CAST(value));\n'
+         '    TNode<Uint16T> type = LoadMapInstanceType(map);\n'
+         '    GotoIf(IsStringInstanceType(type), &text);\n'
+         '    Branch(IsJSReceiverInstanceType(type), &receiver, &done);\n'
+         '    BIND(&text);\n'
+         '    Weigh(state, LoadStringLengthAsWord32(CAST(value)), &done,'
+         ' &tall);\n'
+         '    BIND(&tall);\n'
+         '    result = SmiFromUint32(LoadStringLengthAsWord32(CAST(value'
+         ')));\n'
+         '    tag = Uint32Constant(3);\n'
+         '    Goto(&done);\n'
+         '    BIND(&receiver);\n'
+         '    TNode<FixedArray> copies =\n'
+         '        CAST(compiler::CodeAssembler::LoadRoot(RootIndex::kCou'
+         'rseObjects));\n'
+         '    GotoIf(InstanceTypeEqual(type, JS_ARRAY_TYPE), &list);\n'
+         '    GotoIf(IsJSFunctionInstanceType(type), &function);\n'
+         '    result = map;\n'
+         '    GotoIfNot(InstanceTypeEqual(type, JS_OBJECT_TYPE), &done);'
+         '\n'
+         '    GotoIf(IsDictionaryMap(map), &done);\n'
+         '    {\n'
+         '      TNode<JSObject> object = CAST(value);\n'
+         '      tag = Uint32Constant(1);\n'
+         '      TNode<IntPtrT> index = Block(state, copies, map, &result'
+         ');\n'
+         '      TNode<IntPtrT> first = LoadMapInobjectPropertiesStartInW'
+         'ords(map);\n'
+         '      TNode<IntPtrT> end = LoadMapInstanceSizeInWords(map);\n'
+         '      for (int k = 0; k < Course::kCopyFields; ++k) {\n'
+         '        TNode<IntPtrT> field = IntPtrAdd(first, IntPtrConstant'
+         '(k));\n'
+         '        GotoIfNot(IntPtrLessThan(field, end), &done);\n'
+         '        StoreFixedArrayElement(\n'
+         '            copies, IntPtrAdd(index, IntPtrConstant(1 + k)),\n'
+         '            Inner(state, LoadObjectField(object, TimesTaggedSi'
+         'ze(field))),\n'
+         '            UPDATE_WRITE_BARRIER, 0, CheckBounds::kDebugOnly);'
+         '\n'
+         '      }\n'
+         '      Goto(&done);\n'
+         '    }\n'
+         '    BIND(&function);\n'
+         '    result = LoadJSFunctionSharedFunctionInfo(CAST(value));\n'
+         '    Goto(&done);\n'
+         '    BIND(&list);\n'
+         '    {\n'
+         '      TNode<JSArray> array = CAST(value);\n'
+         '      tag = Uint32Constant(1);\n'
+         '      TNode<IntPtrT> index = Block(state, copies, map, &result'
+         ');\n'
+         '      StoreFixedArrayElement(\n'
+         '          copies, IntPtrAdd(index, IntPtrConstant(Course::kCop'
+         'ySlots - 1)),\n'
+         '          LoadJSArrayLength(array), UPDATE_WRITE_BARRIER, 0,\n'
+         '          CheckBounds::kDebugOnly);\n'
+         '      TNode<Int32T> kind = LoadMapElementsKind(map);\n'
+         '      TNode<FixedArrayBase> elements = LoadElements(array);\n'
+         '      Label plain(this);\n'
+         '      TNode<BoolT> fast = Int32LessThanOrEqual(\n'
+         '          kind, Int32Constant(LAST_FAST_ELEMENTS_KIND));\n'
+         '      for (int k = 0; k < Course::kCopyFields; ++k) {\n'
+         '        StoreFixedArrayElement(copies, IntPtrAdd(index, IntPtr'
+         'Constant(1 + k)),\n'
+         '                               TheHoleConstant(), SKIP_WRITE_B'
+         'ARRIER, 0,\n'
+         '                               CheckBounds::kDebugOnly);\n'
+         '      }\n'
+         '      GotoIfNot(fast, &done);\n'
+         '      GotoIfNot(TaggedIsSmi(LoadJSArrayLength(array)), &done);'
+         '\n'
+         '      TNode<IntPtrT> length =\n'
+         '          SmiUntag(CAST(LoadJSArrayLength(array)));\n'
+         '      for (int k = 0; k < Course::kCopyFields; ++k) {\n'
+         '        GotoIfNot(IntPtrLessThan(IntPtrConstant(k), length), &'
+         'done);\n'
+         '        Label hole(this), next(this);\n'
+         '        TNode<Object> element = LoadFixedArrayBaseElementAsTag'
+         'ged(\n'
+         '            elements, IntPtrConstant(k), kind, &done, &hole);\n'
+         '        StoreFixedArrayElement(copies,\n'
+         '                               IntPtrAdd(index, IntPtrConstant'
+         '(1 + k)),\n'
+         '                               Inner(state, element), UPDATE_W'
+         'RITE_BARRIER, 0,\n'
+         '                               CheckBounds::kDebugOnly);\n'
+         '        Goto(&next);\n'
+         '        BIND(&hole);\n'
+         '        Goto(&next);\n'
+         '        BIND(&next);\n'
+         '      }\n'
+         '      Goto(&done);\n'
+         '    }\n'
+         '    BIND(&done);\n'
+         '    TNode<FixedArray> values =\n'
+         '        CAST(compiler::CodeAssembler::LoadRoot(RootIndex::kCou'
+         'rseValues));\n'
+         '    StoreFixedArrayElement(\n'
+         '        values,\n'
+         '        IntPtrAdd(slot, IntPtrConstant(which)),\n'
+         '        result.value(), UPDATE_WRITE_BARRIER, 0, CheckBounds::'
+         'kDebugOnly);\n'
+         '    return UncheckedCast<Uint32T>(\n'
+         '        Word32Shl(tag.value(), Uint32Constant(2 * which)));\n'
+         '  }\n'
+         '};\n'
+         '\n'
+         'TF_BUILTIN(CourseMark, CourseAssembler) {\n'
+         '  TNode<RawPtrT> state = State();\n'
+         '  Label none(this);\n'
+         '  Next(state, Parameter<HeapNumber>(Descriptor::kEvent), &none'
+         ');\n'
+         '  Done(state);\n'
+         '  Goto(&none);\n'
+         '  BIND(&none);\n'
+         '  Return(UndefinedConstant());\n'
+         '}\n'
+         '\n'
+         'TF_BUILTIN(CourseEnter, CourseAssembler) {\n'
+         '  TNode<RawPtrT> state = State();\n'
+         '  Label none(this), names(this), end(this);\n'
+         '  TNode<IntPtrT> place =\n'
+         '      Next(state, Parameter<HeapNumber>(Descriptor::kEvent), &'
+         'none);\n'
+         '  GotoIf(Word32Equal(Get(state, offsetof(CourseState, level)),'
+         ' Int32Constant(1)),\n'
+         '         &names);\n'
+         '  TNode<Uint32T> number = Get(state, offsetof(CourseState, val'
+         'ues));\n'
+         '  Set(state, offsetof(CourseState, values),\n'
+         '      Int32Add(Signed(number), Int32Constant(1)));\n'
+         '  Word(state, place, 2, number);\n'
+         '  TNode<IntPtrT> slot = IntPtrMul(\n'
+         '      Signed(ChangeUint32ToWord(Word32And(\n'
+         '          number, Uint32Constant((1 << Course::kValueBits) - 1'
+         ')))),\n'
+         '      IntPtrConstant(Course::kValues));\n'
+         '  TNode<Uint32T> first = Keep(state, slot, 0, Parameter<Object'
+         '>(Descriptor::kFirst));\n'
+         '  TNode<Uint32T> second = Keep(state, slot, 1, Parameter<Objec'
+         't>(Descriptor::kSecond));\n'
+         '  TNode<Uint32T> third = Keep(state, slot, 2, Parameter<Object'
+         '>(Descriptor::kThird));\n'
+         '  Word(state, place, 3, Word32Or(first, Word32Or(second, third'
+         ')));\n'
+         '  Goto(&end);\n'
+         '  BIND(&names);\n'
+         '  Word(state, place, 3, Int32Constant(-1));\n'
+         '  Goto(&end);\n'
+         '  BIND(&end);\n'
+         '  Done(state);\n'
+         '  Goto(&none);\n'
+         '  BIND(&none);\n'
+         '  Return(UndefinedConstant());\n'
+         '}\n'
+         '\n'
+         'TF_BUILTIN(CopyDataProperties, SetOrCopyDataPropertiesAssemble'
+         'r) {\n'),
+    ],
+    'v8/src/parsing/parse-info.cc': [
+        ('  set_allow_natives_syntax(v8_flags.allow_natives_syntax);\n',
+         '  set_recorded(isolate->course_state()->on);\n'
+         '  set_allow_natives_syntax(v8_flags.allow_natives_syntax);\n'),
+        ('  set_block_coverage_enabled(block_coverage_enabled() && is_us'
+         'er_javascript);\n',
+         '  set_block_coverage_enabled(block_coverage_enabled() && is_us'
+         'er_javascript);\n'
+         '  set_recorded(recorded() && is_user_javascript);\n'),
+        ('  if (is_toplevel() && script->compilation_kind() ==\n',
+         '  set_recorded(recorded() && script->IsUserJavaScript());\n'
+         '  if (is_toplevel() && script->compilation_kind() ==\n'),
+    ],
+    'v8/src/parsing/parse-info.h': [
+        ('  V(class_scope_has_private_brand, bool, 1, _)                '
+         '  \\\n',
+         '  V(recorded, bool, 1, _)                                     '
+         '  \\\n'
+         '  V(class_scope_has_private_brand, bool, 1, _)                '
+         '  \\\n'),
+    ],
+    'v8/src/snapshot/code-serializer.cc': [
+        ('  TRACE_EVENT_CALL_STATS_SCOPED(isolate, "v8", "V8.SerializeCo'
+         'de");\n',
+         '  if (isolate->course_state()->ever) return nullptr;\n'
+         '  TRACE_EVENT_CALL_STATS_SCOPED(isolate, "v8", "V8.SerializeCo'
+         'de");\n'),
+    ],
+    'v8/src/inspector/v8-debugger-agent-impl.cc': [
+        ('  m_debugger->setAsyncCallStackDepth(this, 0);\n',
+         '  m_debugger->setAsyncCallStackDepth(this, 0);\n'
+         '  m_debugger->setCourse(this, false);\n'
+         '  m_state->remove("courseRecording");\n'),
+        ('  m_debugger->setAsyncCallStackDepth(this, asyncCallStackDepth'
+         ');\n',
+         '  m_debugger->setAsyncCallStackDepth(this, asyncCallStackDepth'
+         ');\n'
+         '  if (m_state->booleanProperty("courseRecording", false)) {\n'
+         '    m_debugger->setCourse(this, true);\n'
+         '  }\n'),
+        ('Response V8DebuggerAgentImpl::setAsyncCallStackDepth(int depth'
+         ') {\n',
+         'Response V8DebuggerAgentImpl::setCourseRecording(bool on) {\n'
+         '  if (!enabled()) return Response::ServerError(kDebuggerNotEna'
+         'bled);\n'
+         '  m_state->setBoolean("courseRecording", on);\n'
+         '  m_debugger->setCourse(this, on);\n'
+         '  return Response::Success();\n'
+         '}\n'
+         '\n'
+         'Response V8DebuggerAgentImpl::setAsyncCallStackDepth(int depth'
+         ') {\n'),
+    ],
+    'v8/src/inspector/v8-debugger-agent-impl.h': [
+        ('  Response setBlackboxPatterns(\n',
+         '  Response setCourseRecording(bool enabled) override;\n'
+         '  Response setBlackboxPatterns(\n'),
+    ],
+    'v8/src/inspector/v8-debugger.cc': [
+        ('void V8Debugger::setAsyncCallStackDepth(V8DebuggerAgentImpl* a'
+         'gent, int depth) {\n',
+         'void V8Debugger::setCourse(V8DebuggerAgentImpl* agent, bool on'
+         ') {\n'
+         '  if (on) {\n'
+         '    m_coursed.insert(agent);\n'
+         '  } else {\n'
+         '    m_coursed.erase(agent);\n'
+         '  }\n'
+         '  v8::debug::CourseTurn(m_isolate, !m_coursed.empty());\n'
+         '  if (m_coursed.empty()) {\n'
+         '    m_untold.clear();\n'
+         '  }\n'
+         '  m_keptAt = v8::debug::CourseAt(m_isolate);\n'
+         '}\n'
+         '\n'
+         'void V8Debugger::untold(const std::shared_ptr<AsyncStackTrace>'
+         '& stack) {\n'
+         '  m_untold.push_back(stack);\n'
+         '  keepCourses();\n'
+         '}\n'
+         '\n'
+         'void V8Debugger::told(size_t size) {\n'
+         '  constexpr size_t kLimit = 24 << 20;\n'
+         '  m_toldSize += size;\n'
+         '  if (m_toldSize <= kLimit) return;\n'
+         '  size_t left = 0;\n'
+         '  for (const auto& stack : m_allAsyncStacks) left += stack->si'
+         'ze();\n'
+         '  for (const auto& stack : m_allAsyncStacks) {\n'
+         '    if (left <= kLimit / 2) break;\n'
+         '    left -= stack->size();\n'
+         '    stack->forget();\n'
+         '  }\n'
+         '  m_toldSize = left;\n'
+         '}\n'
+         '\n'
+         'void V8Debugger::keepCourses() {\n'
+         '  const uint32_t at = v8::debug::CourseAt(m_isolate);\n'
+         '  const uint32_t size = v8::debug::CourseSize(m_isolate);\n'
+         '  if (at - m_keptAt < size / 4) return;\n'
+         '  const double now =\n'
+         '      v8::base::TimeTicks::Now().since_origin().InMilliseconds'
+         'F();\n'
+         '  const double until =\n'
+         '      now + std::max(0.3, std::min(20.0, (now - m_keptTime) * '
+         '0.03));\n'
+         '  m_keptAt = at;\n'
+         '  m_keptTime = now;\n'
+         '  std::deque<std::weak_ptr<AsyncStackTrace>> waiting;\n'
+         '  waiting.swap(m_untold);\n'
+         '  const auto late = [&]() {\n'
+         '    return v8::base::TimeTicks::Now().since_origin().InMillise'
+         'condsF() > until;\n'
+         '  };\n'
+         '  for (const auto& weak : waiting) {\n'
+         '    std::shared_ptr<AsyncStackTrace> stack = weak.lock();\n'
+         '    if (!stack || stack->isTold() || at - stack->at() >= size)'
+         ' continue;\n'
+         '    if (!stack->isDone() && !late()) {\n'
+         '      stack->tell(this);\n'
+         '      continue;\n'
+         '    }\n'
+         '    m_untold.push_back(stack);\n'
+         '  }\n'
+         '  waiting.swap(m_untold);\n'
+         '  m_untold.clear();\n'
+         '  for (const auto& weak : waiting) {\n'
+         '    std::shared_ptr<AsyncStackTrace> stack = weak.lock();\n'
+         '    if (!stack) continue;\n'
+         '    if (stack->isUsed() && !late()) {\n'
+         '      stack->tell(this);\n'
+         '      continue;\n'
+         '    }\n'
+         '    if (at - stack->at() < size / 2) m_untold.push_back(stack)'
+         ';\n'
+         '  }\n'
+         '}\n'
+         '\n'
+         'void V8Debugger::setAsyncCallStackDepth(V8DebuggerAgentImpl* a'
+         'gent, int depth) {\n'),
+        ('  m_asyncTaskStacks.erase(task);\n',
+         '  if (!m_coursed.empty()) {\n'
+         '    auto it = m_asyncTaskStacks.find(task);\n'
+         '    if (it != m_asyncTaskStacks.end()) {\n'
+         '      if (auto stack = it->second.lock()) stack->setDone();\n'
+         '    }\n'
+         '  }\n'
+         '  m_asyncTaskStacks.erase(task);\n'),
+        ('  m_currentTasks.push_back(task);\n',
+         '  if (!m_coursed.empty()) v8::debug::CourseFresh(m_isolate);\n'
+         '  m_currentTasks.push_back(task);\n'),
+        ('  int scriptId = v8Frame->GetScriptId();\n',
+         '  const int start =\n'
+         '      m_coursed.empty() ? -1 : v8::debug::CourseStart(v8Frame)'
+         ';\n'
+         '  int scriptId = v8Frame->GetScriptId();\n'),
+        ('      return stackFrame;\n',
+         '      if (start >= 0) stackFrame->setStart(start);\n'
+         '      return stackFrame;\n'),
+        ('  m_cachedStackFrames.emplace(key, stackFrame);\n',
+         '  stackFrame->setStart(start);\n'
+         '  m_cachedStackFrames.emplace(key, stackFrame);\n'),
+    ],
+    'v8/src/inspector/v8-debugger.h': [
+        ('  void setAsyncCallStackDepth(V8DebuggerAgentImpl*, int);\n',
+         '  void setAsyncCallStackDepth(V8DebuggerAgentImpl*, int);\n'
+         '  void setCourse(V8DebuggerAgentImpl*, bool);\n'
+         '  void untold(const std::shared_ptr<AsyncStackTrace>&);\n'
+         '  void told(size_t);\n'),
+        ('  void asyncTaskScheduledForStack(const StringView& taskName, '
+         'void* task,\n',
+         '  void keepCourses();\n'
+         '  void asyncTaskScheduledForStack(const StringView& taskName, '
+         'void* task,\n'),
+        ('  std::unordered_map<V8RuntimeAgentImpl*, int> m_maxCallStackS'
+         'izeToCaptureMap;\n',
+         '  std::unordered_set<V8DebuggerAgentImpl*> m_coursed;\n'
+         '  std::deque<std::weak_ptr<AsyncStackTrace>> m_untold;\n'
+         '  uint32_t m_keptAt = 0;\n'
+         '  double m_keptTime = 0;\n'
+         '  size_t m_toldSize = 0;\n'
+         '  std::unordered_map<V8RuntimeAgentImpl*, int> m_maxCallStackS'
+         'izeToCaptureMap;\n'),
+    ],
+    'v8/src/inspector/v8-inspector-impl.cc': [
+        ('void V8InspectorImpl::allAsyncTasksCanceled() {\n',
+         'bool V8InspectorImpl::courseRecorded() {\n'
+         '  return v8::debug::CourseOn(m_isolate);\n'
+         '}\n'
+         '\n'
+         'void V8InspectorImpl::courseNote(const char* text, bool begin)'
+         ' {\n'
+         '  v8::debug::CourseNote(m_isolate, text, begin);\n'
+         '}\n'
+         '\n'
+         'void V8InspectorImpl::allAsyncTasksCanceled() {\n'),
+    ],
+    'v8/src/inspector/v8-inspector-impl.h': [
+        ('  void allAsyncTasksCanceled() override;\n',
+         '  void allAsyncTasksCanceled() override;\n'
+         '  bool courseRecorded() override;\n'
+         '  void courseNote(const char* text, bool begin) override;\n'),
+    ],
+    'v8/src/inspector/v8-stack-trace-impl.cc': [
+        ('#include <vector>\n',
+         '#include <string>\n'
+         '#include <vector>\n'),
+        ('#include "src/debug/debug-interface.h"\n',
+         '#include "src/base/platform/time.h"\n'
+         '#include "src/debug/debug-interface.h"\n'),
+        ('std::unique_ptr<protocol::Runtime::StackTrace> buildInspectorO'
+         'bjectCommon(\n',
+         'V8Debugger* currentDebugger() {\n'
+         '  v8::Isolate* isolate = v8::Isolate::TryGetCurrent();\n'
+         '  if (!isolate || !v8::debug::CourseOn(isolate)) return nullpt'
+         'r;\n'
+         '  auto* inspector =\n'
+         '      static_cast<V8InspectorImpl*>(v8::debug::GetInspector(is'
+         'olate));\n'
+         '  return inspector ? inspector->debugger() : nullptr;\n'
+         '}\n'
+         '\n'
+         'double courseTime() {\n'
+         '  return v8::base::TimeTicks::Now().since_origin().InMilliseco'
+         'ndsF();\n'
+         '}\n'
+         '\n'
+         'std::string courseOf(V8Debugger* debugger, uint32_t at, double'
+         ' time,\n'
+         '                     const std::vector<std::shared_ptr<StackFr'
+         'ame>>& frames,\n'
+         '                     size_t self = 0) {\n'
+         '  if (!debugger || !time) return {};\n'
+         '  std::vector<std::pair<int, int>> places;\n'
+         '  for (const auto& frame : frames) {\n'
+         '    places.emplace_back(frame->scriptId(), frame->start());\n'
+         '  }\n'
+         '  const std::string told =\n'
+         '      v8::debug::CourseOf(debugger->isolate(), at, places);\n'
+         '  return "{\\"time\\":" + std::to_string(time) +\n'
+         '         (self ? ",\\"self\\":" + std::to_string(self) : std::st'
+         'ring()) +\n'
+         '         (told.empty() ? std::string() : ",\\"way\\":" + told) +'
+         ' "}";\n'
+         '}\n'
+         '\n'
+         'std::unique_ptr<protocol::Runtime::StackTrace> buildInspectorO'
+         'bjectCommon(\n'),
+        ('    const V8StackTraceId& externalParent, int maxAsyncDepth) {'
+         '\n'
+         '  if (asyncParent && frames.empty() &&\n',
+         '    const V8StackTraceId& externalParent, int maxAsyncDepth,\n'
+         '    const std::string& course = std::string()) {\n'
+         '  if (asyncParent && course.empty() && frames.empty() &&\n'),
+        ('  if (asyncParent) {\n',
+         '  if (!course.empty()) {\n'
+         '    stackTrace->setCourse(String16::fromUTF8(course.data(), co'
+         'urse.size()));\n'
+         '  }\n'
+         '  if (asyncParent) {\n'),
+        ('  return V8StackTraceImpl::create(debugger, v8StackTrace, maxS'
+         'tackSize);\n',
+         '  std::unique_ptr<V8StackTraceImpl> stack =\n'
+         '      V8StackTraceImpl::create(debugger, v8StackTrace, maxStac'
+         'kSize);\n'
+         '  if (stack && v8::debug::CourseOn(isolate)) {\n'
+         '    stack->m_at = v8::debug::CourseAt(isolate);\n'
+         '    stack->m_time = courseTime();\n'
+         '  }\n'
+         '  return stack;\n'),
+        ('  return buildInspectorObjectImpl(nullptr,\n'
+         '                                  std::min(maxAsyncDepth, m_ma'
+         'xAsyncDepth));\n',
+         '  return buildInspectorObjectCommon(\n'
+         '      nullptr, m_frames, String16(), m_asyncParent.lock(), m_e'
+         'xternalParent,\n'
+         '      std::min(maxAsyncDepth, m_maxAsyncDepth),\n'
+         '      courseOf(currentDebugger(), m_at, m_time, m_frames));\n'),
+        ('  std::vector<std::shared_ptr<StackFrame>> frames;\n'
+         '  std::shared_ptr<AsyncStackTrace> asyncParent;\n',
+         '  std::vector<std::shared_ptr<StackFrame>> frames;\n'
+         '  std::vector<std::shared_ptr<StackFrame>> self;\n'
+         '  std::shared_ptr<AsyncStackTrace> asyncParent;\n'),
+        ('      frames.erase(frames.begin(), frames.begin() + to_skip);\n',
+         '      if (v8::debug::CourseOn(isolate)) {\n'
+         '        self.assign(frames.begin(), frames.begin() + to_skip);'
+         '\n'
+         '      }\n'
+         '      frames.erase(frames.begin(), frames.begin() + to_skip);\n'),
+        ('      (asyncParent->m_description == description || descriptio'
+         'n.isEmpty())) {\n',
+         '      (asyncParent->m_description == description || descriptio'
+         'n.isEmpty()) &&\n'
+         '      (self.empty() || asyncParent->m_deep >= 32)) {\n'
+         '    asyncParent->setUsed();\n'),
+        ('  return std::shared_ptr<AsyncStackTrace>(new AsyncStackTrace('
+         '\n'
+         '      description, std::move(frames), asyncParent, externalPar'
+         'ent));\n',
+         '  if (asyncParent) asyncParent->setUsed();\n'
+         '  std::shared_ptr<AsyncStackTrace> stack(new AsyncStackTrace(\n'
+         '      description, std::move(frames), asyncParent, externalPar'
+         'ent));\n'
+         '  if (v8::debug::CourseOn(isolate)) {\n'
+         '    stack->m_at = v8::debug::CourseAt(isolate);\n'
+         '    stack->m_time = courseTime();\n'
+         '    stack->m_self = std::move(self);\n'
+         '    if (asyncParent) stack->m_deep = asyncParent->m_deep + 1;\n'
+         '    debugger->untold(stack);\n'
+         '  }\n'
+         '  return stack;\n'),
+        ('                                      int maxAsyncDepth) const'
+         ' {\n'
+         '  return buildInspectorObjectCommon(debugger, m_frames, m_desc'
+         'ription,\n'
+         '                                    m_asyncParent.lock(), m_ex'
+         'ternalParent,\n'
+         '                                    maxAsyncDepth);\n',
+         '                                      int maxAsyncDepth,\n'
+         '                                      const std::string& befor'
+         'e) const {\n'
+         '  if (!isTold()) const_cast<AsyncStackTrace*>(this)->tell(curr'
+         'entDebugger());\n'
+         '  std::shared_ptr<AsyncStackTrace> parent = m_asyncParent.lock'
+         '();\n'
+         '  if (parent && m_frames.empty() && !m_course.empty() &&\n'
+         '      m_description == parent->description()) {\n'
+         '    return parent->buildInspectorObject(\n'
+         '        debugger, maxAsyncDepth,\n'
+         '        before.empty() ? m_course : before + "," + m_course);\n'
+         '  }\n'
+         '  std::string course = m_course;\n'
+         '  if (!course.empty() && !before.empty()) {\n'
+         "    course.back() = ',';\n"
+         '    course += "\\"before\\":[" + before + "]}";\n'
+         '  }\n'
+         '  return buildInspectorObjectCommon(debugger, m_frames, m_desc'
+         'ription,\n'
+         '                                    parent, m_externalParent, '
+         'maxAsyncDepth,\n'
+         '                                    course);\n'),
+        ('const String16& AsyncStackTrace::description() const { return '
+         'm_description; }\n',
+         'void AsyncStackTrace::tell(V8Debugger* debugger) {\n'
+         '  if (!debugger || isTold()) return;\n'
+         '  m_told = true;\n'
+         '  std::vector<std::shared_ptr<StackFrame>> all = m_self;\n'
+         '  all.insert(all.end(), m_frames.begin(), m_frames.end());\n'
+         '  m_course = courseOf(debugger, m_at, m_time, all, m_self.size'
+         '());\n'
+         '  m_course.shrink_to_fit();\n'
+         '  debugger->told(m_course.capacity());\n'
+         '}\n'
+         '\n'
+         'const String16& AsyncStackTrace::description() const { return '
+         'm_description; }\n'),
+        ('bool AsyncStackTrace::isEmpty() const { return m_frames.empty('
+         '); }\n',
+         'bool AsyncStackTrace::isEmpty() const {\n'
+         '  return m_frames.empty() && m_self.empty();\n'
+         '}\n'),
+    ],
+    'v8/src/inspector/v8-stack-trace-impl.h': [
+        ('\n'
+         ' private:\n'
+         '  String16 m_functionName;\n',
+         '  int start() const { return m_start; }\n'
+         '  void setStart(int start) { m_start = start; }\n'
+         '\n'
+         ' private:\n'
+         '  int m_start = -1;\n'
+         '  String16 m_functionName;\n'),
+        ('  int m_maxAsyncDepth;\n',
+         '  uint32_t m_at = 0;\n'
+         '  double m_time = 0;\n'
+         '  int m_maxAsyncDepth;\n'),
+        ('  std::unique_ptr<protocol::Runtime::StackTrace> buildInspecto'
+         'rObject(\n'
+         '      V8Debugger* debugger, int maxAsyncDepth) const;\n',
+         '  std::unique_ptr<protocol::Runtime::StackTrace> buildInspecto'
+         'rObject(\n'
+         '      V8Debugger* debugger, int maxAsyncDepth,\n'
+         '      const std::string& before = std::string()) const;\n'),
+        (' private:\n'
+         '  AsyncStackTrace(const String16& description,\n',
+         ' public:\n'
+         '  void tell(V8Debugger* debugger);\n'
+         '  void setDone() { m_done = true; }\n'
+         '  void setUsed() { m_used = true; }\n'
+         '  bool isDone() const { return m_done; }\n'
+         '  bool isUsed() const { return m_used; }\n'
+         '  bool isTold() const { return m_told || !m_time; }\n'
+         '  uint32_t at() const { return m_at; }\n'
+         '  size_t size() const { return m_course.capacity(); }\n'
+         '  void forget() { std::string().swap(m_course); }\n'
+         '\n'
+         ' private:\n'
+         '  uint32_t m_at = 0;\n'
+         '  double m_time = 0;\n'
+         '  bool m_told = false;\n'
+         '  bool m_done = false;\n'
+         '  bool m_used = false;\n'
+         '  int m_deep = 0;\n'
+         '  std::vector<std::shared_ptr<StackFrame>> m_self;\n'
+         '  std::string m_course;\n'
+         '\n'
+         '  AsyncStackTrace(const String16& description,\n'),
+    ],
+    'v8/src/heap/heap.cc': [
+        ('void Heap::SetDetachedContexts(Tagged<WeakArrayList> detached_'
+         'contexts) {\n',
+         'void Heap::SetCourseValues(Tagged<FixedArray> values) {\n'
+         '  set_course_values(values);\n'
+         '}\n'
+         '\n'
+         'void Heap::SetCourseObjects(Tagged<FixedArray> objects) {\n'
+         '  set_course_objects(objects);\n'
+         '}\n'
+         '\n'
+         'void Heap::SetDetachedContexts(Tagged<WeakArrayList> detached_'
+         'contexts) {\n'),
+    ],
+    'v8/src/heap/heap.h': [
+        ('  void SetDetachedContexts(Tagged<WeakArrayList> detached_cont'
+         'exts);\n',
+         '  void SetDetachedContexts(Tagged<WeakArrayList> detached_cont'
+         'exts);\n'
+         '  void SetCourseValues(Tagged<FixedArray> values);\n'
+         '  void SetCourseObjects(Tagged<FixedArray> objects);\n'),
+    ],
+    'v8/src/heap/setup-heap-internal.cc': [
+        ('  set_detached_contexts(roots.empty_weak_array_list());\n',
+         '  set_detached_contexts(roots.empty_weak_array_list());\n'
+         '  set_course_values(roots.empty_fixed_array());\n'
+         '  set_course_objects(roots.empty_fixed_array());\n'),
+    ],
+    'v8/src/baseline/baseline-compiler.cc': [
+        ('void BaselineCompiler::VisitIntrinsicAsyncFunctionEnter(\n',
+         'void BaselineCompiler::VisitIntrinsicCourseMark(interpreter::R'
+         'egisterList args) {\n'
+         '  CallBuiltin<Builtin::kCourseMark>(args);\n'
+         '}\n'
+         '\n'
+         'void BaselineCompiler::VisitIntrinsicCourseEnter(interpreter::'
+         'RegisterList args) {\n'
+         '  CallBuiltin<Builtin::kCourseEnter>(args);\n'
+         '}\n'
+         '\n'
+         'void BaselineCompiler::VisitIntrinsicAsyncFunctionEnter(\n'),
+    ],
+    'v8/src/interpreter/bytecode-generator.cc': [
+        ('#include "src/interpreter/bytecode-generator.h"\n',
+         '#include "src/interpreter/bytecode-generator.h"\n'
+         '\n'
+         '#include "src/debug/course.h"\n'),
+        ('      ast_string_constants_(ast_string_constants),\n',
+         '      recorded_(info->flags().recorded()),\n'
+         '      ast_string_constants_(ast_string_constants),\n'),
+        ('  if (v8_flags.trace) builder()->CallRuntime(Runtime::kTraceEn'
+         'ter);\n',
+         '  if (v8_flags.trace) builder()->CallRuntime(Runtime::kTraceEn'
+         'ter);\n'
+         '  RecordEnter();\n'),
+        ('      Visit(stmt->then_statement());\n',
+         '      RecordMark(Course::Code(stmt->position(), Course::kYes))'
+         ';\n'
+         '      Visit(stmt->then_statement());\n'),
+        ('      if (stmt->HasElseStatement()) {\n'
+         '        conditional_builder.JumpToEnd();\n'
+         '        conditional_builder.Else();\n'
+         '        Visit(stmt->else_statement());\n',
+         '      if (stmt->HasElseStatement() || recorded_) {\n'
+         '        conditional_builder.JumpToEnd();\n'
+         '        conditional_builder.Else();\n'
+         '        RecordMark(Course::Code(stmt->position(), Course::kNo)'
+         ');\n'
+         '        if (stmt->HasElseStatement()) Visit(stmt->else_stateme'
+         'nt());\n'),
+        ('    VisitStatements(clause->statements());\n',
+         '    if (clause->statements()->length()) {\n'
+         '      RecordMark(Course::Code(clause->is_default() ? stmt->pos'
+         'ition()\n'
+         '                                                   : clause->l'
+         'abel()->position(),\n'
+         '                              Course::kCase));\n'
+         '    }\n'
+         '    VisitStatements(clause->statements());\n'),
+        ('    catch_body_func(context);\n',
+         '    RecordMark(Course::Code(info()->literal()->start_position('
+         '), Course::kCatch), true);\n'
+         '    catch_body_func(context);\n'),
+        ('void BytecodeGenerator::VisitConditional(Conditional* expr) {\n',
+         'namespace {\n'
+         '\n'
+         'bool DoesSomething(Expression* expr) {\n'
+         '  return expr->IsCall() || expr->IsCallNew() || expr->IsAssign'
+         'ment() ||\n'
+         '         expr->IsCompoundAssignment() || expr->IsAwait() || ex'
+         'pr->IsYield() ||\n'
+         '         expr->IsConditional() || expr->IsNaryOperation() ||\n'
+         '         expr->IsBinaryOperation() || expr->IsThrow() ||\n'
+         '         expr->IsOptionalChain() || expr->IsUnaryOperation();\n'
+         '}\n'
+         '\n'
+         '}\n'
+         '\n'
+         'void BytecodeGenerator::WriteBranch(Conditional* expr, int kin'
+         'd) {\n'
+         '  if (!DoesSomething(expr->then_expression()) &&\n'
+         '      !DoesSomething(expr->else_expression())) {\n'
+         '    return;\n'
+         '  }\n'
+         '  RecordMark(Course::Code(expr->position(), static_cast<Course'
+         '::Kind>(kind)));\n'
+         '}\n'
+         '\n'
+         'void BytecodeGenerator::VisitConditional(Conditional* expr) {\n'),
+        ('      VisitForTest(expr->then_expression(), test_result->then_'
+         'labels(),\n',
+         '      RecordBranch(expr, Course::kYes);\n'
+         '      VisitForTest(expr->then_expression(), test_result->then_'
+         'labels(),\n'),
+        ('      VisitForTest(expr->else_expression(), test_result->then_'
+         'labels(),\n',
+         '      RecordBranch(expr, Course::kNo);\n'
+         '      VisitForTest(expr->else_expression(), test_result->then_'
+         'labels(),\n'),
+        ('      HoleCheckElisionMergeScope::Branch branch_elider(merge_e'
+         'lider);\n'
+         '      VisitForAccumulatorValue(expr->then_expression());\n',
+         '      HoleCheckElisionMergeScope::Branch branch_elider(merge_e'
+         'lider);\n'
+         '      RecordBranch(expr, Course::kYes);\n'
+         '      VisitForAccumulatorValue(expr->then_expression());\n'),
+        ('      HoleCheckElisionMergeScope::Branch branch_elider(merge_e'
+         'lider);\n'
+         '      VisitForAccumulatorValue(expr->else_expression());\n',
+         '      HoleCheckElisionMergeScope::Branch branch_elider(merge_e'
+         'lider);\n'
+         '      RecordBranch(expr, Course::kNo);\n'
+         '      VisitForAccumulatorValue(expr->else_expression());\n'),
+        ('void BytecodeGenerator::BuildReturn(int source_position) {\n',
+         'void BytecodeGenerator::WriteMark(int code, bool keep) {\n'
+         '  if (builder()->RemainderOfBlockIsDead()) return;\n'
+         '  RegisterAllocationScope register_scope(this);\n'
+         '  Register kept;\n'
+         '  if (keep) {\n'
+         '    kept = register_allocator()->NewRegister();\n'
+         '    builder()->StoreAccumulatorInRegister(kept);\n'
+         '  }\n'
+         '  RegisterList args = register_allocator()->NewRegisterList(1)'
+         ';\n'
+         '  builder()\n'
+         '      ->LoadLiteral(Course::Event(info()->flags().script_id(),'
+         ' code))\n'
+         '      .StoreAccumulatorInRegister(args[0])\n'
+         '      .CallRuntime(Runtime::kInlineCourseMark, args);\n'
+         '  if (keep) builder()->LoadAccumulatorWithRegister(kept);\n'
+         '}\n'
+         '\n'
+         'void BytecodeGenerator::WriteEnter() {\n'
+         '  const int start = info()->literal()->start_position();\n'
+         '  const int count = info()->scope()->is_function_scope()\n'
+         '                        ? std::min(info()->literal()->paramete'
+         'r_count(), 9)\n'
+         '                        : 0;\n'
+         '  if (count == 0) return RecordMark(Course::Code(start, Course'
+         '::kEnter));\n'
+         '  for (int from = 0; from < count; from += 3) {\n'
+         '    const int now = std::min(3, count - from);\n'
+         '    RegisterAllocationScope register_scope(this);\n'
+         '    RegisterList args = register_allocator()->NewRegisterList('
+         '4);\n'
+         '    const int code = from ? Course::Code(now, Course::kMore)\n'
+         '                          : Course::Code(start, Course::kEnter'
+         ', now);\n'
+         '    builder()\n'
+         '        ->LoadLiteral(Course::Event(info()->flags().script_id('
+         '), code))\n'
+         '        .StoreAccumulatorInRegister(args[0]);\n'
+         '    if (now < 3) builder()->LoadUndefined();\n'
+         '    for (int k = 0; k < 3; ++k) {\n'
+         '      if (k < now) {\n'
+         '        builder()->MoveRegister(builder()->Parameter(from + k)'
+         ', args[k + 1]);\n'
+         '      } else {\n'
+         '        builder()->StoreAccumulatorInRegister(args[k + 1]);\n'
+         '      }\n'
+         '    }\n'
+         '    builder()->CallRuntime(Runtime::kInlineCourseEnter, args);'
+         '\n'
+         '  }\n'
+         '}\n'
+         '\n'
+         'void BytecodeGenerator::WriteRight(int position, Expression* r'
+         'ight) {\n'
+         '  if (!DoesSomething(right)) return;\n'
+         '  RecordMark(Course::Code(position, Course::kRight));\n'
+         '}\n'
+         '\n'
+         'void BytecodeGenerator::BuildReturn(int source_position) {\n'
+         '  RecordMark(Course::Code(info()->literal()->start_position(),'
+         ' Course::kReturn), true);\n'),
+        ('  RegisterList registers = register_allocator()->AllLiveRegist'
+         'ers();\n',
+         '  RecordMark(Course::Code(info()->literal()->start_position(),'
+         ' Course::kPause), true);\n'
+         '  RegisterList registers = register_allocator()->AllLiveRegist'
+         'ers();\n'),
+        ('  builder()->ResumeGenerator(generator_object(), registers);\n',
+         '  builder()->ResumeGenerator(generator_object(), registers);\n'
+         '  RecordMark(Course::Code(info()->literal()->start_position(),'
+         ' Course::kResume), true);\n'),
+        ('    if (VisitLogicalOrSubExpression(left, &end_labels, right_c'
+         'overage_slot)) {\n'
+         '      return;\n'
+         '    }\n',
+         '    if (VisitLogicalOrSubExpression(left, &end_labels, right_c'
+         'overage_slot)) {\n'
+         '      return;\n'
+         '    }\n'
+         '    RecordRight(binop->position(), right);\n'),
+        ('      if (VisitLogicalOrSubExpression(expr->subsequent(i), &en'
+         'd_labels,\n',
+         '      RecordRight(expr->subsequent_op_position(i), expr->subse'
+         'quent(i));\n'
+         '      if (VisitLogicalOrSubExpression(expr->subsequent(i), &en'
+         'd_labels,\n'),
+        ('    VisitForAccumulatorValue(expr->subsequent(expr->subsequent'
+         '_length() - 1));\n'
+         '    end_labels.Bind(builder());\n'
+         '  }\n'
+         '}\n'
+         '\n'
+         'void BytecodeGenerator::VisitLogicalAndExpression(BinaryOperat'
+         'ion* binop) {\n',
+         '    RecordRight(expr->subsequent_op_position(expr->subsequent_'
+         'length() - 1),\n'
+         '                expr->subsequent(expr->subsequent_length() - 1'
+         '));\n'
+         '    VisitForAccumulatorValue(expr->subsequent(expr->subsequent'
+         '_length() - 1));\n'
+         '    end_labels.Bind(builder());\n'
+         '  }\n'
+         '}\n'
+         '\n'
+         'void BytecodeGenerator::VisitLogicalAndExpression(BinaryOperat'
+         'ion* binop) {\n'),
+        ('    if (VisitLogicalAndSubExpression(left, &end_labels, right_'
+         'coverage_slot)) {\n'
+         '      return;\n'
+         '    }\n',
+         '    if (VisitLogicalAndSubExpression(left, &end_labels, right_'
+         'coverage_slot)) {\n'
+         '      return;\n'
+         '    }\n'
+         '    RecordRight(binop->position(), right);\n'),
+        ('      if (VisitLogicalAndSubExpression(expr->subsequent(i), &e'
+         'nd_labels,\n',
+         '      RecordRight(expr->subsequent_op_position(i), expr->subse'
+         'quent(i));\n'
+         '      if (VisitLogicalAndSubExpression(expr->subsequent(i), &e'
+         'nd_labels,\n'),
+        ('    VisitForAccumulatorValue(expr->subsequent(expr->subsequent'
+         '_length() - 1));\n'
+         '    end_labels.Bind(builder());\n'
+         '  }\n'
+         '}\n'
+         '\n'
+         'void BytecodeGenerator::VisitNullishExpression(BinaryOperation'
+         '* binop) {\n',
+         '    RecordRight(expr->subsequent_op_position(expr->subsequent_'
+         'length() - 1),\n'
+         '                expr->subsequent(expr->subsequent_length() - 1'
+         '));\n'
+         '    VisitForAccumulatorValue(expr->subsequent(expr->subsequent'
+         '_length() - 1));\n'
+         '    end_labels.Bind(builder());\n'
+         '  }\n'
+         '}\n'
+         '\n'
+         'void BytecodeGenerator::VisitNullishExpression(BinaryOperation'
+         '* binop) {\n'),
+        ('    }\n'
+         '    VisitInHoleCheckElisionScopeForAccumulatorValue(right);\n',
+         '    }\n'
+         '    RecordRight(binop->position(), right);\n'
+         '    VisitInHoleCheckElisionScopeForAccumulatorValue(right);\n'),
+        ('      if (VisitNullishSubExpression(expr->subsequent(i), &end_'
+         'labels,\n',
+         '      RecordRight(expr->subsequent_op_position(i), expr->subse'
+         'quent(i));\n'
+         '      if (VisitNullishSubExpression(expr->subsequent(i), &end_'
+         'labels,\n'),
+        ('    VisitForAccumulatorValue(expr->subsequent(expr->subsequent'
+         '_length() - 1));\n'
+         '    end_labels.Bind(builder());\n'
+         '  }\n'
+         '}\n'
+         '\n'
+         'void BytecodeGenerator::BuildNewLocalActivationContext() {\n',
+         '    RecordRight(expr->subsequent_op_position(expr->subsequent_'
+         'length() - 1),\n'
+         '                expr->subsequent(expr->subsequent_length() - 1'
+         '));\n'
+         '    VisitForAccumulatorValue(expr->subsequent(expr->subsequent'
+         '_length() - 1));\n'
+         '    end_labels.Bind(builder());\n'
+         '  }\n'
+         '}\n'
+         '\n'
+         'void BytecodeGenerator::BuildNewLocalActivationContext() {\n'),
+    ],
+    'v8/src/interpreter/bytecode-generator.h': [
+        ('  void BuildAsyncReturn(int source_position);\n',
+         '  void RecordMark(int code, bool keep = false) {\n'
+         '    if (recorded_) [[unlikely]] WriteMark(code, keep);\n'
+         '  }\n'
+         '  void RecordEnter() {\n'
+         '    if (recorded_) [[unlikely]] WriteEnter();\n'
+         '  }\n'
+         '  void RecordRight(int position, Expression* right) {\n'
+         '    if (recorded_) [[unlikely]] WriteRight(position, right);\n'
+         '  }\n'
+         '  void RecordBranch(Conditional* expr, int kind) {\n'
+         '    if (recorded_) [[unlikely]] WriteBranch(expr, kind);\n'
+         '  }\n'
+         '  void WriteMark(int code, bool keep);\n'
+         '  void WriteEnter();\n'
+         '  void WriteRight(int position, Expression* right);\n'
+         '  void WriteBranch(Conditional* expr, int kind);\n'
+         '  void BuildAsyncReturn(int source_position);\n'),
+        ('  const AstStringConstants* ast_string_constants_;\n',
+         '  const bool recorded_;\n'
+         '  const AstStringConstants* ast_string_constants_;\n'),
+    ],
+    'v8/src/interpreter/interpreter-intrinsics-generator.cc': [
+        ('    default:\n',
+         '    case 4:\n'
+         '      return __ CallBuiltin(builtin, context,\n'
+         '                            __ LoadRegisterFromRegisterList(ar'
+         'gs, 0),\n'
+         '                            __ LoadRegisterFromRegisterList(ar'
+         'gs, 1),\n'
+         '                            __ LoadRegisterFromRegisterList(ar'
+         'gs, 2),\n'
+         '                            __ LoadRegisterFromRegisterList(ar'
+         'gs, 3));\n'
+         '    default:\n'),
+        ('  return IntrinsicAsBuiltinCall(args, context, Builtin::kCreat'
+         'eIterResultObject,\n'
+         '                                arg_count);\n',
+         '  return IntrinsicAsBuiltinCall(args, context, Builtin::kCreat'
+         'eIterResultObject,\n'
+         '                                arg_count);\n'
+         '}\n'
+         '\n'
+         'TNode<Object> IntrinsicsGenerator::CourseMark(\n'
+         '    const InterpreterAssembler::RegListNodePair& args, TNode<C'
+         'ontext> context,\n'
+         '    int arg_count) {\n'
+         '  return IntrinsicAsBuiltinCall(args, context, Builtin::kCours'
+         'eMark, arg_count);\n'
+         '}\n'
+         '\n'
+         'TNode<Object> IntrinsicsGenerator::CourseEnter(\n'
+         '    const InterpreterAssembler::RegListNodePair& args, TNode<C'
+         'ontext> context,\n'
+         '    int arg_count) {\n'
+         '  return IntrinsicAsBuiltinCall(args, context, Builtin::kCours'
+         'eEnter, arg_count);\n'),
+    ],
+    'v8/src/interpreter/interpreter-intrinsics.h': [
+        ('  V(CreateAsyncFromSyncIterator, create_async_from_sync_iterat'
+         'or, 1)\n',
+         '  V(CreateAsyncFromSyncIterator, create_async_from_sync_iterat'
+         'or, 1)   \\\n'
+         '  V(CourseMark, course_mark, 1) \\\n'
+         '  V(CourseEnter, course_enter, 4)\n'),
+    ],
+    'v8/src/compiler/js-intrinsic-lowering.cc': [
+        ('    case Runtime::kInlineAsyncFunctionEnter:\n',
+         '    case Runtime::kInlineCourseMark:\n'
+         '      return ReduceCourse(node, Builtin::kCourseMark);\n'
+         '    case Runtime::kInlineCourseEnter:\n'
+         '      return ReduceCourse(node, Builtin::kCourseEnter);\n'
+         '    case Runtime::kInlineAsyncFunctionEnter:\n'),
+        ('  NodeProperties::ChangeOp(node, javascript()->AsyncFunctionAw'
+         'ait());\n'
+         '  return Changed(node);\n',
+         '  NodeProperties::ChangeOp(node, javascript()->AsyncFunctionAw'
+         'ait());\n'
+         '  return Changed(node);\n'
+         '}\n'
+         '\n'
+         'Reduction JSIntrinsicLowering::ReduceCourse(Node* node, Builti'
+         'n builtin) {\n'
+         '  return Change(node, Builtins::CallableFor(isolate(), builtin'
+         '), 0);\n'),
+    ],
+    'v8/src/compiler/js-intrinsic-lowering.h': [
+        ('  Reduction ReduceAsyncFunctionEnter(Node* node);\n',
+         '  Reduction ReduceCourse(Node* node, Builtin builtin);\n'
+         '  Reduction ReduceAsyncFunctionEnter(Node* node);\n'),
+    ],
+    'v8/src/runtime/runtime-internal.cc': [
+        ('RUNTIME_FUNCTION(Runtime_CreateAsyncFromSyncIterator) {\n',
+         'RUNTIME_FUNCTION(Runtime_CourseMark) {\n'
+         '  return ReadOnlyRoots(isolate).undefined_value();\n'
+         '}\n'
+         '\n'
+         'RUNTIME_FUNCTION(Runtime_CourseEnter) {\n'
+         '  return ReadOnlyRoots(isolate).undefined_value();\n'
+         '}\n'
+         '\n'
+         'RUNTIME_FUNCTION(Runtime_CreateAsyncFromSyncIterator) {\n'),
+    ],
+    'v8/src/runtime/runtime.h': [
+        ('  F(CreateListFromArrayLike, 1, 1)                         \\\n',
+         '  I(CourseMark, 1, 1)  \\\n'
+         '  I(CourseEnter, 4, 1)  \\\n'
+         '  F(CreateListFromArrayLike, 1, 1)                         \\\n'),
+    ],
+    'third_party/blink/public/devtools_protocol/domains/DOM.pdl': [
+        ('      optional Runtime.StackTrace creation\n'
+         '\n',
+         '      optional Runtime.StackTrace creation\n'
+         '\n'
+         '  experimental type NodeChange extends object\n'
+         '    properties\n'
+         '      string kind\n'
+         '      string name\n'
+         '      optional string before\n'
+         '      optional string after\n'
+         '      optional boolean partial\n'
+         '      number age\n'
+         '      optional string stack\n'
+         '\n'
+         '  experimental command getLastChanges\n'
+         '    parameters\n'
+         '      NodeId nodeId\n'
+         '    returns\n'
+         '      array of NodeChange changes\n'
+         '\n'),
+    ],
+    'third_party/blink/renderer/core/css/style_attribute_mutation_scope.cc': [
+        ('#include "third_party/blink/renderer/core/probe/core_probes.h"'
+         '\n',
+         '#include "third_party/blink/renderer/core/inspector/node_chang'
+         'es.h"\n'
+         '#include "third_party/blink/renderer/core/probe/core_probes.h"'
+         '\n'),
+        ('  if (mutation_recipients_) {\n',
+         '  if (CoreProbeSink::HasAgentsGlobal(CoreProbeSink::kInspector'
+         'DOMAgent)) {\n'
+         '    reported_value_ = should_read_old_value\n'
+         '                          ? old_value_.GetString()\n'
+         '                          : NodeChanges::StyleOf(*current_elem'
+         'ent_);\n'
+         '  }\n'
+         '\n'
+         '  if (mutation_recipients_) {\n'),
+        ('    probe::DidInvalidateStyleAttr(element);\n',
+         '    if (reported_value_) {\n'
+         '      probe::WillReportChange(element, *reported_value_);\n'
+         '    }\n'
+         '    probe::DidInvalidateStyleAttr(element);\n'),
+    ],
+    'third_party/blink/renderer/core/css/style_attribute_mutation_scope.h': [
+        ('#define THIRD_PARTY_BLINK_RENDERER_CORE_CSS_STYLE_ATTRIBUTE_MU'
+         'TATION_SCOPE_H_\n',
+         '#define THIRD_PARTY_BLINK_RENDERER_CORE_CSS_STYLE_ATTRIBUTE_MU'
+         'TATION_SCOPE_H_\n'
+         '\n'
+         '#include <optional>\n'),
+        ('};\n',
+         '  std::optional<String> reported_value_;\n'
+         '};\n'),
+    ],
+    'third_party/blink/renderer/core/dom/character_data.cc': [
+        ('  probe::CharacterDataModified(this);\n',
+         '  probe::WillReportChange(this, old_data);\n'
+         '  probe::CharacterDataModified(this);\n'),
+    ],
+    'third_party/blink/renderer/core/dom/events/event_target.cc': [
+        ('#include "third_party/blink/renderer/core/probe/core_probes.h"'
+         '\n',
+         '#include "third_party/blink/renderer/core/inspector/course_not'
+         'e.h"\n'
+         '#include "third_party/blink/renderer/core/probe/core_probes.h"'
+         '\n'),
+        ('    probe::UserCallback probe(context, nullptr, event.type(), '
+         'false, this);\n',
+         '    probe::UserCallback probe(context, nullptr, event.type(), '
+         'false, this);\n'
+         '    CourseNote note(context, event, *this);\n'),
+    ],
+    'third_party/blink/renderer/core/frame/universal_global_scope.cc': [
+        ('#include "third_party/blink/renderer/core/frame/universal_glob'
+         'al_scope.h"\n',
+         '#include "third_party/blink/renderer/core/frame/universal_glob'
+         'al_scope.h"\n'
+         '\n'
+         '#include "third_party/blink/renderer/core/probe/async_task_con'
+         'text.h"\n'
+         '#include "third_party/blink/renderer/core/probe/core_probes.h"'
+         '\n'),
+        ('  GetExecutionContext()->GetAgent()->event_loop()->EnqueueMicr'
+         'otask(\n'
+         '      BindOnce(&V8VoidFunction::InvokeAndReportException,\n'
+         '               WrapPersistent(callback), nullptr));\n',
+         '  ExecutionContext* context = GetExecutionContext();\n'
+         '  if (!CoreProbeSink::HasAgentsGlobal(CoreProbeSink::kDevTools'
+         'Session)) {\n'
+         '    context->GetAgent()->event_loop()->EnqueueMicrotask(\n'
+         '        BindOnce(&V8VoidFunction::InvokeAndReportException,\n'
+         '                 WrapPersistent(callback), nullptr));\n'
+         '    return;\n'
+         '  }\n'
+         '  auto async_context = std::make_unique<probe::AsyncTaskContex'
+         't>();\n'
+         '  async_context->Schedule(context, "queueMicrotask");\n'
+         '  context->GetAgent()->event_loop()->EnqueueMicrotask(BindOnce'
+         '(\n'
+         '      [](V8VoidFunction* callback, ExecutionContext* context,\n'
+         '         std::unique_ptr<probe::AsyncTaskContext> async_contex'
+         't) {\n'
+         '        probe::AsyncTask async_task(context, async_context.get'
+         '());\n'
+         '        callback->InvokeAndReportException(nullptr);\n'
+         '      },\n'
+         '      WrapPersistent(callback), WrapPersistent(context),\n'
+         '      std::move(async_context)));\n'),
+    ],
+    'third_party/blink/renderer/core/inspector/build.gni': [
+        ('  "ad_tagging_utils.cc",\n',
+         '  "course_note.cc",\n'
+         '  "course_note.h",\n'
+         '  "node_changes.cc",\n'
+         '  "node_changes.h",\n'
+         '  "ad_tagging_utils.cc",\n'),
+    ],
+    'third_party/blink/renderer/core/inspector/inspector_dom_agent.cc': [
+        ('protocol::Response InspectorDOMAgent::setNodeStackTracesEnable'
+         'd(bool enable) {\n',
+         'namespace {\n'
+         '\n'
+         'std::optional<String> Nothing() {\n'
+         '  return String();\n'
+         '}\n'
+         '\n'
+         '}\n'
+         '\n'
+         'protocol::Response InspectorDOMAgent::getLastChanges(\n'
+         '    int node_id,\n'
+         '    std::unique_ptr<protocol::Array<protocol::DOM::NodeChange>'
+         '>* changes) {\n'
+         '  Node* node = nullptr;\n'
+         '  protocol::Response response = AssertNode(node_id, node);\n'
+         '  if (!response.IsSuccess()) {\n'
+         '    return response;\n'
+         '  }\n'
+         '  *changes = std::make_unique<protocol::Array<protocol::DOM::N'
+         'odeChange>>();\n'
+         '  if (const auto* list = changes_->Of(node)) {\n'
+         '    const base::TimeTicks now = base::TimeTicks::Now();\n'
+         '    for (const NodeChanges::Change& one : *list) {\n'
+         '      auto item =\n'
+         '          protocol::DOM::NodeChange::create()\n'
+         '              .setKind(one.kind == NodeChanges::Kind::kAttribu'
+         'te ? "attribute"\n'
+         '                       : one.kind == NodeChanges::Kind::kChild'
+         'List\n'
+         '                           ? "childList"\n'
+         '                           : "characterData")\n'
+         '              .setName(one.name)\n'
+         '              .setAge((now - one.time).InMillisecondsF())\n'
+         '              .build();\n'
+         '      if (!one.before.IsNull()) {\n'
+         '        item->setBefore(one.before);\n'
+         '      }\n'
+         '      if (!one.after.IsNull()) {\n'
+         '        item->setAfter(one.after);\n'
+         '      }\n'
+         '      if (one.partial) {\n'
+         '        item->setPartial(true);\n'
+         '      }\n'
+         '      if (!one.stack.IsNull()) {\n'
+         '        item->setStack(one.stack);\n'
+         '      }\n'
+         '      (*changes)->push_back(std::move(item));\n'
+         '    }\n'
+         '  }\n'
+         '  return protocol::Response::Success();\n'
+         '}\n'
+         '\n'
+         'void InspectorDOMAgent::WillReportChange(Node* node, const Str'
+         'ing& before) {\n'
+         '  before_ = before;\n'
+         '}\n'
+         '\n'
+         'protocol::Response InspectorDOMAgent::setNodeStackTracesEnable'
+         'd(bool enable) {\n'),
+        ('void InspectorDOMAgent::DidInsertDOMNode(Node* node) {\n',
+         'void InspectorDOMAgent::DidInsertDOMNode(Node* node) {\n'
+         '  const auto own = [&] {\n'
+         '    return std::optional<String>(NodeChanges::NameOf(*node));\n'
+         '  };\n'
+         '  changes_->Add(node, NodeChanges::Kind::kChildList, "parentNo'
+         'de", Nothing, [&] {\n'
+         '    return std::optional<String>(\n'
+         '        node->parentNode() ? NodeChanges::NameOf(*node->parent'
+         'Node())\n'
+         '                           : String());\n'
+         '  });\n'
+         '  changes_->Add(node->parentNode(), NodeChanges::Kind::kChildL'
+         'ist, "", Nothing,\n'
+         '                own);\n'),
+        ('void InspectorDOMAgent::WillRemoveDOMNode(Node* node) {\n',
+         'void InspectorDOMAgent::WillRemoveDOMNode(Node* node) {\n'
+         '  changes_->Add(node->parentNode(), NodeChanges::Kind::kChildL'
+         'ist, "",\n'
+         '                [&] { return std::optional<String>(NodeChanges'
+         '::NameOf(*node)); },\n'
+         '                Nothing);\n'),
+        ('  suppress_attribute_modified_event_ = (old_value == new_value'
+         ');\n',
+         '  suppress_attribute_modified_event_ = (old_value == new_value'
+         ');\n'
+         '  attribute_before_ = old_value.GetString();\n'),
+        ('  bool should_suppress_event = suppress_attribute_modified_eve'
+         'nt_;\n',
+         '  changes_->Add(element, NodeChanges::Kind::kAttribute, name.T'
+         'oString(),\n'
+         '                [&] { return attribute_before_; },\n'
+         '                [&] { return std::optional<String>(value.GetSt'
+         'ring()); });\n'
+         '  attribute_before_.reset();\n'
+         '  bool should_suppress_event = suppress_attribute_modified_eve'
+         'nt_;\n'),
+        ('                                         const QualifiedName& '
+         'name) {\n',
+         '                                         const QualifiedName& '
+         'name) {\n'
+         '  changes_->Add(element, NodeChanges::Kind::kAttribute, name.T'
+         'oString(),\n'
+         '                [&] { return attribute_before_; }, Nothing);\n'
+         '  attribute_before_.reset();\n'),
+        ('  int id = BoundNodeId(character_data);\n',
+         '  const auto before = [&] { return before_; };\n'
+         '  const auto after = [&] {\n'
+         '    return std::optional<String>(character_data->data());\n'
+         '  };\n'
+         '  changes_->Add(character_data, NodeChanges::Kind::kCharacterD'
+         'ata, "", before,\n'
+         '                after);\n'
+         '  changes_->Add(character_data->parentNode(),\n'
+         '                NodeChanges::Kind::kCharacterData, "", before,'
+         ' after);\n'
+         '  before_.reset();\n'
+         '  int id = BoundNodeId(character_data);\n'),
+        ('void InspectorDOMAgent::DidInvalidateStyleAttr(Element* elemen'
+         't) {\n',
+         'void InspectorDOMAgent::DidInvalidateStyleAttr(Element* elemen'
+         't) {\n'
+         '  changes_->Add(\n'
+         '      element, NodeChanges::Kind::kAttribute, "style",\n'
+         '      [&] { return before_ ? before_ : attribute_before_; },\n'
+         '      [&] {\n'
+         '        return std::optional<String>(element->InlineStyle()\n'
+         '                                         ? element->InlineStyl'
+         'e()->AsText()\n'
+         '                                         : String());\n'
+         '      });\n'
+         '  before_.reset();\n'),
+        ('  visitor->Trace(forced_popovers_);\n',
+         '  visitor->Trace(changes_);\n'
+         '  visitor->Trace(forced_popovers_);\n'),
+    ],
+    'third_party/blink/renderer/core/inspector/inspector_dom_agent.h': [
+        ('#include "third_party/blink/renderer/core/inspector/protocol/d'
+         'om.h"\n',
+         '#include "third_party/blink/renderer/core/inspector/node_chang'
+         'es.h"\n'
+         '#include "third_party/blink/renderer/core/inspector/protocol/d'
+         'om.h"\n'),
+        ('  protocol::Response getNodeStackTraces(\n',
+         '  protocol::Response getLastChanges(\n'
+         '      int node_id,\n'
+         '      std::unique_ptr<protocol::Array<protocol::DOM::NodeChang'
+         'e>>* changes) override;\n'
+         '  protocol::Response getNodeStackTraces(\n'),
+        ('  void DidPushShadowRoot(Element* host, ShadowRoot*);\n',
+         '  void WillReportChange(Node*, const String& before);\n'
+         '  void DidPushShadowRoot(Element* host, ShadowRoot*);\n'),
+        ('  InspectorAgentState::Boolean capture_node_stack_traces_;\n',
+         '  InspectorAgentState::Boolean capture_node_stack_traces_;\n'
+         '  Member<NodeChanges> changes_ = MakeGarbageCollected<NodeChan'
+         'ges>();\n'
+         '  std::optional<String> attribute_before_;\n'
+         '  std::optional<String> before_;\n'),
+    ],
+    'third_party/blink/renderer/core/probe/core_probes.json5': [
+        ('        "CharacterDataModified",\n'
+         '        "DidCommitLoad",\n',
+         '        "WillReportChange",\n'
+         '        "CharacterDataModified",\n'
+         '        "DidCommitLoad",\n'),
+    ],
+    'third_party/blink/renderer/core/probe/core_probes.pidl': [
+        ('  void DidPerformSlotDistribution([Keep] HTMLSlotElement*);\n',
+         '  void WillReportChange([Keep] Node*, const String& before);\n'
+         '  void DidPerformSlotDistribution([Keep] HTMLSlotElement*);\n'),
+    ],
+}
+
+for files in (MORE, TOOLS, GLASS, CALLS, COURSE):
     for name, edits in files.items():
         CUTS.setdefault(name, []).extend(edits)
 

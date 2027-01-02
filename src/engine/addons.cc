@@ -71,6 +71,7 @@
 #include "extensions/browser/api/runtime/runtime_api.h"
 #include "extensions/browser/api/runtime/runtime_api_delegate.h"
 #include "extensions/browser/api/storage/storage_frontend.h"
+#include "extensions/browser/api/storage/value_store_cache.h"
 #include "extensions/browser/api/web_request/extension_web_request_event_router.h"
 #include "extensions/browser/api/web_request/web_request_info.h"
 #include "extensions/common/api/web_request/web_request_resource_type.h"
@@ -498,6 +499,18 @@ class Stores : public extensions::CookiesApiDelegate {
 
 class Functions : public extensions::ExtensionsAPIClient {
  public:
+  void AddAdditionalValueStoreCaches(
+      BrowserContext* context,
+      const scoped_refptr<value_store::ValueStoreFactory>& factory,
+      extensions::SettingsChangedCallback observer,
+      std::map<extensions::settings_namespace::Namespace,
+               raw_ptr<extensions::ValueStoreCache, DanglingUntriaged>>* stores)
+      override {
+    (*stores)[extensions::settings_namespace::SYNC] =
+        MakeSyncStores(factory).release();
+    (*stores)[extensions::settings_namespace::MANAGED] =
+        MakeManagedStores().release();
+  }
   bool ShouldHideResponseHeader(const GURL& url,
                                 const std::string& name) const override {
     return base::EqualsCaseInsensitiveASCII(name, "page-shield") ||
@@ -552,6 +565,10 @@ class Functions : public extensions::ExtensionsAPIClient {
   }
   extensions::CookiesApiDelegate* GetCookiesApiDelegate() override {
     return &stores_;
+  }
+  extensions::ManagementAPIDelegate* CreateManagementAPIDelegate()
+      const override {
+    return MakeManager();
   }
   extensions::MessagingDelegate* GetMessagingDelegate() override {
     return &messages_;

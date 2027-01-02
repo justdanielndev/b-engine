@@ -66,9 +66,11 @@ export function choose(options: ReadonlyArray<[string, string]>, now: string, go
     button.setAttribute('role', 'tab');
     button.setAttribute('aria-selected', String(id === now));
     button.addEventListener('click', () => {
+      const glide = UI.Motion.glide(row, row.querySelector<HTMLElement>('[aria-selected="true"]'), button);
       for (const one of row.children) {
         one.setAttribute('aria-selected', String(one === button));
       }
+      glide?.();
       go(id);
     });
     row.append(button);
@@ -232,4 +234,3 @@ for (const [name, path] of Object.entries(MORE)) {
   document.documentElement.style.setProperty(`--image-file-r-${name}`,
                                              `url("data:image/svg+xml,${encodeURIComponent(svg)}")`);
 }
-document.documentElement.style.setProperty('--own-tab', 'var(--image-file-r-reach)');

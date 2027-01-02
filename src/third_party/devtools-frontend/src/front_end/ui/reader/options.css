@@ -1,0 +1,156 @@
+.o-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  box-sizing: border-box;
+  min-height: 36px;
+  padding: 6px 12px 6px 14px;
+  font: 13px/20px var(--default-font-family);
+  color: var(--own-ink);
+
+  & + .o-row::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 14px;
+    right: 14px;
+    height: 1px;
+    background: var(--own-line);
+  }
+
+  &[data-lit] {
+    animation: o-lit 1400ms ease-out;
+  }
+
+  &.off > .o-name {
+    color: var(--own-third);
+  }
+}
+
+@keyframes o-lit {
+  from {
+    background: var(--own-over);
+  }
+}
+
+.o-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.o-about {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--own-second);
+}
+
+.o-switch,
+.o-pick {
+  flex: none;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  cursor: default;
+}
+
+.o-switch {
+  position: relative;
+  width: 30px;
+  height: 18px;
+  border-radius: 9px;
+  background: var(--own-over);
+  transition: background-color 120ms ease-out;
+
+  i {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--own-second);
+    transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), background-color 120ms;
+  }
+
+  &[aria-checked="true"] {
+    background: accentcolor;
+
+    i {
+      transform: translateX(12px);
+      background: #fff;
+    }
+  }
+
+  &:disabled {
+    opacity: 40%;
+  }
+}
+
+.o-pick {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 5px 0 8px;
+  border-radius: 7px;
+  font: 12px/24px var(--default-font-family);
+  white-space: nowrap;
+  background: var(--own-soft);
+
+  &:hover {
+    background: var(--own-over);
+  }
+
+  .r-glyph {
+    width: 14px;
+    height: 14px;
+    color: var(--own-second);
+  }
+}
+
+.o-switch:focus-visible,
+.o-pick:focus-visible {
+  outline: 2px solid var(--own-second);
+  outline-offset: 1px;
+}
+
+.o-sheet {
+  box-sizing: border-box;
+  width: 326px;
+  max-width: 100%;
+  max-height: 100%;
+  overflow: auto;
+  padding: 4px 0;
+  border-radius: 12px;
+  outline: 0;
+  background: color-mix(in srgb, var(--own-ink) 5%, var(--own-ground));
+  box-shadow: inset 0 0 0 1px var(--own-line);
+
+  .o-row {
+    min-height: 32px;
+    padding: 5px 10px 5px 13px;
+  }
+}
+
+.r-glyph {
+  display: inline-block;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  background: currentcolor;
+  mask: var(--r-glyph) center / contain no-repeat;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .o-switch,
+  .o-switch i {
+    transition: none;
+  }
+
+  .o-row[data-lit] {
+    animation: none;
+  }
+}

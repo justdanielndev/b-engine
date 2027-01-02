@@ -1,13 +1,16 @@
 #include "engine/addons_calls.h"
 
+#include <string_view>
+
+#include "base/strings/string_split.h"
 #include "engine/addons_inside.h"
+#include "engine/host.h"
 #include "extensions/browser/api/alarms/alarm_manager.h"
 #include "extensions/browser/api/alarms/alarms_api.h"
 #include "extensions/browser/api/cookies/cookies_api.h"
 #include "extensions/browser/api/declarative/rules_registry_service.h"
 #include "extensions/browser/api/declarative_net_request/declarative_net_request_api.h"
 #include "extensions/browser/api/declarative_net_request/rules_monitor_service.h"
-#include "extensions/browser/api/i18n/i18n_api.h"
 #include "extensions/browser/api/idle/idle_api.h"
 #include "extensions/browser/api/idle/idle_manager_factory.h"
 #include "extensions/browser/api/management/management_api.h"
@@ -59,6 +62,16 @@ void Register(ExtensionFunctionRegistry* registry) {
   (registry->RegisterFunction<Each>(), ...);
 }
 
+Call::Action TongueList(Call& call) {
+  base::ListValue list;
+  for (std::string_view one :
+       base::SplitStringPiece(Languages(), ",", base::TRIM_WHITESPACE,
+                              base::SPLIT_WANT_NONEMPTY)) {
+    list.Append(one.substr(0, one.find(';')));
+  }
+  return call.Give(base::Value(std::move(list)));
+}
+
 }
 
 void Calls::RegisterExtensionFunctions(ExtensionFunctionRegistry* registry) {
@@ -86,7 +99,6 @@ void Calls::RegisterExtensionFunctions(ExtensionFunctionRegistry* registry) {
            DeclarativeNetRequestIsRegexSupportedFunction,
            DeclarativeNetRequestGetAvailableStaticRuleCountFunction,
            DeclarativeNetRequestTestMatchOutcomeFunction,
-           I18nGetAcceptLanguagesFunction,
            IdleQueryStateFunction,
            IdleSetDetectionIntervalFunction,
            IdleGetAutoLockDelayFunction,
@@ -124,6 +136,8 @@ void Calls::RegisterExtensionFunctions(ExtensionFunctionRegistry* registry) {
            WebRequestInternalAddEventListenerFunction,
            WebRequestInternalEventHandledFunction,
            WebRequestHandlerBehaviorChangedFunction>(registry);
+  AddCall<&TongueList>(registry, "i18n.getAcceptLanguages",
+                       functions::I18N_GETACCEPTLANGUAGES);
   AddTabCalls(registry);
   AddButtonCalls(registry);
   AddOldCalls(registry);

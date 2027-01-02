@@ -396,6 +396,8 @@ typedef struct {
   int32_t height;
 } EngineWant;
 
+static const EngineTab EngineAddonGone = UINT64_MAX;
+
 typedef struct {
   uint32_t version;
   EngineText folder;
@@ -450,8 +452,15 @@ typedef struct {
                         EngineRequest request,
                         EngineCast what,
                         EngineText text);
+  void (*_Nonnull stage)(EngineTab tools, EngineTab page, EngineTab stage);
+  void (*_Nonnull place)(EngineTab page,
+                         int32_t x,
+                         int32_t y,
+                         int32_t width,
+                         int32_t height);
   bool apart;
   void (*_Nullable lost)(void);
+  void (*_Nullable asked)(EngineTab tools, EngineText text);
 } EngineHost;
 
 typedef enum : uint32_t {
@@ -518,6 +527,10 @@ ENGINE_EXPORT void EngineFind(EngineTab tab,
                               bool again);
 ENGINE_EXPORT void EngineFindStop(EngineTab tab);
 ENGINE_EXPORT EngineTab EngineInspect(EngineTab tab, int32_t x, int32_t y);
+ENGINE_EXPORT void EngineToolsColor(EngineTab tools, uint32_t color);
+ENGINE_EXPORT void EngineToolsCorner(EngineTab tools, int32_t radius);
+ENGINE_EXPORT void EngineToolsTell(EngineTab tools, EngineText text);
+ENGINE_EXPORT void EngineToolsUnstage(EngineTab tools);
 ENGINE_EXPORT void EngineLock(EngineTab tab, bool on);
 ENGINE_EXPORT void EnginePrint(EngineTab tab);
 ENGINE_EXPORT void EnginePaper(double width, double height, double margin);
