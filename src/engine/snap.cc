@@ -66,6 +66,7 @@ struct Sight {
   bool secret = true;
   bool typed = false;
   std::vector<gfx::Rect> covers;
+  std::vector<gfx::Rect> films;
   std::optional<gfx::PointF> at;
 };
 
@@ -97,11 +98,16 @@ void LookInside(content::WebContents* contents,
               if (seen && view) {
                 sight.secret = seen->secret;
                 sight.typed = seen->typed;
-                for (gfx::Rect one : seen->covers) {
-                  one.set_origin(
-                      view->TransformPointToRootCoordSpace(one.origin()));
-                  sight.covers.push_back(one);
-                }
+                const auto move = [view](const std::vector<gfx::Rect>& from,
+                                         std::vector<gfx::Rect>& to) {
+                  for (gfx::Rect one : from) {
+                    one.set_origin(
+                        view->TransformPointToRootCoordSpace(one.origin()));
+                    to.push_back(one);
+                  }
+                };
+                move(seen->covers, sight.covers);
+                move(seen->films, sight.films);
                 if (!frame->GetParentOrOuterDocument()) {
                   sight.at = seen->at;
                 }
@@ -338,6 +344,7 @@ class Taking : public base::RefCounted<Taking> {
       return;
     }
     covers_.clear();
+    films_.clear();
     for (const Sight& one : all) {
       if (one.secret || one.covers.size() > kMostSeen) {
         End("secret");
@@ -348,6 +355,7 @@ class Taking : public base::RefCounted<Taking> {
           covers_.push_back(box);
         }
       }
+      films_.insert(films_.end(), one.films.begin(), one.films.end());
       if (one.at) {
         at_ = *one.at;
       }
@@ -423,19 +431,34 @@ class Taking : public base::RefCounted<Taking> {
     SkCanvas canvas(clean);
     canvas.drawImage(picture_.asImage(), 0, 0);
     const float scale = static_cast<float>(picture_.width()) / size_.width();
-    SkPaint paint;
-    paint.setColor(SK_ColorGRAY);
-    for (const gfx::Rect& one : covers_) {
-      canvas.drawRect(
-          SkRect::MakeXYWH(one.x() * scale, one.y() * scale,
-                           one.width() * scale, one.height() * scale)
-              .makeOutset(kEdge, kEdge),
-          paint);
-    }
+    const auto cover = [scale](SkCanvas& canvas,
+                               const std::vector<gfx::Rect>& boxes) {
+      SkPaint paint;
+      paint.setColor(SK_ColorGRAY);
+      for (const gfx::Rect& one : boxes) {
+        canvas.drawRect(
+            SkRect::MakeXYWH(one.x() * scale, one.y() * scale,
+                             one.width() * scale, one.height() * scale)
+                .makeOutset(kEdge, kEdge),
+            paint);
+      }
+    };
+    cover(canvas, covers_);
     picture_ = SkBitmap();
+    SkBitmap still = clean;
+    if (!films_.empty()) {
+      still = SkBitmap();
+      if (!still.tryAllocPixels(clean.info())) {
+        End("late");
+        return;
+      }
+      SkCanvas other(still);
+      other.drawImage(clean.asImage(), 0, 0);
+      cover(other, films_);
+    }
     Before* before = Before::GetOrCreateForWebContents(contents_.get());
     const double changed =
-        before->Change(contents_->GetLastCommittedURL(), clean);
+        before->Change(contents_->GetLastCommittedURL(), still);
     if (changed < least_) {
       End("same");
       return;
@@ -471,6 +494,7 @@ class Taking : public base::RefCounted<Taking> {
   bool ended_ = false;
   std::vector<gfx::Rect> covers_;
   std::vector<gfx::Rect> were_;
+  std::vector<gfx::Rect> films_;
   gfx::PointF at_;
   gfx::PointF was_;
   gfx::Size size_;

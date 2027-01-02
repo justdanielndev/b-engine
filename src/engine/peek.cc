@@ -15,7 +15,6 @@
 #include "content/public/renderer/render_frame_observer_tracker.h"
 #include "engine/fields.mojom.h"
 #include "mojo/public/cpp/bindings/associated_receiver_set.h"
-#include "net/base/url_util.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_registry.h"
 #include "third_party/blink/public/mojom/forms/form_control_type.mojom-shared.h"
 #include "third_party/blink/public/platform/web_string.h"
@@ -28,7 +27,6 @@
 #include "third_party/blink/public/web/web_node.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/rect_f.h"
-#include "url/gurl.h"
 
 namespace engine {
 namespace {
@@ -74,20 +72,55 @@ bool TakesText(const blink::WebFormControlElement& field) {
   }
 }
 
-bool InAddress(const blink::WebDocument& page, const std::string& value) {
-  const std::string_view words =
-      base::TrimWhitespaceASCII(value, base::TRIM_ALL);
-  if (words.empty()) {
-    return false;
+bool IsCardNumber(std::string_view value) {
+  int digits = 0;
+  int sum = 0;
+  for (size_t at = value.size(); at > 0; --at) {
+    const char one = value[at - 1];
+    if (one == ' ' || one == '-') {
+      continue;
+    }
+    if (!base::IsAsciiDigit(one)) {
+      return false;
+    }
+    const int digit = (one - '0') * (digits % 2 + 1);
+    sum += digit / 10 + digit % 10;
+    ++digits;
   }
-  const GURL address(page.Url());
-  for (net::QueryIterator at(address); !at.IsAtEnd(); at.Advance()) {
-    if (base::TrimWhitespaceASCII(at.GetUnescapedValue(), base::TRIM_ALL) ==
-        words) {
-      return true;
+  return digits >= 13 && digits <= 19 && sum && sum % 10 == 0;
+}
+
+bool IsDelicate(const blink::WebFormControlElement& field) {
+  static constexpr std::string_view kParts[] = {
+      "accesskey",    "apikey",         "cardno",      "cardnumber",
+      "ccnum",        "contrase",       "contrasinal", "creditcard",
+      "cvc",          "cvv",            "onetime",     "passcode",
+      "passphrase",   "passwd",         "password",    "privatekey",
+      "recoverycode", "recoveryphrase", "secret",      "securitycode",
+      "seedphrase",   "socialsecurity", "tarjeta",     "token",
+      "verificationcode"};
+  static constexpr auto kWords = base::MakeFixedFlatSet<std::string_view>(
+      {"2fa", "csc", "iban", "mfa", "otp", "pan", "pin", "pwd", "ssn",
+       "totp"});
+  for (const char* name : {"name", "id", "placeholder", "aria-label"}) {
+    const std::string said = base::ToLowerASCII(
+        field.GetAttribute(blink::WebString::FromAscii(name)).Utf8());
+    std::string whole;
+    for (std::string_view one : base::SplitStringPiece(
+             said, " \t\r\n-_.:/[]()*", base::TRIM_WHITESPACE,
+             base::SPLIT_WANT_NONEMPTY)) {
+      if (kWords.contains(one)) {
+        return true;
+      }
+      whole.append(one);
+    }
+    for (std::string_view one : kParts) {
+      if (whole.find(one) != std::string::npos) {
+        return true;
+      }
     }
   }
-  return false;
+  return IsCardNumber(field.Value().Utf8());
 }
 
 bool HasText(const blink::WebElement& one) {
@@ -169,48 +202,38 @@ class Peek : public content::RenderFrameObserver,
       }
     }
     std::vector<gfx::Rect>& covers = seen->covers;
-    const auto cover = [&](const blink::WebElement& one) {
+    const auto add = [&](const blink::WebElement& one,
+                         std::vector<gfx::Rect>& to) {
       const gfx::Rect box =
           widget->BlinkSpaceToEnclosedDIPs(one.VisibleBoundsInWidget());
       if (!box.IsEmpty()) {
-        covers.push_back(box);
+        to.push_back(box);
       }
     };
-    const blink::WebElement focused = page.FocusedElement();
     for (const blink::WebFormControlElement& one : fields) {
       if (one.UserHasEditedTheField() && !one.Value().IsEmpty() &&
           (TakesText(one) || IsSecret(one))) {
         seen->typed = true;
       }
-      const bool empty = one.Value().IsEmpty();
-      const bool secret = IsSecret(one);
-      if (one.VisibleBoundsInWidget().IsEmpty()) {
-        seen->secret |= secret && !empty;
+      if (one.Value().IsEmpty()) {
         continue;
       }
-      seen->secret |= secret;
-      if (TakesText(one) && (!empty || one == focused) &&
-          (secret || !InAddress(page, one.Value().Utf8()))) {
-        cover(one);
+      if (IsSecret(one) || (TakesText(one) && IsDelicate(one))) {
+        add(one, covers);
       }
-    }
-    if (!focused.IsNull() && focused.IsEditable() &&
-        !focused.IsFormControlElement()) {
-      cover(focused);
     }
     for (const blink::WebElement& one : edits_) {
       if (HasText(one)) {
         seen->typed = true;
-        cover(one);
       }
     }
     std::vector<blink::WebNode> roots = {page};
-    for (size_t at = 0; at < roots.size() && covers.size() < kMostCovers;
+    for (size_t at = 0; at < roots.size() && seen->films.size() < kMostCovers;
          ++at) {
       for (const blink::WebElement& one : roots[at].QuerySelectorAll(
                blink::WebString::FromAscii("*"))) {
         if (one.HasHTMLTagName("video")) {
-          cover(one);
+          add(one, seen->films);
         }
         if (const blink::WebNode inner = one.OpenOrClosedShadowRoot();
             !inner.IsNull()) {

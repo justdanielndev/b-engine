@@ -46,6 +46,7 @@ struct Seen {
   bool secret;
   bool typed;
   array<gfx.mojom.Rect> covers;
+  array<gfx.mojom.Rect> films;
   gfx.mojom.PointF? at;
 };
 
