@@ -3393,6 +3393,14 @@ namespace blink {
          '\n'
          'void TextPainter::ClipDecorationLine(\n'),
     ],
+    'third_party/blink/renderer/platform/text/character.cc': [
+        ('  if (codepoint == uchar::kSolidus || '
+         'codepoint == uchar::kReverseSolidus ||\n'
+         '      codepoint == uchar::kLowLine) {\n'
+         '    return false;\n'
+         '  }\n',
+         ''),
+    ],
     'third_party/blink/renderer/core/paint/text_painter.h': [
         ('  void PaintDecorationLine(const DecorationGeometry& geometry,\n',
          '  void LineEnds(bool begins, bool ends) {\n'

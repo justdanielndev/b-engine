@@ -64,7 +64,7 @@ inline Vector<Gap> GapsOf(const Font& font,
   Vector<Font::TextIntercept> ink;
   font.GetTextIntercepts(info, cjk, flags,
                          {std::max(upper + .5f, letters_end),
-                          std::max(lower - .5f, letters_end + .1f)},
+                          std::max(lower + pen.room * .6f, letters_end + .1f)},
                          ink);
   Vector<Stretch> through;
   for (const auto& one : ink)
@@ -254,7 +254,7 @@ inline bool DrawRoomyLine(GraphicsContext& context,
     return false;
   const Pen pen(line.Thickness());
   const float half = pen.wide / 2, y = std::floor(line.line.y() + .5f),
-              feet = data->GetFontMetrics().FloatAscent() * .06f;
+              feet = data->GetFontMetrics().FloatAscent() * .03f;
   float middle = y + half - baseline;
 
   struct Part {
